@@ -16,13 +16,14 @@ import UIKit
         let queue = DispatchQueue(label: "playback", qos: .userInteractive)
         var connection: StreamConnection?
         var onPicture: (CVPixelBuffer, TimeInterval) -> Void = { _, _ in }
+        private let tape: Tape
         private let decoder = Decoder()
         private var pacer = Pacer()
         private var frames: [Frame] = []
         private var isWaiting = false
         private var isStopped = false
 
-        init(start: Date, end: Date) { (self.start, self.end) = (start, end) }
+        init(start: Date, end: Date, tape: Tape) { (self.start, self.end, self.tape) = (start, end, tape) }
 
         func stop() {
             queue.async {
@@ -50,13 +51,17 @@ import UIKit
                 self.isWaiting = false
                 self.frames.removeFirst()
                 if self.frames.count < 50 { self.connection?.isReading = true }
-                if let picture = self.decoder.decode(frame) { self.onPicture(picture, elapsed) }
+                if let picture = self.decoder.decode(frame) {
+                    self.tape.add(frame)
+                    self.onPicture(picture, elapsed)
+                }
                 self.showNext()
             }
         }
     }
 
     let channel: Int
+    let tape = Tape()
     private(set) var state = State.off
     private(set) var position = Date.distantPast
     private(set) var hasPicture = false
@@ -79,7 +84,7 @@ import UIKit
     @ObservationIgnored private var lastOpenedAt = Date.distantPast
     @ObservationIgnored private var isWaiting = false
     @ObservationIgnored private var loginRejected = false
-    @ObservationIgnored private var picture: CVPixelBuffer?
+    @ObservationIgnored private(set) var picture: CVPixelBuffer?
     @ObservationIgnored private var lastPictureAt = Date.now
     @ObservationIgnored private var retries = 0
     @ObservationIgnored private var watchdog: Timer?
@@ -89,6 +94,9 @@ import UIKit
 
     /// The time on the NVR's clock.
     var now: Date { Date.now + clockOffset }
+
+    /// When the picture being shown was really taken, by the phone's clock.
+    var takenAt: Date { position - clockOffset }
 
     func attach(_ view: PictureView) {
         guard !views.contains(view) else { return }
@@ -217,7 +225,7 @@ import UIKit
         attemptHasPicture = false
         lastPictureAt = .now
         lastOpenedAt = .now
-        let attempt = Attempt(start: stretch.start, end: stretch.end)
+        let attempt = Attempt(start: stretch.start, end: stretch.end, tape: tape)
         self.attempt = attempt
         let onMain = { [weak self, weak attempt] (action: @escaping @MainActor (Playback) -> Void) in
             DispatchQueue.main.async {

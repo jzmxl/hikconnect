@@ -48,5 +48,7 @@ Hik-Connect stays installed for those.
 - **Recorder time is read as wall-clock time.** Many Hikvision recorders label local time as UTC, so
   offsets are ignored and "now" comes from the NVR's own clock. A recorder that really uses UTC
   would be an hour out in summer.
+- **Recording** writes the compressed video to an MP4 as it arrives, so it costs no quality and
+  little battery. Video since the last keyframe is kept in memory, so a recording starts at once.
 - **Away from home** needs a VPN into the home network, such as Tailscale. The app never asks for the NVR
   to be opened to the internet.

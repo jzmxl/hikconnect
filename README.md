@@ -30,6 +30,17 @@ In full screen, drag the timeline at the bottom to the right to go back. Lighter
 footage. Pinch the timeline to see more or less time, or tap the day to jump further. **Go live**
 returns to now. Swiping to another camera shows the same moment there.
 
+## Keep something
+
+The red button records, live or in playback, and the camera button takes a photo. Both go to the
+Photos app in the camera's own quality, dated when they happened, without sound. A live recording
+starts a moment before you press the button. Changing camera, moving the timeline or leaving the app ends and
+saves a recording. If you don't allow Photos, they go to the Files app, under **Cameras**.
+
+## Keep it private
+
+**Ask for Face ID** in Settings locks the app each time you leave it.
+
 ## Away from home
 
 The phone needs a private route home. With Tailscale and Home Assistant:

@@ -59,6 +59,15 @@ jobs:
           device=$(xcrun simctl list devices available | grep -oE 'iPhone 1[0-9] Pro \([0-9A-F-]{36}\)' | tail -1 | grep -oE '[0-9A-F-]{36}')
           echo "DEVICE=$device" >> "$GITHUB_ENV"
           xcrun simctl boot "$device" # booted here, it stays up for its log to be read
+          # A Face ID that recognises someone whenever the test asks for it
+          xcrun simctl bootstatus "$device"
+          xcrun simctl spawn "$device" notifyutil -s com.apple.BiometricKit.enrollmentChanged 1
+          xcrun simctl spawn "$device" notifyutil -p com.apple.BiometricKit.enrollmentChanged
+          while sleep 1; do
+            if curl -s 127.0.0.1/test/stats | grep -q '"face":true'; then
+              xcrun simctl spawn "$device" notifyutil -p com.apple.BiometricKit_Sim.pearl.match
+            fi
+          done &
           xcodebuild -project Cameras.xcodeproj -scheme Cameras -destination "id=$device" \
             -derivedDataPath build -resultBundlePath result.xcresult \
             CODE_SIGN_IDENTITY=- test | grep -E 'error:|TEST|Test Case|\*\*'
@@ -70,6 +79,10 @@ jobs:
           xcrun simctl spawn "$DEVICE" log show --last 15m --style compact --info \
             --predicate 'subsystem == "app.cameras.viewer"' > shots/timings.txt || true
           cat shots/timings.txt
+          mkdir -p shots/photos
+          find ~/Library/Developer/CoreSimulator/Devices/"$DEVICE"/data/Media/DCIM -newer Cameras.ipa -type f -exec cp {} shots/photos/ \;
+          ls -la shots/photos
+          test "$(find shots/photos -iname '*.mp4' | wc -l)" -eq 4
       - uses: actions/upload-artifact@v6
         if: always()
         with: { name: screenshots, path: ios/shots }

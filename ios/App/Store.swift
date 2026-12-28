@@ -90,6 +90,7 @@ enum Stills {
     /// The NVR turned our login down. Nothing connects until it's re-entered,
     /// because repeated wrong logins make the NVR lock the phone out.
     private(set) var loginRejected = false
+    let recorder = Recorder()
     @ObservationIgnored private var web: NVRWeb?
     @ObservationIgnored private var isActive = false
     private static let key = "nvr"

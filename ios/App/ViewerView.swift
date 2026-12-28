@@ -34,11 +34,14 @@ struct ViewerView: View {
 
             if let playback { PlaybackMessage(playback: playback).allowsHitTesting(false) }
 
-            if showsBar, let current {
-                VStack(spacing: 0) {
-                    topBar(current)
-                    Spacer()
-                    if let playback { PlaybackBar(playback: playback, onStart: goBack, onLive: goLive) }
+            VStack(spacing: 0) {
+                if showsBar, let current { topBar(current) }
+                if let startedAt = store.recorder.startedAt { RecordingTime(startedAt: startedAt).padding(.top, 8) }
+                Spacer()
+                RecorderMessage(recorder: store.recorder).padding(.bottom, 12)
+                if showsBar, let playback {
+                    ControlBar(playback: playback, recorder: store.recorder, canCapture: canCapture,
+                               onMove: moved, onLive: goLive, onPhoto: takePhoto, onRecord: record)
                 }
             }
         }
@@ -55,6 +58,7 @@ struct ViewerView: View {
         }
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
         .onDisappear {
+            store.recorder.stop()
             full?.stop()
             playback?.stop()
             UIApplication.shared.isIdleTimerDisabled = false
@@ -85,6 +89,7 @@ struct ViewerView: View {
 
     /// The next camera shows the same moment when looking back.
     private func cameraChanged() {
+        store.recorder.stop()
         let time = playback?.isActive == true ? playback?.position : nil
         playback?.stop()
         full?.stop()
@@ -106,15 +111,42 @@ struct ViewerView: View {
         if !store.loginRejected { full?.start() }
     }
 
-    private func goBack() {
+    /// The time being shown is about to change, which ends any recording.
+    private func moved() {
+        store.recorder.stop()
+        guard full != nil else { return }
         full?.stop()
         full = nil
     }
 
     private func goLive() {
+        store.recorder.stop()
         playback?.stop()
         sharpen()
     }
+
+    // MARK: Keeping things
+
+    /// The live stream on show, the best there is.
+    private var live: CameraStream? { full?.state == .live ? full : current?.isLive == true ? current?.stream : nil }
+
+    private var canCapture: Bool {
+        guard let playback, playback.isActive else { return live != nil }
+        return playback.state == .playing && !playback.isScrubbing
+    }
+
+    private func takePhoto() {
+        guard let current, let picture = playback?.isActive == true ? playback?.picture : live?.picture else { return }
+        store.recorder.takePhoto(picture, camera: current.camera.name, takenAt: takenAt)
+    }
+
+    private func record() {
+        if store.recorder.isRecording { return store.recorder.stop() }
+        guard canCapture, let current, let tape = playback?.isActive == true ? playback?.tape : live?.tape else { return }
+        store.recorder.start(tape, camera: current.camera.name, takenAt: takenAt)
+    }
+
+    private var takenAt: Date { playback?.isActive == true ? playback?.takenAt ?? .now : .now }
 }
 
 private struct RecordedTime: View {
@@ -149,46 +181,80 @@ private struct PlaybackMessage: View {
     }
 }
 
-/// The timeline, with the day, play or pause, and a way back to live.
-private struct PlaybackBar: View {
+private struct RecordingTime: View {
+    let startedAt: Date
+
+    var body: some View {
+        TimelineView(.periodic(from: startedAt, by: 1)) { context in
+            HStack(spacing: 6) {
+                Circle().fill(.red).frame(width: 9, height: 9)
+                Text(Duration.seconds(max(0, context.date.timeIntervalSince(startedAt))), format: .time(pattern: .minuteSecond))
+                    .monospacedDigit()
+            }
+        }
+        .font(.subheadline.weight(.semibold))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(Color.black.opacity(0.72), in: .capsule)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("recording-time")
+        .allowsHitTesting(false)
+    }
+}
+
+/// What became of the last recording or photo.
+struct RecorderMessage: View {
+    let recorder: Recorder
+
+    var body: some View {
+        if let message = recorder.message {
+            Text(message)
+                .font(.subheadline)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Color(white: 0.16), in: .rect(cornerRadius: 18))
+                .padding(.horizontal, 24)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+/// Photo, playback and record buttons over the timeline, with the day and a way
+/// back to live.
+private struct ControlBar: View {
     let playback: Playback
-    let onStart: () -> Void
+    let recorder: Recorder
+    let canCapture: Bool
+    let onMove: () -> Void
     let onLive: () -> Void
+    let onPhoto: () -> Void
+    let onRecord: () -> Void
     @State private var picksDay = false
+    @Environment(\.verticalSizeClass) private var height
 
     var body: some View {
         VStack(spacing: 2) {
-            HStack {
-                Button { picksDay = true } label: {
-                    Label(playback.isActive ? TimeText.day(playback.position, now: playback.now) : "Today", systemImage: "calendar")
-                        .frame(minHeight: 44)
+            if height == .compact {
+                HStack(spacing: 28) {
+                    day.frame(maxWidth: .infinity, alignment: .leading)
+                    buttons
+                    liveButton.frame(maxWidth: .infinity, alignment: .trailing)
                 }
-                .accessibilityIdentifier("day")
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                if playback.isActive {
-                    let isPaused = ![.loading, .playing].contains(playback.state)
-                    Button { isPaused ? playback.resume() : playback.pause() } label: {
-                        Image(systemName: isPaused ? "play.fill" : "pause.fill").font(.title2).frame(width: 56, height: 44)
-                    }
-                    .accessibilityLabel(isPaused ? "Play" : "Pause")
+                .padding(.horizontal, 16)
+            } else {
+                HStack { buttons }.padding(.horizontal, 16).padding(.top, 6)
+                HStack {
+                    day
+                    Spacer()
+                    liveButton
                 }
-
-                Group {
-                    if playback.isActive {
-                        Button("Go live", action: onLive).frame(minHeight: 44)
-                    } else {
-                        Text("Drag to look back").foregroundStyle(Color(white: 0.62))
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.horizontal, 16)
             }
-            .font(.subheadline)
-            .padding(.horizontal, 16)
 
             TimelineView(.periodic(from: .now, by: 1)) { _ in
                 FootageTimeline(time: playback.isActive ? playback.position : playback.now, now: playback.now,
-                                footage: playback.footage, onDrag: drag, onRelease: release)
+                                footage: playback.footage, onDrag: drag, onRelease: go)
             }
             .frame(height: 64)
         }
@@ -197,19 +263,72 @@ private struct PlaybackBar: View {
         .sheet(isPresented: $picksDay) {
             DayPicker(day: playback.isActive ? playback.position : playback.now, now: playback.now) { day in
                 picksDay = false
-                release(day)
+                go(to: day)
             }
         }
     }
 
+    @ViewBuilder private var buttons: some View {
+        button("camera", "Take photo", action: onPhoto).disabled(!canCapture)
+        if height != .compact { Spacer() }
+        if playback.isActive {
+            let isPaused = ![.loading, .playing].contains(playback.state)
+            button("gobackward.10", "Back 10 seconds") { go(to: playback.position - 10) }
+            button(isPaused ? "play.fill" : "pause.fill", isPaused ? "Play" : "Pause") {
+                if isPaused { return playback.resume() }
+                recorder.stop()
+                playback.pause()
+            }
+            button("goforward.10", "Forward 10 seconds") { go(to: playback.position + 10) }
+            if height != .compact { Spacer() }
+        }
+        Button(action: onRecord) {
+            ZStack {
+                Circle().strokeBorder(.white, lineWidth: 2.5).frame(width: 34, height: 34)
+                RoundedRectangle(cornerRadius: recorder.isRecording ? 3 : 12)
+                    .fill(.red)
+                    .frame(width: recorder.isRecording ? 14 : 24, height: recorder.isRecording ? 14 : 24)
+            }
+            .frame(width: 48, height: 44)
+            .opacity(canCapture || recorder.isRecording ? 1 : 0.35)
+        }
+        .disabled(!canCapture && !recorder.isRecording)
+        .accessibilityLabel(recorder.isRecording ? "Stop recording" : "Record")
+    }
+
+    private func button(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol).font(.title2).frame(width: 48, height: 44) }
+            .accessibilityLabel(label)
+    }
+
+    private var day: some View {
+        Button { picksDay = true } label: {
+            Label(playback.isActive ? TimeText.day(playback.position, now: playback.now) : "Today", systemImage: "calendar")
+                .frame(minHeight: 44)
+        }
+        .font(.subheadline)
+        .accessibilityIdentifier("day")
+    }
+
+    @ViewBuilder private var liveButton: some View {
+        if playback.isActive {
+            Button("Go live", action: onLive).font(.subheadline).frame(minHeight: 44)
+        } else {
+            Text("Drag to look back").font(.subheadline).foregroundStyle(Color(white: 0.62))
+        }
+    }
+
     private func drag(_ time: Date) {
-        if !playback.isActive { onStart() }
+        onMove()
         playback.scrub(to: time)
     }
 
-    private func release(_ time: Date) {
-        if playback.now.timeIntervalSince(time) < 5 { return onLive() }
-        if !playback.isActive { onStart() }
+    private func go(to time: Date) {
+        if playback.now.timeIntervalSince(time) < 5 {
+            if playback.isActive { onLive() }
+            return
+        }
+        onMove()
         playback.play(from: time)
     }
 }

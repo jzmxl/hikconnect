@@ -46,6 +46,7 @@ var (
 	accepted int    // connections that logged in
 	keyframe int    // keyframes asked for
 	played   string // where the last playback began
+	face     bool
 )
 
 // ---- Video
@@ -481,10 +482,16 @@ func main() {
 		s.frozen = r.FormValue("on") == "1"
 		s.mu.Unlock()
 	})
+	// Asks CI's script to show the simulated iPhone a face it knows.
+	http.HandleFunc("/test/face", func(_ http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		face = r.FormValue("on") == "1"
+		mu.Unlock()
+	})
 	http.HandleFunc("/test/stats", func(w http.ResponseWriter, _ *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
-		fmt.Fprintf(w, `{"wrong":%d,"accepted":%d,"keyframes":%d,"played":"%s","clock":"%s"}`, wrong, accepted, keyframe, played, clock().Format(compact))
+		fmt.Fprintf(w, `{"wrong":%d,"accepted":%d,"keyframes":%d,"played":"%s","face":%t,"clock":"%s"}`, wrong, accepted, keyframe, played, face, clock().Format(compact))
 	})
 	http.HandleFunc("/test/unlock", func(http.ResponseWriter, *http.Request) {
 		mu.Lock()

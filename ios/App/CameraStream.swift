@@ -36,6 +36,7 @@ let log = Logger(subsystem: "app.cameras.viewer", category: "stream")
     @ObservationIgnored var onFailure: (StreamFailure) -> Void = { _ in }
 
     let channel: Int
+    let tape = Tape()
     private(set) var quality: Quality
     private let login: NVRLogin
     private let web: NVRWeb
@@ -99,11 +100,14 @@ let log = Logger(subsystem: "app.cameras.viewer", category: "stream")
         }
         let connection = StreamConnection(
             login: login, url: login.address.rtspURL(channel: channel, quality), queue: attempt.queue,
-            onEvent: { [decoder = attempt.decoder] event in
+            onEvent: { [decoder = attempt.decoder, tape] event in
                 switch event {
                 case .playing: onMain { $0.askForKeyframe() }
                 case .frame(let frame):
-                    if let picture = decoder.decode(frame) { onMain { $0.arrived(picture) } }
+                    if let picture = decoder.decode(frame) {
+                        tape.add(frame)
+                        onMain { $0.arrived(picture) }
+                    }
                 case .found, .send: break
                 }
             },

@@ -16,7 +16,7 @@ final class Decoder {
         }
         if needsKeyframe && !frame.isKeyframe { return nil }
         needsKeyframe = false
-        guard let session, let sample = sampleBuffer(frame.data) else { return nil }
+        guard let session, let description, let sample = sampleBuffer(frame.data, description) else { return nil }
         var picture: CVPixelBuffer?
         // Without the asynchronous flag this returns after the handler has run.
         let status = VTDecompressionSessionDecodeFrame(session, sampleBuffer: sample, flags: [], infoFlagsOut: nil) {
@@ -54,24 +54,6 @@ final class Decoder {
         return true
     }
 
-    private func sampleBuffer(_ data: Data) -> CMSampleBuffer? {
-        var block: CMBlockBuffer?
-        guard CMBlockBufferCreateWithMemoryBlock(
-            allocator: nil, memoryBlock: nil, blockLength: data.count, blockAllocator: nil, customBlockSource: nil,
-            offsetToData: 0, dataLength: data.count, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block
-        ) == noErr, let block else { return nil }
-        let copied = data.withUnsafeBytes {
-            CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: data.count)
-        }
-        guard copied == noErr else { return nil }
-        var sample: CMSampleBuffer?
-        var size = data.count
-        CMSampleBufferCreateReady(allocator: nil, dataBuffer: block, formatDescription: description, sampleCount: 1,
-                                  sampleTimingEntryCount: 0, sampleTimingArray: nil,
-                                  sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sample)
-        return sample
-    }
-
     static func describe(_ format: VideoFormat) -> CMVideoFormatDescription? {
         guard format.isComplete else { return nil }
         let sets = format.parameterSets
@@ -102,4 +84,28 @@ final class Decoder {
         let size = CMVideoFormatDescriptionGetPresentationDimensions(description, usePixelAspectRatio: true, useCleanAperture: true)
         return size.height > 0 ? size.width / size.height : nil
     }
+}
+
+/// Wraps a compressed frame for the system's video code.
+func sampleBuffer(_ data: Data, _ description: CMVideoFormatDescription, at time: CMTime? = nil, isKeyframe: Bool = true) -> CMSampleBuffer? {
+    var block: CMBlockBuffer?
+    guard CMBlockBufferCreateWithMemoryBlock(
+        allocator: nil, memoryBlock: nil, blockLength: data.count, blockAllocator: nil, customBlockSource: nil,
+        offsetToData: 0, dataLength: data.count, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block
+    ) == noErr, let block else { return nil }
+    let copied = data.withUnsafeBytes {
+        CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: data.count)
+    }
+    guard copied == noErr else { return nil }
+    var sample: CMSampleBuffer?
+    var size = data.count
+    let timing = time.map { [CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: $0, decodeTimeStamp: .invalid)] }
+    CMSampleBufferCreateReady(allocator: nil, dataBuffer: block, formatDescription: description, sampleCount: 1,
+                              sampleTimingEntryCount: timing?.count ?? 0, sampleTimingArray: timing,
+                              sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sample)
+    if !isKeyframe, let sample,
+       let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) as? [NSMutableDictionary] {
+        attachments.first?[kCMSampleAttachmentKey_NotSync] = true
+    }
+    return sample
 }

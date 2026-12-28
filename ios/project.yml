@@ -38,6 +38,11 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         NSLocalNetworkUsageDescription: Cameras connects to your NVR over your home network.
+        NSPhotoLibraryAddUsageDescription: Cameras saves your recordings and photos to Photos.
+        NSFaceIDUsageDescription: Cameras uses Face ID to keep your cameras private.
+        # Shows recordings in Files if they can't go to Photos.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
         # NVRs offer their web interface without encryption.
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true

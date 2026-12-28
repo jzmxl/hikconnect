@@ -80,7 +80,7 @@ final class CamerasUITests: XCTestCase {
         return format.date(from: stats["clock"] as! String)!.timeIntervalSince(played)
     }
 
-    func testPlayback() {
+    private func signIn() {
         _ = nvr("unlock")
         app.launch()
         if app.textFields["address"].waitForExistence(timeout: 3) {
@@ -93,6 +93,128 @@ final class CamerasUITests: XCTestCase {
             if notNow.waitForExistence(timeout: 5) { notNow.tap() }
         }
         waitFor(camera(1), label: "Drive, Live")
+    }
+
+    private func openFirstCamera() {
+        camera(1).tap()
+        XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
+    }
+
+    /// Answers one of iOS's own questions, if it comes up.
+    private func allow(_ timeout: TimeInterval = 5) {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        for name in ["Allow", "OK"] where springboard.buttons[name].waitForExistence(timeout: timeout) {
+            return springboard.buttons[name].tap()
+        }
+    }
+
+    // CI looks at what this leaves in Photos.
+    func testRecording() {
+        signIn()
+        openFirstCamera()
+        let time = app.descendants(matching: .any)["recording-time"]
+
+        // Live
+        app.buttons["Record"].tap()
+        allow()
+        XCTAssert(time.waitForExistence(timeout: 3))
+        sleep(5)
+        shot("h recording")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+        XCTAssert(app.buttons["Stop recording"].waitForNonExistence(timeout: 3))
+        XCTAssert(time.exists, "it must show it's recording even without the buttons")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+        XCTAssert(app.buttons["Stop recording"].waitForExistence(timeout: 3))
+        app.buttons["Stop recording"].tap()
+        XCTAssert(app.staticTexts["Video saved to Photos"].waitForExistence(timeout: 10))
+        shot("i saved")
+        XCTAssertFalse(time.exists)
+        app.buttons["Take photo"].tap()
+        XCTAssert(app.staticTexts["Photo saved to Photos"].waitForExistence(timeout: 10))
+
+        // Played back
+        dragBack(300)
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 5))
+        sleep(2)
+        app.buttons["Record"].tap()
+        sleep(4)
+        shot("j recording playback")
+        app.buttons["Stop recording"].tap()
+        XCTAssert(app.staticTexts["Video saved to Photos"].waitForExistence(timeout: 10))
+
+        // Skipping ends a recording, and moves ten seconds
+        app.buttons["Record"].tap()
+        XCTAssert(time.waitForExistence(timeout: 3))
+        sleep(2)
+        let before = playedAgo()
+        app.buttons["Back 10 seconds"].tap()
+        XCTAssert(app.staticTexts["Video saved to Photos"].waitForExistence(timeout: 10))
+        XCTAssertFalse(time.exists)
+        XCTAssertNotEqual(playedAgo(), before, accuracy: 0.5)
+        let there = playedAgo()
+        app.buttons["Forward 10 seconds"].tap()
+        sleep(2)
+        XCTAssertLessThan(playedAgo(), there - 5)
+
+        // The other kind of video, ended by leaving the app
+        app.buttons["Go live"].tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)))
+        waitFor(app.staticTexts["viewer-name"], label: "Garden")
+        XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
+        app.buttons["Record"].tap()
+        sleep(4)
+        XCUIDevice.shared.press(.home)
+        sleep(3)
+        app.activate()
+        XCTAssert(app.buttons["Record"].waitForExistence(timeout: 5))
+        XCTAssertFalse(time.exists)
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        dragBack(200)
+        sleep(2)
+        shot("k landscape")
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    // Last, because it locks the app.
+    func testUnlocking() {
+        signIn()
+        _ = nvr("face?on=1")
+        app.buttons["Settings"].tap()
+        let toggle = app.switches["Ask for Face ID"]
+        XCTAssert(toggle.waitForExistence(timeout: 5))
+        shot("l settings")
+        toggle.switches.firstMatch.tap()
+        allow()
+        let isOn = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: toggle)
+        XCTAssertEqual(XCTWaiter.wait(for: [isOn], timeout: 15), .completed)
+        app.buttons["Done"].tap()
+
+        // Nothing to see until the right face turns up
+        _ = nvr("face?on=0")
+        sleep(3)
+        XCUIDevice.shared.press(.home)
+        sleep(2)
+        app.activate()
+        sleep(3)
+        shot("m locked")
+        XCTAssertFalse(camera(1).exists)
+        _ = nvr("face?on=1")
+        waitFor(camera(1), label: "Drive, Live", 20)
+
+        app.terminate()
+        app.launch()
+        waitFor(camera(1), label: "Drive, Live", 20)
+
+        app.buttons["Settings"].tap()
+        toggle.switches.firstMatch.tap()
+        let isOff = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '0'"), object: toggle)
+        XCTAssertEqual(XCTWaiter.wait(for: [isOff], timeout: 5), .completed)
+    }
+
+    func testPlayback() {
+        signIn()
         camera(1).tap()
         XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
         sleep(1)

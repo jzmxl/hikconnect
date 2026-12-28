@@ -2,22 +2,35 @@ import SwiftUI
 
 @main struct CamerasApp: App {
     @State private var store = Store()
+    @State private var lock = Lock()
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
             Group {
-                if store.login == nil { SetupView(store: store) } else { GridView(store: store) }
+                if lock.isLocked {
+                    LockView(lock: lock)
+                } else if store.login == nil {
+                    SetupView(store: store)
+                } else {
+                    GridView(store: store, lock: lock)
+                }
             }
             .preferredColorScheme(.dark)
             .tint(.white)
         }
         .onChange(of: phase, initial: true) {
             switch phase {
-            case .active: store.start()
-            case .background: store.pause()
+            case .active:
+                if !lock.isLocked { store.start() }
+                Task { await lock.opened() }
+            case .background:
+                store.recorder.stop()
+                store.pause()
+                lock.close()
             default: break
             }
         }
+        .onChange(of: lock.isLocked) { if !lock.isLocked { store.start() } }
     }
 }

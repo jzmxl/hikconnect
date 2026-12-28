@@ -2,6 +2,7 @@ import SwiftUI
 
 struct GridView: View {
     let store: Store
+    let lock: Lock
     @State private var open: Int?
     @State private var showsSettings = false
     @Environment(\.horizontalSizeClass) private var width
@@ -27,6 +28,7 @@ struct GridView: View {
                 .padding(.horizontal, 8)
             }
             .background(.black)
+            .overlay(alignment: .bottom) { RecorderMessage(recorder: store.recorder).padding(.bottom, 16) }
             .navigationTitle("Cameras")
             .toolbarBackground(.black, for: .navigationBar)
             .toolbar {
@@ -36,7 +38,7 @@ struct GridView: View {
         .fullScreenCover(isPresented: Binding { open != nil } set: { if !$0 { open = nil } }) {
             ViewerView(store: store, selection: Binding { open ?? 0 } set: { open = $0 }) { open = nil }
         }
-        .sheet(isPresented: $showsSettings) { SettingsView(store: store) }
+        .sheet(isPresented: $showsSettings) { SettingsView(store: store, lock: lock) }
     }
 
     private var columns: [GridItem] {
