@@ -319,7 +319,9 @@ final class CamerasUITests: XCTestCase {
         type("p@ss/w#rd:1", into: app.secureTextFields["password"])
         connect.tap()
         if notNow.waitForExistence(timeout: 8) { notNow.tap() }
+        XCTAssert(notNow.waitForNonExistence(timeout: 5))
         waitFor(app.staticTexts["headline"], label: "All 10 live", 40)
+        sleep(1) // taps are ignored while that question fades away
         app.buttons["Smaller pictures"].tap()
         sleep(1)
         for _ in 0..<4 where !camera(2002).isHittable { app.swipeUp() }
