@@ -136,14 +136,18 @@ enum Stills {
     /// What happened while connecting, for working out what went wrong.
     var connectionDetails: String? { (source as? ReolinkHub)?.trace }
 
-    fileprivate init(id: Int, name: String, login: Login, cameras: [Camera], loginRejected: Bool = false, hub: ReolinkHub? = nil) {
+    /// Set for a Reolink recorder that turns out to need a connection for each camera.
+    fileprivate private(set) var isApart: Bool
+
+    fileprivate init(id: Int, name: String, login: Login, cameras: [Camera], loginRejected: Bool = false, isApart: Bool = false, hub: ReolinkHub? = nil) {
+        self.isApart = isApart
         (self.id, self.name, self.login, self.loginRejected) = (id, name, login, loginRejected)
         switch login {
         case .hikvision(let login):
             let web = NVRWeb(login: login)
             (self.web, source) = (web, HikvisionSource(login: login, web: web))
         case .reolink(let login):
-            (web, source) = (nil, hub ?? Site.hub(login))
+            (web, source) = (nil, hub ?? Site.hub(login, isApart: isApart))
         }
         models = cameras.map { camera in
             // Unique among all the recorders' cameras
@@ -152,12 +156,32 @@ enum Stills {
             if web == nil { model.onShape = { [weak self] in self?.onChange() } }
             return model
         }
+        (source as? ReolinkHub)?.listen(
+            onCameras: { [weak self] found in Task { @MainActor in self?.learnNames(found) } },
+            onApart: { [weak self] in Task { @MainActor in self?.keepApart() } })
+    }
+
+    private func learnNames(_ found: [Camera]) {
+        let new = named(models.map(\.camera), by: found)
+        guard new != models.map(\.camera) else { return }
+        for model in models where !new.contains(where: { $0.channel == model.camera.channel }) { model.stream.stop() }
+        models = models.compactMap { model in
+            guard let camera = new.first(where: { $0.channel == model.camera.channel }) else { return nil }
+            model.camera = camera
+            return model
+        }
+        onChange()
+    }
+
+    private func keepApart() {
+        isApart = true
+        onChange()
     }
 
     /// Tests have servers of their own.
-    fileprivate static func hub(_ login: ReolinkLogin) -> ReolinkHub {
+    fileprivate static func hub(_ login: ReolinkLogin, isApart: Bool = false) -> ReolinkHub {
         let server = ProcessInfo.processInfo.environment["REOLINK_SERVER"].map { [[NetAddress(host: $0, port: 9999)]] }
-        return ReolinkHub(login: login, servers: server)
+        return ReolinkHub(login: login, isApart: isApart, servers: server)
     }
 
     func fullStream(for model: CameraModel) -> CameraStream {
@@ -225,7 +249,7 @@ enum Stills {
                 login = .reolink(ReolinkLogin(uid: uid, user: saved.user, password: password ?? ""))
             } else { continue }
             sites.append(watched(Site(id: saved.id, name: saved.name, login: login, cameras: saved.cameras,
-                                      loginRejected: saved.loginRejected || password == nil)))
+                                      loginRejected: saved.loginRejected || password == nil, isApart: saved.isApart ?? false)))
         }
     }
 
@@ -334,7 +358,7 @@ enum Stills {
             var saved = SavedSite(id: site.id, name: site.name, user: site.login.user, cameras: site.models.map(\.camera), loginRejected: site.loginRejected)
             switch site.login {
             case .hikvision(let login): saved.address = login.address
-            case .reolink(let login): saved.uid = login.uid
+            case .reolink(let login): (saved.uid, saved.isApart) = (login.uid, site.isApart)
             }
             return saved
         }

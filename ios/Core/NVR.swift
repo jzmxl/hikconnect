@@ -10,6 +10,9 @@ struct Camera: Codable, Equatable, Identifiable {
     var aspect: Double?
 
     var id: Int { channel }
+
+    /// What a Reolink camera is called until its name is known.
+    static func unnamed(_ channel: Int) -> String { "Camera \(channel + 1)" }
 }
 
 enum Quality: Int {

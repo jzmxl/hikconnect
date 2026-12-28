@@ -27,7 +27,7 @@ between large and small pictures. Rename, reorder or hide cameras in Settings.
 
 ## Add a Reolink NVR
 
-In **Settings → Add a recorder**, choose Reolink and enter:
+You can add as many as you like. In **Settings → Add a recorder**, choose Reolink and enter:
 
 - its UID, which the Reolink app shows in the NVR's settings under Device Info
 - the NVR's own username and password, not a Reolink account
@@ -35,8 +35,8 @@ In **Settings → Add a recorder**, choose Reolink and enter:
 Nothing has to be installed at the other house. Reolink's servers introduce the phone to the NVR,
 as they do for the Reolink app, and pass the video on if the two can't connect directly. **UID**
 must be on in the NVR's network settings. These cameras are live only for now, with photos and
-recording. If connecting fails, **Copy connection details** says how far it got, without the UID,
-addresses or password.
+recording. If something doesn't work, **Copy connection details**, also in Settings, says how far it
+got, without the UID, addresses or password.
 
 Reolink doesn't publish how this works, so an update of theirs could break it.
 
@@ -89,7 +89,7 @@ xcodegen      # makes Cameras.xcodeproj, on a Mac
 
 `ios/fakenvr` imitates an NVR (`go run . -rtsp :8554 -http :8080`, login `admin` / `p@ss/w#rd:1`).
 It also imitates Reolink's servers with recorders behind them, on UDP port 9999. Their UIDs are
-`95270000FAKE0001` to `95270000FAKE0005`, each reached differently (see `reolink.go`).
+`95270000FAKE0001` to `95270000FAKE0007`, each reached differently (see `reolink.go`).
 
 ## Credits
 

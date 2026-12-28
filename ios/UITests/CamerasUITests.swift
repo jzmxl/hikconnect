@@ -308,12 +308,37 @@ final class CamerasUITests: XCTestCase {
         waitFor(app.staticTexts["headline"], label: "All 7 live", 30)
         app.buttons["Larger pictures"].tap()
 
+        // A second one, which won't send its cameras over one connection
         app.buttons["Settings"].tap()
         XCTAssert(app.staticTexts["Settings"].waitForExistence(timeout: 5))
-        for _ in 0..<6 where !add.isHittable { app.swipeUp() }
-        shot("ze both in settings")
-        app.buttons.matching(identifier: "Remove NVR from this phone").allElementsBoundByIndex.last!.tap()
-        app.buttons["Remove NVR"].tap()
+        for _ in 0..<8 where !add.isHittable { app.swipeUp() }
+        add.tap()
+        XCTAssert(app.textFields["uid"].waitForExistence(timeout: 5))
+        type("In-laws", into: app.textFields["site-name"])
+        type("95270000FAKE0006", into: app.textFields["uid"])
+        type("p@ss/w#rd:1", into: app.secureTextFields["password"])
+        connect.tap()
+        if notNow.waitForExistence(timeout: 8) { notNow.tap() }
+        waitFor(app.staticTexts["headline"], label: "All 10 live", 40)
+        app.buttons["Smaller pictures"].tap()
+        sleep(1)
+        for _ in 0..<4 where !camera(2002).isHittable { app.swipeUp() }
+        shot("zf three houses")
+        waitFor(camera(2002), label: "Back garden, Live")
+        app.buttons["Larger pictures"].tap()
+        app.terminate()
+        app.launch()
+        waitFor(app.staticTexts["headline"], label: "All 10 live", 20)
+
+        app.buttons["Settings"].tap()
+        XCTAssert(app.staticTexts["Settings"].waitForExistence(timeout: 5))
+        for house in ["In-laws", "Parents"] {
+            for _ in 0..<8 where !add.isHittable { app.swipeUp() }
+            shot("ze settings \(house)")
+            app.buttons.matching(identifier: "Remove NVR from this phone").allElementsBoundByIndex.last!.tap()
+            app.buttons["Remove NVR"].tap()
+            XCTAssert(app.buttons["Remove NVR"].waitForNonExistence(timeout: 5))
+        }
         app.buttons["Done"].tap()
         waitFor(app.staticTexts["headline"], label: "All 4 live")
         XCTAssertFalse(porch.exists)

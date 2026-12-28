@@ -24,7 +24,12 @@ import (
 // them, on UDP. What the recorder is like depends on its UID's last digit:
 //
 //	1 answers directly, 2 calls back instead, 3 can only be relayed,
-//	4 never answers, 5 is a single camera that doesn't list itself.
+//	4 never answers, 5 is a single camera that doesn't list itself,
+//	6 and 7 can't share a connection, and 6 doesn't list its cameras.
+//
+// They tell a connection's streams apart by their handles. Asking for another
+// with the same one ends the first, or on 7 is refused. To 6 and 7 all small
+// streams are the same, and all full ones.
 //
 // Any other UID is unknown. It hangs up without heartbeats, drops and shuffles
 // packets, and counts wrong passwords like the other one.
@@ -130,14 +135,14 @@ func serveReolink(streams map[string]*stream) {
 		}
 		uid, cid := tag(xml, "uid"), tag(xml, "cid")
 		digit := strings.TrimPrefix(uid, reolinkUID)
-		if len(digit) != 1 || !strings.Contains("12345", digit) {
+		if len(digit) != 1 || !strings.Contains("1234567", digit) {
 			register.WriteToUDP(helloPacket(tid, "<R2C_C_R><rsp>-3</rsp></R2C_C_R>"), from)
 			return
 		}
 		s := r.introduce(digit, cid)
 		dev, dmap, relayed := silent.address(), silent.address(), silent.address()
 		switch digit {
-		case "1", "5":
+		case "1", "5", "6", "7":
 			dev = direct.address()
 		case "2":
 			dmap = direct.address()
@@ -184,7 +189,12 @@ type reolinkSession struct {
 	nonce    string
 	key      cipher.Block
 	isIn     bool
-	previews map[uint16]chan struct{}
+	previews map[uint16]*preview
+}
+
+type preview struct {
+	handle int
+	stop   chan struct{}
 }
 
 type sentPacket struct {
@@ -200,7 +210,7 @@ func (r *reolink) introduce(digit, cid string) *reolinkSession {
 	}
 	r.next++
 	s := &reolinkSession{r: r, digit: digit, sid: strconv.Itoa(5000 + r.next), cid: cid, did: uint32(100 + r.next), early: map[uint32][]byte{},
-		sent: map[uint32]*sentPacket{}, previews: map[uint16]chan struct{}{}, nonce: fmt.Sprintf("nonce-%d", r.next)}
+		sent: map[uint32]*sentPacket{}, previews: map[uint16]*preview{}, nonce: fmt.Sprintf("nonce-%d", r.next)}
 	r.sessions[cid] = s
 	return s
 }
@@ -227,7 +237,7 @@ func (r *reolink) greet(u udp, tid uint32, xml string, from *net.UDPAddr) {
 	way := tag(xml, "conn")
 	switch {
 	case tag(xml, "C2D_T") != "" && tag(xml, "sid") == s.sid:
-		if way == "local" && (s.digit == "1" || s.digit == "5") || way == "relay" && s.digit == "3" {
+		if way == "local" && strings.Contains("1567", s.digit) || way == "relay" && s.digit == "3" {
 			confirm(way)
 		}
 	case tag(xml, "C2D_A") != "":
@@ -247,10 +257,10 @@ func (s *reolinkSession) close() {
 		return
 	}
 	s.isOpen = false
-	for _, stop := range s.previews {
-		close(stop)
+	for _, p := range s.previews {
+		close(p.stop)
 	}
-	s.previews = map[uint16]chan struct{}{}
+	s.previews = map[uint16]*preview{}
 	reolinkMu.Lock()
 	reolinkLive--
 	reolinkMu.Unlock()
@@ -425,12 +435,12 @@ func (s *reolinkSession) message(head, body []byte) {
 		reolinkMu.Lock()
 		reolinkLogins++
 		reolinkMu.Unlock()
-		about, count := "NVR", 8
+		about, count := "NVR", 4
 		if s.digit == "5" {
 			about, count = "IPC", 1
 		}
 		s.reply(1, channel, 0, number, 200, nil, s.crypt([]byte(fmt.Sprintf(xmlHead+`<body><DeviceInfo version="1.1"><typeInfo>%s</typeInfo><channelNum>%d</channelNum></DeviceInfo></body>`, about, count)), true), false)
-		if s.digit != "5" {
+		if s.digit != "5" && s.digit != "6" {
 			list := ""
 			for i, name := range []string{"Porch &amp; path", "Drive", "Back garden", ""} {
 				state := "connect"
@@ -459,16 +469,36 @@ func (s *reolinkSession) message(head, body []byte) {
 			s.reply(3, channel, kind, number, 400, nil, nil, false)
 			return
 		}
+		handle, _ := strconv.Atoi(tag(xml, "handle"))
+		if s.digit == "6" || s.digit == "7" {
+			handle &^= 255
+		}
+		for other, p := range s.previews {
+			if p.handle == handle && s.digit == "7" {
+				s.reply(3, channel, kind, number, 430, nil, nil, false)
+				return
+			} else if p.handle == handle {
+				close(p.stop)
+				delete(s.previews, other)
+			}
+		}
 		s.reply(3, channel, kind, number, 200, nil, nil, false)
-		stop := make(chan struct{})
-		s.previews[number] = stop
-		go s.preview(stream, channel, kind, number, stop)
+		p := &preview{handle, make(chan struct{})}
+		s.previews[number] = p
+		go s.preview(stream, channel, kind, number, p.stop)
 	case 4:
-		if stop := s.previews[number]; stop != nil {
-			close(stop)
+		if p := s.previews[number]; p != nil {
+			close(p.stop)
 			delete(s.previews, number)
 		}
 		s.reply(4, channel, kind, number, 200, nil, nil, false)
+	case 44:
+		names := []string{"Porch &amp; path", "Drive", "Back garden"}
+		if s.digit == "5" || int(channel) >= len(names) || tag(ext, "channelId") != strconv.Itoa(int(channel)) {
+			s.reply(44, channel, kind, number, 400, nil, nil, false)
+			return
+		}
+		s.reply(44, channel, kind, number, 200, nil, s.crypt([]byte(fmt.Sprintf(xmlHead+`<body><OsdDatetime version="1.1"><channelId>%d</channelId><enable>1</enable></OsdDatetime><OsdChannelName version="1.1"><channelId>%d</channelId><name>%s</name></OsdChannelName></body>`, channel, channel, names[channel])), true), false)
 	}
 }
 
@@ -478,7 +508,7 @@ func (s *reolinkSession) preview(stream *stream, channel, kind byte, number uint
 	send := func(item []byte, isKey bool) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if !s.isOpen || s.previews[number] != stop {
+		if !s.isOpen || s.previews[number] == nil || s.previews[number].stop != stop {
 			return
 		}
 		for len(item) > 0 {

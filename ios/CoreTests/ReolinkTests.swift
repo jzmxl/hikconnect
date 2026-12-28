@@ -179,6 +179,13 @@ final class ReolinkTests: XCTestCase {
                           servers: [[NetAddress(host: String(parts[0]), port: UInt16(parts[1])!)]])
     }
 
+    private final class Flag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _isSet = false
+        var isSet: Bool { lock.withLock { _isSet } }
+        func set() { lock.withLock { _isSet = true } }
+    }
+
     private final class Watcher: @unchecked Sendable {
         private let lock = NSLock()
         private var _frames: [Frame] = [], _failure: StreamFailure?
@@ -234,6 +241,45 @@ final class ReolinkTests: XCTestCase {
             watchers.forEach { $0.feed?.stop() }
             hub.close()
         }
+    }
+
+    /// All the small pictures at once, however the recorder treats them.
+    private func playTogether(_ digit: Int) async throws {
+        let isApart = Flag()
+        guard let target = ProcessInfo.processInfo.environment["REOLINK_TEST"] else { throw XCTSkip("REOLINK_TEST isn't set") }
+        let parts = target.split(separator: ":")
+        let hub = ReolinkHub(login: ReolinkLogin(uid: "95270000FAKE000\(digit)", user: "admin", password: "p@ss/w#rd:1"),
+                             servers: [[NetAddress(host: String(parts[0]), port: UInt16(parts[1])!)]])
+        hub.listen { isApart.set() }
+        let cameras = try await hub.findCameras()
+        XCTAssertEqual(cameras.map(\.name), ["Porch & path", "Drive", "Back garden"])
+        // The third has only a full stream
+        for _ in 0..<2 {
+            let watchers = [Watcher(hub, 0, .small), Watcher(hub, 1, .small), Watcher(hub, 2, .full), Watcher(hub, 0, .full)]
+            try await until { watchers.allSatisfy { $0.frames.count >= 60 } }
+            let counts = watchers.map(\.frames.count)
+            XCTAssert(counts.allSatisfy { $0 >= 60 }, "\(counts) \(watchers.map(\.failure))\n\(hub.trace)")
+            try await Task.sleep(nanoseconds: 1_500_000_000)
+            for (watcher, count) in zip(watchers, counts) { XCTAssertGreaterThan(watcher.frames.count, count + 20, "all of them must go on") }
+            XCTAssert(hub.trace.contains("camera 1 small: asked"), hub.trace)
+            watchers.forEach { $0.feed?.stop() }
+            hub.close()
+        }
+        XCTAssertEqual(isApart.isSet, digit > 5)
+    }
+
+    func testPlaysTogetherOnOneConnection() async throws { try await playTogether(1) }
+    func testPlaysTogetherWhenStreamsReplaceEachOther() async throws { try await playTogether(6) }
+    func testPlaysTogetherWhenStreamsAreRefused() async throws { try await playTogether(7) }
+
+    func testKeepsNamesPeopleGave() {
+        let cameras = [Camera(channel: 0, name: "Camera 1", aspect: 1.5), Camera(channel: 1, name: "Mine"),
+                       Camera(channel: 2, name: "Camera 3", aspect: 1), Camera(channel: 7, name: "Camera 8")]
+        let found = [Camera(channel: 0, name: "Drive"), Camera(channel: 1, name: "Street")]
+        XCTAssertEqual(named(cameras, by: found), [Camera(channel: 0, name: "Drive", aspect: 1.5), Camera(channel: 1, name: "Mine"), Camera(channel: 2, name: "Camera 3", aspect: 1)])
+        XCTAssertEqual(named(cameras, by: []), cameras)
+        XCTAssertEqual(named(cameras, by: [Camera(channel: 0, name: "Camera 1")]), cameras)
+        XCTAssertEqual(merge(found, into: cameras).map(\.name), ["Drive", "Mine"])
     }
 
     func testComesBackAfterClosing() async throws {

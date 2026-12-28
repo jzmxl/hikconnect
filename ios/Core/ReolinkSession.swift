@@ -38,14 +38,24 @@ struct ReolinkSession {
     private var began = 0.0, readyAt = 0.0, pingedAt = 0.0
     private var ping: UInt16?
     private var channelCount = 0
-    private var isListed = false, hasAsked = false
+    private var isListed: Bool, hasAsked = false
+    /// Which camera's name each message asked for, and what came back.
+    private var nameAsked: [UInt16: Int] = [:]
+    private var names: [Int: String] = [:]
+    /// How often each stream was asked for, and the pictures that came.
+    private var tally: [String: (asked: Int, pictures: Int)] = [:]
     private var playing: [UInt16: Playing] = [:]
     private(set) var notes: [String] = []
 
     var isLoggedIn: Bool { stage == .ready }
 
-    init(user: String, password: String, manner: Manner = Manner()) {
-        (self.user, self.password, self.manner) = (user, password, manner)
+    /// What each stream came to, for working out what went wrong.
+    var summary: [String] {
+        tally.sorted { $0.key < $1.key }.map { "\($0.key): asked \($0.value.asked) times, \($0.value.pictures) pictures" }
+    }
+
+    init(user: String, password: String, manner: Manner = Manner(), listsCameras: Bool = true) {
+        (self.user, self.password, self.manner, isListed) = (user, password, manner, !listsCameras)
     }
 
     mutating func start(now: Double) -> [Event] {
@@ -57,6 +67,7 @@ struct ReolinkSession {
     mutating func play(channel: Int, quality: Quality) -> (UInt16, [Event]) {
         let id = number(), channel = UInt8(clamping: channel)
         playing[id] = Playing(channel: channel, quality: quality)
+        tally[name(channel, quality), default: (0, 0)].asked += 1
         let message = preview(3, id, channel, quality, "<streamType>\(quality == .full ? "mainStream" : "subStream")</streamType>\n")
         return (id, [.send(message)])
     }
@@ -80,14 +91,22 @@ struct ReolinkSession {
         if readyAt == 0 { (readyAt, pingedAt) = (now, now) }
         var events: [Event] = []
         if !isListed {
-            // It should say without being asked. Failing that, count them.
-            if now - readyAt > 5 {
+            // It should say without being asked. Failing that, ask for each
+            // camera's name. Failing that too, count them.
+            let channels = 0..<min(max(channelCount, 1), 64)
+            if now - readyAt > 5 || (hasAsked && nameAsked.isEmpty) {
                 isListed = true
-                notes.append("no camera list, \(channelCount) channels")
-                events.append(.cameras((0..<min(max(channelCount, 1), 64)).map { Camera(channel: $0, name: "Camera \($0 + 1)") }))
-            } else if now - readyAt > 2, !hasAsked {
+                notes.append("no camera list, \(channelCount) channels, \(names.count) names")
+                let named = channels.filter { names[$0] != nil }
+                events.append(.cameras((named.isEmpty ? Array(channels) : named).map { Camera(channel: $0, name: names[$0] ?? Camera.unnamed($0)) }))
+            } else if now - readyAt > 1.5, !hasAsked {
                 hasAsked = true
                 events.append(.send(message(145, channel: manner.channel, number: number(), body: "<body>\n</body>")))
+                for channel in channels {
+                    let id = number()
+                    nameAsked[id] = channel
+                    events.append(.send(message(44, channel: UInt8(channel), number: id, header: about(UInt8(channel)), body: "")))
+                }
             }
         }
         if now - pingedAt > 2.5 {
@@ -155,12 +174,18 @@ struct ReolinkSession {
                 let name = info["devName"]?.value ?? "", state = info["state"]?.value.lowercased()
                 // Every unused socket is listed too.
                 if state == "none", name.isEmpty, (info["uid"]?.value ?? "").isEmpty { return nil }
-                return Camera(channel: channel, name: name.isEmpty ? "Camera \(channel + 1)" : name)
+                return Camera(channel: channel, name: name.isEmpty ? Camera.unnamed(channel) : name)
             }
             guard !cameras.isEmpty else { return [] }
             isListed = true
             notes.append("\(cameras.count) cameras listed")
             return [.cameras(cameras.sorted { $0.channel < $1.channel })]
+        case (.ready, 44):
+            guard let channel = nameAsked.removeValue(forKey: m.number), m.code < 400 else { return [] }
+            // One that answers without a name is still there.
+            let name = cipher.text(m.body, channel: m.channel)?["OsdChannelName"]?["name"]?.value ?? ""
+            names[channel] = name.isEmpty ? Camera.unnamed(channel) : name
+            return []
         case (.ready, 234):
             // Answered, or it hangs up. But an answer to ours needs none.
             if m.number == ping { return [] }
@@ -176,7 +201,7 @@ struct ReolinkSession {
             if m.code == 200 || m.code == 0 { return [] }
             guard !stream.isPlaying else { return [] }
             playing[m.number] = nil
-            notes.append("camera \(m.channel) \(stream.quality) refused (\(m.code))")
+            note("\(name(stream.channel, stream.quality)) refused (\(m.code))")
             return [.refused(m.number, m.code == 400 ? .noSuchStream : .refused)]
         }
         playing[m.number] = nil // so that what follows changes it in place
@@ -198,6 +223,7 @@ struct ReolinkSession {
         }
         guard !data.starts(with: Array("<?xml".utf8)) else { return [] }
         var events = stream.video.add(data).map { Event.frame(m.number, $0) }
+        tally[name(stream.channel, stream.quality)]?.pictures += events.count
         if !stream.isPlaying, !events.isEmpty {
             stream.isPlaying = true
             events.insert(.playing(m.number), at: 0)
@@ -207,17 +233,26 @@ struct ReolinkSession {
 
     // MARK: Messages out
 
+    private mutating func note(_ text: String) {
+        if !notes.contains(text) { notes.append(text) }
+    }
+
+    private func name(_ channel: UInt8, _ quality: Quality) -> String { "camera \(channel + 1) \(quality == .full ? "full" : "small")" }
+
+    private func about(_ channel: UInt8) -> String { "<Extension version=\"1.1\">\n<channelId>\(channel)</channelId>\n</Extension>" }
+
     private mutating func number() -> UInt16 {
-        repeat { lastNumber = lastNumber == .max ? 1 : lastNumber + 1 } while playing[lastNumber] != nil
+        repeat { lastNumber = lastNumber == .max ? 1 : lastNumber + 1 } while playing[lastNumber] != nil || nameAsked[lastNumber] != nil
         return lastNumber
     }
 
     private func cipherForLogin(_ code: UInt16) -> ReolinkCipher { code & 255 == 0 ? .plain : .pattern }
 
     private func preview(_ command: UInt32, _ id: UInt16, _ channel: UInt8, _ quality: Quality, _ type: String) -> [UInt8] {
-        message(command, channel: channel, stream: quality == .full ? 0 : 1, number: id,
-                header: "<Extension version=\"1.1\">\n<channelId>\(channel)</channelId>\n</Extension>",
-                body: "<body>\n<Preview version=\"1.0\">\n<channelId>\(channel)</channelId>\n<handle>\(quality == .full ? 0 : 256)</handle>\n\(type)</Preview>\n</body>")
+        // The handle tells the streams of a connection apart. Two with the same
+        // one can't play together.
+        message(command, channel: channel, stream: quality == .full ? 0 : 1, number: id, header: about(channel),
+                body: "<body>\n<Preview version=\"1.0\">\n<channelId>\(channel)</channelId>\n<handle>\((quality == .full ? 0 : 256) + Int(channel))</handle>\n\(type)</Preview>\n</body>")
     }
 
     private func message(_ command: UInt32, channel: UInt8, stream: UInt8 = 0, number: UInt16 = 0,

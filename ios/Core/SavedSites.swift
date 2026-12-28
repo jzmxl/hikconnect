@@ -10,6 +10,8 @@ struct SavedSite: Codable, Equatable {
     var user: String
     var cameras: [Camera]
     var loginRejected = false
+    /// A Reolink recorder that needs a connection for each camera.
+    var isApart: Bool?
 
     /// Before there could be several, there was one, kept differently.
     private struct Only: Decodable {
@@ -26,12 +28,24 @@ struct SavedSite: Codable, Equatable {
     }
 }
 
+/// The cameras as they are, once a Reolink recorder says what they're called.
+/// Names the person gave stay. Empty sockets that were only guessed at go.
+func named(_ cameras: [Camera], by found: [Camera]) -> [Camera] {
+    let names = Dictionary(found.map { ($0.channel, $0.name) }) { $1 }
+    guard found.contains(where: { $0.name != Camera.unnamed($0.channel) }) else { return cameras }
+    return cameras.compactMap { camera in
+        guard camera.name == Camera.unnamed(camera.channel) else { return camera }
+        guard let name = names[camera.channel] else { return camera.aspect == nil ? nil : camera }
+        return Camera(channel: camera.channel, name: name, aspect: camera.aspect)
+    }
+}
+
 /// The cameras just found, with the names and order the person gave them before.
 func merge(_ found: [Camera], into old: [Camera]) -> [Camera] {
     var new = Dictionary(found.map { ($0.channel, $0) }) { $1 }
     let kept = old.compactMap { before -> Camera? in
         guard let now = new.removeValue(forKey: before.channel) else { return nil }
-        return Camera(channel: before.channel, name: before.name, aspect: now.aspect ?? before.aspect)
+        return Camera(channel: before.channel, name: before.name == Camera.unnamed(before.channel) ? now.name : before.name, aspect: now.aspect ?? before.aspect)
     }
     return kept + new.values.sorted { $0.channel < $1.channel }
 }

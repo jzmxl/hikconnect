@@ -72,6 +72,7 @@ struct SettingsView: View {
             .onMove { store.move(in: site, from: $0, to: $1) }
             .onDelete { store.remove(in: site, at: $0) }
             NavigationLink("Change login or find cameras again") { setup(site, title: "NVR login") }
+            if let details = site.connectionDetails { CopyDetails(details: details) }
             Button("Remove NVR from this phone", role: .destructive) { removing = site }
         } header: {
             Text(store.sites.count > 1 ? site.name : "Cameras")
