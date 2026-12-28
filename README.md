@@ -3,7 +3,7 @@
 A fast, dark iPhone app for watching a Hikvision NVR live. It talks straight to the NVR, not
 through Hikvision's servers.
 
-It shows live view only. Keep Hik-Connect for recordings and motion alerts.
+It shows live video and plays back what the NVR recorded. Keep Hik-Connect for motion alerts.
 
 ## Get the IPA
 
@@ -23,6 +23,12 @@ Sideloadly, which signs it with your Apple ID. With a free Apple ID it has to be
 The app finds the cameras and their names. Tap one for full screen, swipe sideways to change
 camera, pinch or double-tap to zoom, and swipe down to close. A green dot means live; otherwise
 you see how old the picture is. Rename, reorder or hide cameras in Settings.
+
+## Look back
+
+In full screen, drag the timeline at the bottom to the right to go back. Lighter stretches have
+footage. Pinch the timeline to see more or less time, or tap the day to jump further. **Go live**
+returns to now. Swiping to another camera shows the same moment there.
 
 ## Away from home
 

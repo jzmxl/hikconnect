@@ -9,9 +9,15 @@ let log = Logger(subsystem: "app.cameras.viewer", category: "stream")
     func show(_ picture: CVPixelBuffer)
 }
 
+/// Something views can show pictures from.
+@MainActor protocol PictureSource: AnyObject {
+    func attach(_ view: PictureView)
+    func detach(_ view: PictureView)
+}
+
 /// One live stream, kept running until it's stopped. It says it's live only
 /// while pictures are actually arriving.
-@MainActor @Observable final class CameraStream {
+@MainActor @Observable final class CameraStream: PictureSource {
     enum State: Equatable {
         case idle, connecting, live, stalled, waiting(StreamFailure)
     }
@@ -92,7 +98,7 @@ let log = Logger(subsystem: "app.cameras.viewer", category: "stream")
             }
         }
         let connection = StreamConnection(
-            login: login, channel: channel, quality: quality, queue: attempt.queue,
+            login: login, url: login.address.rtspURL(channel: channel, quality), queue: attempt.queue,
             onEvent: { [decoder = attempt.decoder] event in
                 switch event {
                 case .playing: onMain { $0.askForKeyframe() }
@@ -163,7 +169,7 @@ func probe(_ login: NVRLogin, channel: Int, quality: Quality) async throws -> Vi
     return try await withCheckedThrowingContinuation { continuation in
         var waiting: CheckedContinuation<VideoFormat, Error>? = continuation
         let new = StreamConnection(
-            login: login, channel: channel, quality: quality, queue: queue,
+            login: login, url: login.address.rtspURL(channel: channel, quality), queue: queue,
             onEvent: { event in
                 if case .found(let format) = event {
                     waiting?.resume(returning: format)

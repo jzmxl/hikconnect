@@ -53,6 +53,22 @@ final class LiveTests: XCTestCase {
         return outcome
     }
 
+    /// Only fakenvr has recordings. Its clock is two hours ahead of UTC.
+    func testPlaysRecordings() throws {
+        func path(hoursAgo: Double) -> String {
+            let start = Date.now + 7200 - hoursAgo * 3600
+            return "/Streaming/tracks/101/?starttime=\(NVRTime.short(start))&endtime=\(NVRTime.short(start + 4))"
+        }
+        let o = try watch(path(hoursAgo: 1), frames: 100)
+        XCTAssertNil(o.error)
+        XCTAssertGreaterThanOrEqual(o.frames.count, 100)
+        XCTAssertEqual(o.frames.first?.isKeyframe, true)
+        var pacer = Pacer()
+        for frame in o.frames.prefix(100) { _ = pacer.due(frame.time, now: 0) }
+        XCTAssertEqual(pacer.elapsed, 99 * 0.04, accuracy: 0.01)
+        XCTAssertEqual(try watch(path(hoursAgo: 2.5)).error, .noSuchStream)
+    }
+
     func testPlaysH264AndH265() throws {
         for (path, codec) in [("/Streaming/Channels/101", Codec.h264), ("/Streaming/Channels/202", .h265)] {
             let o = try watch(path)

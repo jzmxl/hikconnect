@@ -7,11 +7,11 @@ final class VideoView: UIView, PictureView {
     override static var layerClass: AnyClass { AVSampleBufferDisplayLayer.self }
     private var display: AVSampleBufferDisplayLayer { layer as! AVSampleBufferDisplayLayer }
 
-    weak var stream: CameraStream? {
+    weak var source: PictureSource? {
         didSet {
-            guard oldValue !== stream else { return }
+            guard oldValue !== source else { return }
             oldValue?.detach(self)
-            stream?.attach(self)
+            source?.attach(self)
         }
     }
 
@@ -46,13 +46,14 @@ struct LiveVideo: UIViewRepresentable {
     let stream: CameraStream
 
     func makeUIView(context _: Context) -> VideoView { VideoView() }
-    func updateUIView(_ view: VideoView, context _: Context) { view.stream = stream }
+    func updateUIView(_ view: VideoView, context _: Context) { view.source = stream }
 }
 
 /// A camera filling the screen, with pinch and double-tap zoom.
 struct ZoomableCamera: UIViewRepresentable {
     let model: CameraModel
     let full: CameraStream?
+    let playback: Playback?
     let isCurrent: Bool
     let onTap: () -> Void
     let onClose: () -> Void
@@ -61,11 +62,16 @@ struct ZoomableCamera: UIViewRepresentable {
 
     func updateUIView(_ view: ZoomView, context _: Context) {
         view.aspect = model.aspect
+        // Never a live picture during playback, nor the other way round.
+        let isLive = playback?.isActive != true
         view.still.image = model.still
-        view.small.stream = model.stream
-        view.small.isHidden = !model.isLive
-        view.full.stream = full
-        view.full.isHidden = full?.state != .live
+        view.still.isHidden = !isLive
+        view.small.source = model.stream
+        view.small.isHidden = !isLive || !model.isLive
+        view.full.source = full
+        view.full.isHidden = !isLive || full?.state != .live
+        view.recorded.source = playback
+        view.recorded.isHidden = isLive || playback?.hasPicture != true || playback?.state == .nothing
         view.onTap = onTap
         view.onClose = onClose
         if !isCurrent { view.zoomScale = 1 }
@@ -76,6 +82,7 @@ final class ZoomView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDel
     let still = UIImageView()
     let small = VideoView()
     let full = VideoView()
+    let recorded = VideoView()
     var onTap = {}
     var onClose = {}
     var aspect = 16.0 / 9 { didSet { if aspect != oldValue { setNeedsLayout() } } }
@@ -92,7 +99,7 @@ final class ZoomView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDel
         contentInsetAdjustmentBehavior = .never
         still.contentMode = .scaleToFill
         addSubview(content)
-        [still, small, full].forEach(content.addSubview)
+        [still, small, full, recorded].forEach(content.addSubview)
         panGestureRecognizer.isEnabled = false // until zoomed, swipes change camera
 
         let double = UITapGestureRecognizer(target: self, action: #selector(doubleTapped))
@@ -115,7 +122,7 @@ final class ZoomView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDel
         content.frame = CGRect(origin: .zero, size: bounds.size)
         contentSize = bounds.size
         let picture = AVMakeRect(aspectRatio: CGSize(width: aspect, height: 1), insideRect: content.bounds)
-        [still, small, full].forEach { $0.frame = picture }
+        [still, small, full, recorded].forEach { $0.frame = picture }
     }
 
     func viewForZooming(in _: UIScrollView) -> UIView? { content }

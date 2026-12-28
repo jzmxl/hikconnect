@@ -192,6 +192,13 @@ enum Stills {
         return stream
     }
 
+    func playback(for model: CameraModel) -> Playback? {
+        guard let login, let web else { return nil }
+        let playback = Playback(channel: model.id, login: login, web: web)
+        playback.onFailure = { [weak self] in self?.failed($0) }
+        return playback
+    }
+
     func start() {
         isActive = true
         guard !loginRejected else { return }

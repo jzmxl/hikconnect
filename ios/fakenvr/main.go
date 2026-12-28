@@ -4,6 +4,11 @@
 //
 // Channel 1 is ordinary. Channel 2 is 4:3 with an H.265 small stream.
 // Channel 3 has no small stream. Channel 4 is ordinary.
+//
+// Recordings go back three days in half-hour clips, with nothing between three
+// and two hours ago, and are in grey. The recorder's clock is two hours ahead
+// of UTC but it labels its times UTC. It lists ten clips at a time and ignores
+// requests for the next page. It sends footage as fast as it's taken.
 package main
 
 import (
@@ -38,8 +43,9 @@ var (
 
 	mu       sync.Mutex
 	wrong    int
-	accepted int // connections that logged in
-	keyframe int // keyframes asked for
+	accepted int    // connections that logged in
+	keyframe int    // keyframes asked for
+	played   string // where the last playback began
 )
 
 // ---- Video
@@ -153,6 +159,67 @@ func login(authorization, method, nonce string) string {
 	return ""
 }
 
+// ---- Recordings
+
+const (
+	compact = "20060102T150405Z"
+	long    = "2006-01-02T15:04:05Z"
+	clip    = 30 * time.Minute
+)
+
+type span struct{ from, to time.Time }
+
+var (
+	footage  *stream
+	trackURL = regexp.MustCompile(`/Streaming/tracks/(\d+)/?\?starttime=(\w+)&endtime=(\w+)`)
+	started  = clock()
+)
+
+func clock() time.Time { return time.Now().UTC().Add(2 * time.Hour) }
+
+func recorded(t time.Time) bool {
+	ago := started.Sub(t)
+	return t.Before(clock()) && ago < 72*time.Hour && !(ago < 3*time.Hour && ago >= 2*time.Hour)
+}
+
+func clips(from, to time.Time) (found []span) {
+	for t := started.Add(-72 * time.Hour); t.Before(clock()); t = t.Add(clip) {
+		end := t.Add(clip)
+		if now := clock(); end.After(now) {
+			end = now
+		}
+		if recorded(t) && end.After(from) && t.Before(to) {
+			found = append(found, span{t, end})
+		}
+	}
+	return found
+}
+
+var searched = regexp.MustCompile(`(?s)<trackID>(\d+)</trackID>.*<startTime>(.+)</startTime><endTime>(.+)</endTime>.*<searchResultPostion>`)
+
+func search(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	m := searched.FindSubmatch(body)
+	if m == nil {
+		http.Error(w, "badXmlContent", http.StatusBadRequest)
+		return
+	}
+	from, _ := time.Parse(long, string(m[2]))
+	to, _ := time.Parse(long, string(m[3]))
+	found, status := clips(from, to), "OK"
+	if len(found) == 0 {
+		status = "NO MATCHES"
+	}
+	if len(found) > 10 {
+		found, status = found[:10], "MORE"
+	}
+	fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?><CMSearchResult version="1.0" xmlns="http://www.hikvision.com/ver20/XMLSchema"><responseStatus>true</responseStatus><responseStatusStrg>%s</responseStatusStrg><numOfMatches>%d</numOfMatches><matchList>`, status, len(found))
+	for _, c := range found {
+		fmt.Fprintf(w, `<searchMatchItem><trackID>%s</trackID><timeSpan><startTime>%s</startTime><endTime>%s</endTime></timeSpan></searchMatchItem>`, m[1], c.from.Format(long), c.to.Format(long))
+	}
+	fmt.Fprint(w, `</matchList></CMSearchResult>`)
+}
+
 func serve(conn net.Conn, streams map[string]*stream) {
 	defer conn.Close()
 	random := make([]byte, 16)
@@ -171,6 +238,9 @@ func serve(conn net.Conn, streams map[string]*stream) {
 		close(frames)
 	}()
 	first := true
+	var playing *span
+	gone := make(chan struct{})
+	defer close(gone)
 	for {
 		line, err := in.ReadString('\n')
 		if err != nil {
@@ -210,6 +280,50 @@ func serve(conn net.Conn, streams map[string]*stream) {
 			mu.Lock()
 			accepted++
 			mu.Unlock()
+		}
+		if m := trackURL.FindStringSubmatch(uri); m != nil {
+			playing = nil
+			from, err1 := time.Parse(compact, m[2])
+			to, err2 := time.Parse(compact, m[3])
+			if err1 == nil && err2 == nil && streams[m[1]] != nil && strings.HasSuffix(m[1], "01") && from.Before(to) && recorded(from) {
+				playing = &span{from, to}
+			}
+		}
+		if strings.Contains(uri, "/Streaming/tracks/") {
+			if playing == nil {
+				reply("404 Not Found", nil, "")
+				continue
+			}
+			base := uri[:strings.Index(uri, "/Streaming")] + "/Streaming/tracks/101/"
+			switch method {
+			case "DESCRIBE":
+				reply("200 OK", []string{"Content-Type: application/sdp", "Content-Base: " + base}, footage.sdp(base))
+			case "SETUP":
+				reply("200 OK", []string{"Session: 99;timeout=60", "Transport: RTP/AVP/TCP;unicast;interleaved=0-1"}, "")
+			case "PLAY":
+				reply("200 OK", []string{"Session: 99"}, "")
+				mu.Lock()
+				played = playing.from.Format(compact)
+				mu.Unlock()
+				go func(count int) {
+					all := make(chan [][]byte)
+					go footage.send(conn, &out, all)
+					defer close(all)
+					for i := range count {
+						select {
+						case all <- footage.frames[i%len(footage.frames)]:
+						case <-gone:
+							return
+						}
+					}
+				}(int(playing.to.Sub(playing.from).Seconds() * 25))
+			default:
+				reply("200 OK", nil, "")
+				if method == "TEARDOWN" {
+					return
+				}
+			}
+			continue
 		}
 		match := regexp.MustCompile(`(?i)/Streaming/Channels/(\d+)`).FindStringSubmatch(uri)
 		var s *stream
@@ -321,6 +435,7 @@ func main() {
 		"301": load("wide.h264"),
 		"401": load("wide.h264"), "402": load("small.h264"),
 	}
+	footage = load("recorded.h264")
 
 	http.HandleFunc("/ISAPI/", func(w http.ResponseWriter, r *http.Request) {
 		if refuse := login(r.Header.Get("Authorization"), r.Method, "webnonce"); refuse != "" {
@@ -342,6 +457,14 @@ func main() {
 			mu.Unlock()
 			return
 		}
+		switch r.URL.Path {
+		case "/ISAPI/ContentMgmt/search":
+			search(w, r)
+			return
+		case "/ISAPI/System/time":
+			fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?><Time version="2.0"><timeMode>NTP</timeMode><localTime>%s+02:00</localTime><timeZone>CST-2:00:00</timeZone></Time>`, clock().Format("2006-01-02T15:04:05"))
+			return
+		}
 		if r.URL.Path != "/ISAPI/ContentMgmt/InputProxy/channels" {
 			http.NotFound(w, r)
 			return
@@ -361,7 +484,7 @@ func main() {
 	http.HandleFunc("/test/stats", func(w http.ResponseWriter, _ *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
-		fmt.Fprintf(w, `{"wrong":%d,"accepted":%d,"keyframes":%d}`, wrong, accepted, keyframe)
+		fmt.Fprintf(w, `{"wrong":%d,"accepted":%d,"keyframes":%d,"played":"%s","clock":"%s"}`, wrong, accepted, keyframe, played, clock().Format(compact))
 	})
 	http.HandleFunc("/test/unlock", func(http.ResponseWriter, *http.Request) {
 		mu.Lock()

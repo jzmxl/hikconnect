@@ -79,7 +79,7 @@ final class FrameTests: XCTestCase {
         var a = FrameAssembler(format: ready)
         XCTAssertEqual(a.add(packet: packet(1, time: 1, marker: true, [0x41, 9])), [])
         let key = a.add(packet: packet(2, time: 2, marker: true, [0x65, 9]))
-        XCTAssertEqual(key, [Frame(format: ready, isKeyframe: true, data: Data([0, 0, 0, 2, 0x65, 9]))])
+        XCTAssertEqual(key, [Frame(format: ready, isKeyframe: true, data: Data([0, 0, 0, 2, 0x65, 9]), time: 2)])
         XCTAssertEqual(a.add(packet: packet(3, time: 3, marker: true, [0x41, 9])).first?.isKeyframe, false)
     }
 
@@ -163,5 +163,59 @@ final class SetupTests: XCTestCase {
         let refusal = { (n: Int) in Array("RTSP/1.0 401 No\r\nCSeq: \(n)\r\nWWW-Authenticate: Digest realm=\"r\", nonce=\"n\(n)\"\r\n\r\n".utf8) }
         XCTAssertEqual(try client.receive(refusal(1)).count, 1)
         XCTAssertThrowsError(try client.receive(refusal(2))) { XCTAssertEqual($0 as? RTSPError, .badLogin) }
+    }
+}
+
+final class PlaybackTests: XCTestCase {
+    private func time(_ text: String) -> Date { NVRTime.parse(text)! }
+
+    func testReadsTheRecordersClockAsWritten() {
+        XCTAssertEqual(NVRTime.long(time("2026-07-01T14:05:09+01:00")), "2026-07-01T14:05:09Z")
+        XCTAssertEqual(NVRTime.short(time("2026-07-01 14:05:09Z")), "20260701T140509Z")
+        XCTAssertEqual(time("20260701T140509Z"), time("2026-07-01T14:05:09-06:00"))
+        XCTAssertNil(NVRTime.parse("2026-07-01"))
+        XCTAssertEqual(parseClock(Data("<Time><localTime>2026-07-01T14:05:09+01:00</localTime></Time>".utf8)), time("20260701T140509Z"))
+    }
+
+    func testPlaybackAddress() {
+        XCTAssertEqual(NVRAddress("192.168.1.50")!.playbackURL(channel: 3, from: time("20261228T120000Z"), to: time("20261228T130000Z")),
+                       "rtsp://192.168.1.50:554/Streaming/tracks/301/?starttime=20261228T120000Z&endtime=20261228T130000Z")
+    }
+
+    func testJoinsClipsAndFindsTheNext() {
+        func clip(_ a: Double, _ b: Double) -> Footage { Footage(start: Date(timeIntervalSince1970: a), end: Date(timeIntervalSince1970: b)) }
+        let all = [clip(100, 200), clip(0, 98), clip(150, 180), clip(500, 600), clip(700, 700)].joined()
+        XCTAssertEqual(all, [clip(0, 200), clip(500, 600)])
+        XCTAssertEqual(all.covering(orAfter: Date(timeIntervalSince1970: 50)), clip(0, 200))
+        XCTAssertEqual(all.covering(orAfter: Date(timeIntervalSince1970: 200)), clip(500, 600))
+        XCTAssertNil(all.covering(orAfter: Date(timeIntervalSince1970: 600)))
+    }
+
+    func testSearchContinuesFromTheLastClip() {
+        func reply(_ status: String, _ spans: [(String, String)]) -> Data {
+            Data(("<CMSearchResult xmlns=\"x\"><responseStatusStrg>\(status)</responseStatusStrg><matchList>" + spans.map {
+                "<searchMatchItem><timeSpan><startTime>\($0.0)</startTime><endTime>\($0.1)</endTime></timeSpan></searchMatchItem>"
+            }.joined() + "</matchList></CMSearchResult>").utf8)
+        }
+        var search = FootageSearch(channel: 1, from: time("20261228T000000Z"), to: time("20261229T000000Z"))
+        let first = reply("MORE", [("2026-12-28T00:00:00Z", "2026-12-28T01:00:00Z"), ("2026-12-28T01:00:01Z", "2026-12-28T02:00:00Z")])
+        XCTAssertEqual(search.receive(first), true)
+        XCTAssertTrue(String(decoding: search.body, as: UTF8.self).contains("<startTime>2026-12-28T02:00:00Z</startTime>"))
+        XCTAssertEqual(search.receive(first), false, "the same page again must not loop for ever")
+        XCTAssertEqual(search.receive(reply("OK", [("2026-12-28T05:00:00Z", "2026-12-28T06:00:00Z")])), false)
+        XCTAssertEqual(search.found.map { NVRTime.short($0.end) }, ["20261228T020000Z", "20261228T060000Z"])
+        XCTAssertEqual(search.receive(reply("NO MATCHES", [])), false)
+        XCTAssertNil(search.receive(Data("<html>".utf8)))
+        XCTAssertNil(search.receive(Data("<ResponseStatus><statusString>Invalid Operation</statusString></ResponseStatus>".utf8)))
+    }
+
+    func testPacing() {
+        var pacer = Pacer()
+        XCTAssertEqual(pacer.due(.max - 1799, now: 10), 10)
+        XCTAssertEqual(pacer.due(1800, now: 10), 10.04, accuracy: 0.001) // the clock wrapped round
+        XCTAssertEqual(pacer.due(5400, now: 12), 12, accuracy: 0.001) // late
+        XCTAssertEqual(pacer.due(9000, now: 12), 12.04, accuracy: 0.001)
+        XCTAssertEqual(pacer.due(900_000_000, now: 12), 12.08, accuracy: 0.001) // a new clip
+        XCTAssertEqual(pacer.elapsed, 0.16, accuracy: 0.001)
     }
 }

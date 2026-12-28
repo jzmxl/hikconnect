@@ -44,14 +44,118 @@ final class CamerasUITests: XCTestCase {
         field.typeText(text)
     }
 
-    /// The middle of the screen, as red, green and blue.
-    private func middleColour() -> [UInt8] {
+    /// Colours from across the middle of the screen, as red, green and blue.
+    private func colours() -> [[UInt8]] {
         let image = XCUIScreen.main.screenshot().image.cgImage!
+        return stride(from: 0.1, to: 1, by: 0.2).map { colour(of: image, at: $0) }
+    }
+
+    private func colour(of image: CGImage, at across: Double) -> [UInt8] {
         var pixel = [UInt8](repeating: 0, count: 4)
         let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
                                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        context.draw(image, in: CGRect(x: -image.width / 2, y: -image.height / 2, width: image.width, height: image.height))
+        context.draw(image, in: CGRect(x: -Int(Double(image.width) * across), y: -image.height / 2, width: image.width, height: image.height))
         return Array(pixel[0..<3])
+    }
+
+    private func isColourful(_ colours: [[UInt8]]) -> Bool { colours.contains { $0.max()! - $0.min()! > 60 } }
+    /// The fake recordings are grey.
+    private func isGrey(_ colours: [[UInt8]]) -> Bool {
+        !isColourful(colours) && colours.contains { $0.max()! > 60 }
+    }
+
+    /// Moves the timeline back by some points, without a flick.
+    private func dragBack(_ points: CGFloat) {
+        let from = app.descendants(matching: .any)["timeline"].coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.6))
+        from.press(forDuration: 0.1, thenDragTo: from.withOffset(CGVector(dx: points, dy: 0)), withVelocity: .default, thenHoldForDuration: 0.5)
+    }
+
+    /// How long before the NVR's present the last playback began.
+    private func playedAgo() -> TimeInterval {
+        let stats = try! JSONSerialization.jsonObject(with: Data(nvr("stats").utf8)) as! [String: Any]
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
+        guard let played = format.date(from: stats["played"] as! String) else { return -1 }
+        return format.date(from: stats["clock"] as! String)!.timeIntervalSince(played)
+    }
+
+    func testPlayback() {
+        _ = nvr("unlock")
+        app.launch()
+        if app.textFields["address"].waitForExistence(timeout: 3) {
+            type("127.0.0.1", into: app.textFields["address"])
+            type("admin", into: app.textFields["user"])
+            type("p@ss/w#rd:1", into: app.secureTextFields["password"])
+            app.buttons["Connect"].tap()
+            waitFor(camera(1), label: "Drive, Live")
+            let notNow = app.buttons["Not Now"]
+            if notNow.waitForExistence(timeout: 5) { notNow.tap() }
+        }
+        waitFor(camera(1), label: "Drive, Live")
+        camera(1).tap()
+        XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
+        sleep(1)
+        shot("a timeline")
+
+        // An hour and a quarter back
+        dragBack(300)
+        let time = app.staticTexts["recorded-time"]
+        XCTAssert(time.waitForExistence(timeout: 5))
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 5))
+        sleep(2)
+        shot("b playing back")
+        XCTAssert(isGrey(colours()), "not the recording: \(colours())")
+        XCTAssertFalse(app.staticTexts["Live, full quality"].exists)
+        XCTAssertEqual(playedAgo(), 75 * 60, accuracy: 10 * 60)
+        let first = time.label
+        sleep(3)
+        XCTAssertNotEqual(time.label, first, "the time must move on")
+
+        app.buttons["Pause"].tap()
+        XCTAssert(app.buttons["Play"].waitForExistence(timeout: 3))
+        let paused = time.label
+        sleep(2)
+        XCTAssertEqual(time.label, paused)
+        app.buttons["Play"].tap()
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 5))
+
+        // Into the hour with nothing recorded: it moves on to the next footage
+        dragBack(300)
+        sleep(3)
+        shot("c after a gap")
+        XCTAssert(isGrey(colours()), "no recording after the gap: \(colours())")
+        XCTAssertGreaterThan(playedAgo(), 2 * 3600 - 10)
+        XCTAssertLessThan(playedAgo(), 2 * 3600 + 25 * 60)
+
+        // The next camera, at the same moment
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)))
+        waitFor(app.staticTexts["viewer-name"], label: "Garden")
+        sleep(3)
+        shot("d other camera")
+        XCTAssert(time.exists)
+        XCTAssert(isGrey(colours()), "no recording on the next camera: \(colours())")
+
+        // A chosen day
+        app.buttons["day"].tap()
+        XCTAssert(app.navigationBars["Go to"].waitForExistence(timeout: 5))
+        sleep(1)
+        shot("e choose a day")
+        app.navigationBars["Go to"].buttons["Play"].tap()
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 5))
+
+        // Flicking far back, then live again
+        let timeline = app.descendants(matching: .any)["timeline"]
+        timeline.swipeRight(velocity: .fast)
+        sleep(4)
+        shot("f after a flick")
+        app.buttons["Go live"].tap()
+        XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
+        sleep(1)
+        XCTAssert(isColourful(colours()), "not live again: \(colours())")
+        shot("g live again")
+        XCTAssert(nvr("stats").contains("\"wrong\":0"), nvr("stats"))
     }
 
     func testEverything() {
@@ -81,7 +185,7 @@ final class CamerasUITests: XCTestCase {
         camera(1).tap()
         XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
         shot("3 full screen")
-        XCTAssert(middleColour().contains { $0 > 60 }, "no picture on screen: \(middleColour())")
+        XCTAssert(isColourful(colours()), "no live picture on screen: \(colours())")
         app.swipeLeft()
         waitFor(app.staticTexts["viewer-name"], label: "Garden")
         XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))

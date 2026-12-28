@@ -31,6 +31,31 @@ final class NVRWeb: NSObject, URLSessionTaskDelegate {
         if (response as? HTTPURLResponse)?.statusCode != 200 { keyframesWork = false }
     }
 
+    /// How far the NVR's wall clock is from GMT.
+    @MainActor func clockOffset() async -> TimeInterval? {
+        guard let (data, response) = try? await session.data(from: login.address.clockURL),
+              (response as? HTTPURLResponse)?.statusCode == 200, let clock = parseClock(data) else { return nil }
+        return clock.timeIntervalSince(.now)
+    }
+
+    /// What was recorded between two times, or nil if the NVR won't say.
+    @MainActor func footage(channel: Int, from: Date, to: Date) async -> [Footage]? {
+        var search = FootageSearch(channel: channel, from: from, to: to)
+        for _ in 0..<50 {
+            var request = URLRequest(url: login.address.footageSearchURL, timeoutInterval: 10)
+            request.httpMethod = "POST"
+            request.setValue("application/xml", forHTTPHeaderField: "Content-Type")
+            request.httpBody = search.body
+            guard let (data, response) = try? await session.data(for: request),
+                  (response as? HTTPURLResponse)?.statusCode == 200, let more = search.receive(data) else {
+                log.notice("channel \(channel): the NVR wouldn't list its footage")
+                return nil
+            }
+            if !more { break }
+        }
+        return search.found
+    }
+
     func urlSession(_: URLSession, task _: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         // Once only: the NVR locks out an address after a few wrong logins.

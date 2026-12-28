@@ -42,14 +42,19 @@ final class StreamConnection: @unchecked Sendable {
     private var onEnd: ((StreamFailure) -> Void)?
     private var client: RTSPClient
     private var waitingFor = StreamFailure.unreachable
+    private var isReceiving = false
 
-    init(login: NVRLogin, channel: Int, quality: Quality, queue: DispatchQueue,
+    /// Turn off to leave whatever comes next with the NVR for now.
+    var isReading = true {
+        didSet { if isReading, !oldValue, connection.state == .ready { receive() } }
+    }
+
+    init(login: NVRLogin, url: String, queue: DispatchQueue,
          onEvent: @escaping (RTSPClient.Event) -> Void, onEnd: @escaping (StreamFailure) -> Void) {
         self.queue = queue
         self.onEvent = onEvent
         self.onEnd = onEnd
-        client = RTSPClient(url: login.address.rtspURL(channel: channel, quality),
-                            user: login.user, password: login.password)
+        client = RTSPClient(url: url, user: login.user, password: login.password)
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         connection = NWConnection(host: NWEndpoint.Host(login.address.host),
@@ -114,8 +119,11 @@ final class StreamConnection: @unchecked Sendable {
     }
 
     private func receive() {
+        guard isReading, !isReceiving, onEnd != nil else { return }
+        isReceiving = true
         connection.receive(minimumIncompleteLength: 1, maximumLength: 256 * 1024) { [weak self] data, _, done, error in
             guard let self, self.onEnd != nil else { return }
+            self.isReceiving = false
             if let data {
                 do {
                     for event in try self.client.receive(data) {

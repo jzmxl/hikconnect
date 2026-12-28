@@ -38,6 +38,8 @@ struct Frame: Equatable {
     var format: VideoFormat
     var isKeyframe: Bool
     var data: Data
+    /// The camera's clock, 90,000 ticks a second.
+    var time: UInt32 = 0
 }
 
 /// Rebuilds pictures from RTP packets (RFC 6184 for H.264, RFC 7798 for H.265).
@@ -134,6 +136,6 @@ struct FrameAssembler {
         }
         guard !data.isEmpty, format.isComplete, started || isKeyframe else { return [] }
         started = true
-        return [Frame(format: format, isKeyframe: isKeyframe, data: data)]
+        return [Frame(format: format, isKeyframe: isKeyframe, data: data, time: timestamp ?? 0)]
     }
 }

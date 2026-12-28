@@ -10,7 +10,7 @@ glance at their cameras quickly, on an iPhone, at home and away.
 - True black interface with nothing in it but the cameras.
 - Never pass off an old picture as live.
 
-**Not in this version:** recorded playback, motion alerts, sound, camera movement.
+**Not in this version:** motion alerts, sound, camera movement.
 Hik-Connect stays installed for those.
 
 ## Approaches
@@ -41,5 +41,12 @@ Hik-Connect stays installed for those.
   picture's age shows. After 8 the app reconnects.
 - **True shape.** Small streams are often squashed to 4:3, so the shape comes from the
   full-quality stream.
+- **Playback** opens a new RTSP connection for each jump (`/Streaming/tracks/…?starttime=`), which
+  works on more recorders than seeking within one. While the timeline is dragged, one connection at
+  a time fetches one picture. The list of footage comes from ISAPI; if the NVR won't give it,
+  playback is tried anyway.
+- **Recorder time is read as wall-clock time.** Many Hikvision recorders label local time as UTC, so
+  offsets are ignored and "now" comes from the NVR's own clock. A recorder that really uses UTC
+  would be an hour out in summer.
 - **Away from home** needs a VPN into the home network, such as Tailscale. The app never asks for the NVR
   to be opened to the internet.
