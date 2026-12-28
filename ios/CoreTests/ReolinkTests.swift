@@ -450,6 +450,33 @@ final class ReolinkTests: XCTestCase {
     func testPlaysByTime() async throws { try await playRecording(6) }
     func testPlaysWithoutAList() async throws { try await playRecording(7) }
 
+    /// Pictures on their way when it's told to wait mustn't confuse where it goes on.
+    func testWaitsOftenWithoutLosingItsPlace() async throws {
+        let runs = [1, 5, 5, 5, 6].map { digit in
+            Task {
+                let (hub, footage) = try self.footage(digit)
+                let day = await footage.footage(channel: 0, day: self.recorderNow - 86400)
+                let from = (day?.first?.start ?? self.recorderNow - 86400) + 7200
+                let player = Player(footage, Footage(start: from, end: from + 3600), .full)
+                for i in 1...12 {
+                    let count = player.frames.count
+                    try await self.until { player.frames.count > count + 40 }
+                    player.feed?.isReading = false
+                    try await Task.sleep(nanoseconds: UInt64(20_000_000 * (i % 4 + 1)))
+                    player.feed?.isReading = true
+                }
+                let times = player.times
+                XCTAssertGreaterThan(times.count, 400, "\(digit)\n" + hub.trace)
+                for (a, b) in zip(times, times.dropFirst()) where abs(b.timeIntervalSince(a) - 0.04) > 1.1 {
+                    XCTFail("recorder \(digit) went \(b.timeIntervalSince(a)) s")
+                }
+                player.feed?.stop()
+                hub.close()
+            }
+        }
+        for run in runs { try await run.value }
+    }
+
     func testGoesThroughManyPlacesQuickly() async throws {
         let (hub, footage) = try footage(1)
         _ = await footage.footage(channel: 0, day: recorderNow - 86400)

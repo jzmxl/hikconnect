@@ -280,6 +280,9 @@ final class ReolinkReplay: ReplayFeed, @unchecked Sendable {
     private var _isReading = true
     private var token: ReolinkHub.RecordingToken?
     private var place: Place
+    /// Which opening of a recording is current. Some of the last one goes on
+    /// arriving after it's stopped, and mustn't count as the next one's.
+    private var turn = 0
 
     /// How far one recording has got.
     private struct Place {
@@ -404,11 +407,15 @@ final class ReolinkReplay: ReplayFeed, @unchecked Sendable {
     }
 
     private func play(_ recording: ReolinkSession.Recording, _ quality: Quality) async -> Outcome {
-        let from = lock.withLock { place.from }
+        let (from, turn) = lock.withLock {
+            self.turn += 1
+            return (place.from, self.turn)
+        }
+        defer { lock.withLock { self.turn += 1 } }
         let token = await footage.open(recording, at: from, channel: channel, quality: quality, isWanted: { isWanted }) { [weak self] event in
             switch event {
-            case .frame(let frame): self?.add(frame)
-            case .over(let failure): self?.over(failure)
+            case .frame(let frame): self?.add(frame, turn)
+            case .over(let failure): self?.over(failure, turn)
             }
         }
         guard let token else { return isWanted ? .lost : .stopped }
@@ -442,14 +449,14 @@ final class ReolinkReplay: ReplayFeed, @unchecked Sendable {
 
     // MARK: On the hub's queue
 
-    private func over(_ failure: StreamFailure?) {
-        lock.withLock { (place.isOver, place.failure) = (true, failure) }
+    private func over(_ failure: StreamFailure?, _ turn: Int) {
+        lock.withLock { if turn == self.turn { (place.isOver, place.failure) = (true, failure) } }
     }
 
-    private func add(_ frame: Frame) {
+    private func add(_ frame: Frame, _ turn: Int) {
         var frame = frame
         let isFirst: Bool? = lock.withLock {
-            guard !isStopped else { return nil }
+            guard !isStopped, turn == self.turn else { return nil }
             place.heardAt = Self.now
             if frame.isKeyframe {
                 if let taken = frame.taken {
