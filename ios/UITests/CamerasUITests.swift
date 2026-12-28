@@ -409,6 +409,16 @@ final class CamerasUITests: XCTestCase {
         XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 15))
         app.buttons["Back to all cameras"].tap()
         waitFor(app.staticTexts["headline"], label: "All 7 live", 20)
+
+        // The other tests have only the first recorder
+        app.buttons["Settings"].tap()
+        XCTAssert(app.staticTexts["Settings"].waitForExistence(timeout: 5))
+        for _ in 0..<8 where !add.isHittable { app.swipeUp() }
+        app.buttons.matching(identifier: "Remove NVR from this phone").allElementsBoundByIndex.last!.tap()
+        app.buttons["Remove NVR"].tap()
+        XCTAssert(app.buttons["Remove NVR"].waitForNonExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        waitFor(app.staticTexts["headline"], label: "All 4 live")
     }
 
     private let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
@@ -486,7 +496,7 @@ final class CamerasUITests: XCTestCase {
         toggle.switches.firstMatch.tap()
         allow()
         let isOn = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: toggle)
-        XCTAssertEqual(XCTWaiter.wait(for: [isOn], timeout: 15), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [isOn], timeout: 60), .completed)
         app.buttons["Done"].tap()
 
         // Nothing to see until the right face turns up
@@ -499,16 +509,16 @@ final class CamerasUITests: XCTestCase {
         shot("m locked")
         XCTAssertFalse(camera(1).exists)
         _ = nvr("face?on=1")
-        waitFor(camera(1), label: "Drive, Live", 20)
+        waitFor(camera(1), label: "Drive, Live", 60)
 
         app.terminate()
         app.launch()
-        waitFor(camera(1), label: "Drive, Live", 20)
+        waitFor(camera(1), label: "Drive, Live", 60)
 
         app.buttons["Settings"].tap()
         toggle.switches.firstMatch.tap()
         let isOff = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '0'"), object: toggle)
-        XCTAssertEqual(XCTWaiter.wait(for: [isOff], timeout: 5), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [isOff], timeout: 60), .completed)
     }
 
     func testPlayback() {

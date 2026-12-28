@@ -61,7 +61,7 @@ jobs:
 
   app:
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 70
     defaults:
       run: { working-directory: ios }
     steps:
@@ -86,14 +86,17 @@ jobs:
           xcrun simctl spawn "$device" notifyutil -s com.apple.BiometricKit.enrollmentChanged 1
           xcrun simctl spawn "$device" notifyutil -p com.apple.BiometricKit.enrollmentChanged
           while sleep 1; do
-            if curl -s 127.0.0.1/test/stats | grep -q '"face":true'; then
-              xcrun simctl spawn "$device" notifyutil -p com.apple.BiometricKit_Sim.pearl.match >> faces.txt 2>&1 || true
-              date +"%T shown a face" >> faces.txt
+            # Something is always sent, because the first time can take most of a minute.
+            what=nothing
+            if curl -s -m 5 127.0.0.1/test/stats | grep -q '"face":true'; then
+              what=com.apple.BiometricKit_Sim.pearl.match
+              date +"%T showing a face" >> faces.txt
             fi
+            xcrun simctl spawn "$device" notifyutil -p $what >> faces.txt 2>&1 || true
           done &
           xcodebuild -project Cameras.xcodeproj -scheme Cameras -destination "id=$device" \
             -derivedDataPath build -resultBundlePath result.xcresult \
-            CODE_SIGN_IDENTITY=- test | grep -E 'error:|TEST|Test Case|\*\*'
+            CODE_SIGN_IDENTITY=- test | grep --line-buffered -E 'error:|TEST|Test Case|\*\*'
       - name: Collect screenshots and timings
         if: always()
         run: |
