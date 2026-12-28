@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Optionally asks for Face ID, or the phone's passcode, each time the app is opened.
 @MainActor @Observable final class Lock {
-    private static let key = "isLockOn"
+    static let key = "isLockOn"
     private(set) var isOn = UserDefaults.standard.bool(forKey: key)
     private(set) var isLocked = UserDefaults.standard.bool(forKey: key)
     @ObservationIgnored private var hasAsked = false

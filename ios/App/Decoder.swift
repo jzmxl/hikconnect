@@ -7,6 +7,10 @@ final class Decoder {
     private var description: CMVideoFormatDescription?
     private var format: VideoFormat?
     private var needsKeyframe = true
+    /// Slower, for when the video hardware can't be used.
+    private let isSoftware: Bool
+
+    init(isSoftware: Bool = false) { self.isSoftware = isSoftware }
 
     deinit { reset() }
 
@@ -44,8 +48,9 @@ final class Decoder {
             kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
             kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
         ] as CFDictionary
+        let choice = isSoftware ? [kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: false] as CFDictionary : nil
         var session: VTDecompressionSession?
-        VTDecompressionSessionCreate(allocator: nil, formatDescription: description, decoderSpecification: nil,
+        VTDecompressionSessionCreate(allocator: nil, formatDescription: description, decoderSpecification: choice,
                                      imageBufferAttributes: output, outputCallback: nil,
                                      decompressionSessionOut: &session)
         guard let session else { return false }

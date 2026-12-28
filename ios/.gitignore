@@ -6,3 +6,4 @@ shots/
 *.xcresult
 *.ipa
 Info.plist
+*.entitlements

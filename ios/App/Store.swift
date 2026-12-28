@@ -1,6 +1,7 @@
+import AppIntents
 import Observation
-import Security
 import UIKit
+import WidgetKit
 
 /// A camera as shown: its settings, its small stream and its last still.
 @MainActor @Observable final class CameraModel: Identifiable {
@@ -10,7 +11,7 @@ import UIKit
     private(set) var still: UIImage?
     private(set) var stillTakenAt: Date?
     @ObservationIgnored private var wasLive = false
-    @ObservationIgnored private var saving: Task<Void, Never>?
+    @ObservationIgnored fileprivate private(set) var saving: Task<Void, Never>?
 
     var aspect: Double { camera.aspect ?? 16 / 9 }
     var isLive: Bool { stream.state == .live }
@@ -78,32 +79,6 @@ func age(_ seconds: TimeInterval) -> String {
     case ..<86400: return "\(s / 3600)h ago"
     default: return "\(s / 86400)d ago"
     }
-}
-
-/// The last picture from each camera, so there's something to see at once.
-enum Stills {
-    private static let folder = URL.cachesDirectory.appending(path: "stills")
-    private static let context = CIContext()
-
-    private static func file(_ id: Int) -> URL { folder.appending(path: "\(id).jpg") }
-
-    static func load(_ id: Int) -> (UIImage?, Date?) {
-        guard let image = UIImage(contentsOfFile: file(id).path(percentEncoded: false)) else { return (nil, nil) }
-        let attributes = try? FileManager.default.attributesOfItem(atPath: file(id).path(percentEncoded: false))
-        return (image, attributes?[.modificationDate] as? Date)
-    }
-
-    static func image(from picture: CVPixelBuffer) -> UIImage? {
-        let image = CIImage(cvPixelBuffer: picture)
-        return context.createCGImage(image, from: image.extent).map { UIImage(cgImage: $0) }
-    }
-
-    static func save(_ image: UIImage, _ id: Int) {
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try? image.jpegData(compressionQuality: 0.8)?.write(to: file(id), options: .atomic)
-    }
-
-    static func remove(_ id: Int) { try? FileManager.default.removeItem(at: file(id)) }
 }
 
 /// One recorder: its login and its running cameras.
@@ -346,6 +321,7 @@ enum Stills {
         site.end()
         for model in site.models { model.removeStill() }
         Keychain.set(nil, for: site.id)
+        Keychain.set(nil, for: site.id, isShared: true)
         sites.removeAll { $0 === site }
         save()
     }
@@ -373,16 +349,43 @@ enum Stills {
 
     func start() {
         isActive = true
+        share()
         for site in sites { site.start() }
     }
 
     func pause() {
         isActive = false
         for site in sites { site.stop() }
+        // The widgets get the pictures just taken.
+        let models = models, task = UIApplication.shared.beginBackgroundTask()
+        Task {
+            for model in models { await model.saving?.value }
+            WidgetCenter.shared.reloadAllTimelines()
+            UIApplication.shared.endBackgroundTask(task)
+        }
     }
 
-    private func save() {
-        let saved = sites.map { site in
+    /// Lets widgets, Siri and the app's icon know which cameras there are. While
+    /// the app asks for Face ID, they get no pictures.
+    func share() {
+        let defaults = UserDefaults.standard
+        let new = SharedCameras(sites: saved, isPrivate: defaults.bool(forKey: Lock.key), theme: defaults.string(forKey: "theme") ?? "")
+        for site in sites {
+            let password = new.isPrivate || site.loginRejected ? nil : site.login.password
+            if Keychain.password(for: site.id, isShared: true) != password { Keychain.set(password, for: site.id, isShared: true) }
+        }
+        let old = SharedCameras.read()
+        guard new != old else { return }
+        new.write()
+        // Otherwise they wait until the app is left.
+        if new.isPrivate != old.isPrivate { WidgetCenter.shared.reloadAllTimelines() }
+        guard new.sites != old.sites else { return }
+        Shortcuts.updateAppShortcutParameters()
+        UIApplication.shared.shortcutItems = models.prefix(4).map { Wanted.shortcut(to: $0.id, name: $0.camera.name) }
+    }
+
+    private var saved: [SavedSite] {
+        sites.map { site in
             var saved = SavedSite(id: site.id, name: site.name, user: site.login.user, cameras: site.models.map(\.camera), loginRejected: site.loginRejected)
             switch site.login {
             case .hikvision(let login): saved.address = login.address
@@ -390,31 +393,11 @@ enum Stills {
             }
             return saved
         }
+    }
+
+    private func save() {
         UserDefaults.standard.set(try? JSONEncoder().encode(saved), forKey: Self.key)
         UserDefaults.standard.removeObject(forKey: Self.oldKey)
-    }
-}
-
-/// Each recorder's password.
-enum Keychain {
-    private static func item(_ site: Int) -> [CFString: Any] {
-        // The first recorder's is where it was when there was only one.
-        [kSecClass: kSecClassGenericPassword, kSecAttrService: "nvr", kSecAttrAccount: site == 0 ? "password" : "password-\(site)"]
-    }
-
-    static func password(for site: Int) -> String? {
-        var result: CFTypeRef?
-        let query = item(site).merging([kSecReturnData: true]) { $1 }
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
-    }
-
-    static func set(_ password: String?, for site: Int) {
-        SecItemDelete(item(site) as CFDictionary)
-        guard let password else { return }
-        let new = item(site).merging([
-            kSecValueData: Data(password.utf8), kSecAttrAccessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-        ]) { $1 }
-        SecItemAdd(new as CFDictionary, nil)
+        share()
     }
 }

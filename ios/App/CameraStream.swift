@@ -1,8 +1,5 @@
 import Observation
 import UIKit
-import os
-
-let log = Logger(subsystem: "app.cameras.viewer", category: "stream")
 
 /// Something that shows live pictures.
 @MainActor protocol PictureView: AnyObject {

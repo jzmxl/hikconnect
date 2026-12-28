@@ -40,7 +40,21 @@ struct GridView: View {
             ViewerView(store: store, selection: Binding { open ?? 0 } set: { open = $0 }) { open = nil }
                 .environment(\.theme, theme)
         }
+        .onChange(of: Wanted.shared.camera, initial: true) { openWanted() }
         .sheet(isPresented: $showsSettings) { SettingsView(store: store, lock: lock) }
+    }
+
+    /// A camera chosen outside the app.
+    private func openWanted() {
+        guard let id = Wanted.shared.camera else { return }
+        Wanted.shared.camera = nil
+        guard store.models.contains(where: { $0.id == id }) else { return }
+        guard showsSettings else { return open = id }
+        showsSettings = false
+        Task { // one screen can't open while another closes
+            try? await Task.sleep(for: .seconds(0.7))
+            open = id
+        }
     }
 
     private func wall(_ models: [CameraModel]) -> some View {

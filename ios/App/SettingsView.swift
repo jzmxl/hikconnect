@@ -24,7 +24,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Privacy")
                 } footer: {
-                    Text("Asks for Face ID, Touch ID or your passcode each time you open the app.")
+                    Text("Asks for Face ID, Touch ID or your passcode each time you open the app. Widgets then show no pictures.")
                 }
                 .listRowBackground(theme.surface)
                 ForEach(store.sites) { site in recorder(site) }
@@ -32,6 +32,9 @@ struct SettingsView: View {
                     NavigationLink("Add a recorder") { setup(nil, title: "Add a recorder") }
                 } footer: {
                     Text("Another Hikvision NVR, or a Reolink one anywhere.")
+                    if Shared.group == nil {
+                        Text("Widgets can only open the app. Whatever installed it left out the storage they need for pictures.").padding(.top, 12)
+                    }
                 }
                 .listRowBackground(theme.surface)
             }

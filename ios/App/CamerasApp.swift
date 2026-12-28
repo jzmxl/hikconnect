@@ -1,6 +1,7 @@
 import SwiftUI
 
 @main struct CamerasApp: App {
+    @UIApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var store = Store()
     @State private var lock = Lock()
     @AppStorage("theme") private var themeID = ""
@@ -21,6 +22,7 @@ import SwiftUI
             .foregroundStyle(.white)
             .tint(Theme.named(themeID).accent)
             .environment(\.theme, .named(themeID))
+            .onOpenURL { Wanted.shared.open($0) }
         }
         .onChange(of: phase, initial: true) {
             switch phase {
@@ -34,6 +36,8 @@ import SwiftUI
             default: break
             }
         }
+        .onChange(of: lock.isOn) { store.share() }
+        .onChange(of: themeID) { store.share() }
         .onChange(of: lock.isLocked) { if !lock.isLocked { store.start() } }
     }
 }

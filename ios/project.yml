@@ -44,10 +44,43 @@ targets:
         # Shows recordings in Files if they can't go to Photos.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        CFBundleURLTypes:
+          - CFBundleURLName: app.cameras.viewer
+            CFBundleURLSchemes: [cameras-viewer]
         # NVRs offer their web interface without encryption.
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         ITSAppUsesNonExemptEncryption: false
+    entitlements: &entitlements
+      path: Cameras.entitlements
+      properties:
+        # Shared by the app and its widgets
+        com.apple.security.application-groups: [group.app.cameras.viewer]
+    dependencies:
+      - target: CamerasWidget
+  CamerasWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Widget
+      - Core
+      - path: App
+        includes: [Shared.swift, CameraEntity.swift, Decoder.swift, NVRWeb.swift, StreamConnection.swift, Theme.swift]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.cameras.viewer.widget
+        TARGETED_DEVICE_FAMILY: "1,2"
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: Cameras
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension: { NSExtensionPointIdentifier: com.apple.widgetkit-extension }
+        NSLocalNetworkUsageDescription: Cameras connects to your NVR over your home network.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+    entitlements: *entitlements
   CamerasUITests:
     type: bundle.ui-testing
     platform: iOS
@@ -62,6 +95,7 @@ schemes:
     build:
       targets:
         Cameras: all
+        CamerasWidget: all
         CamerasUITests: [test]
     test:
       targets: [CamerasUITests]
