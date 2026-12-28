@@ -175,11 +175,11 @@ var (
 	started  = clock()
 )
 
-func clock() time.Time { return time.Now().UTC().Add(2 * time.Hour) }
+func clock() time.Time { return time.Now().UTC().Add(2 * time.Hour).Truncate(time.Second) }
 
 func recorded(t time.Time) bool {
 	ago := started.Sub(t)
-	return t.Before(clock()) && ago < 72*time.Hour && !(ago < 3*time.Hour && ago >= 2*time.Hour)
+	return t.Before(clock()) && ago < 72*time.Hour && !(ago <= 3*time.Hour && ago > 2*time.Hour)
 }
 
 func clips(from, to time.Time) (found []span) {

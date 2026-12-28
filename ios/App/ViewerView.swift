@@ -167,7 +167,7 @@ private struct PlaybackBar: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 if playback.isActive {
-                    let isPaused = playback.state == .paused
+                    let isPaused = ![.loading, .playing].contains(playback.state)
                     Button { isPaused ? playback.resume() : playback.pause() } label: {
                         Image(systemName: isPaused ? "play.fill" : "pause.fill").font(.title2).frame(width: 56, height: 44)
                     }

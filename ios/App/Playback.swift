@@ -76,6 +76,9 @@ import UIKit
     @ObservationIgnored private var attempt: Attempt?
     @ObservationIgnored private var attemptHasPicture = false
     @ObservationIgnored private var next: Date?
+    @ObservationIgnored private var lastOpenedAt = Date.distantPast
+    @ObservationIgnored private var isWaiting = false
+    @ObservationIgnored private var loginRejected = false
     @ObservationIgnored private var picture: CVPixelBuffer?
     @ObservationIgnored private var lastPictureAt = Date.now
     @ObservationIgnored private var retries = 0
@@ -126,13 +129,29 @@ import UIKit
     // MARK: Moving about
 
     /// Follows the timeline while it's being dragged, showing a picture from
-    /// each place as fast as the NVR can supply them.
+    /// each place as often as is fair to the NVR.
     func scrub(to time: Date) {
         isScrubbing = true
         begin()
         position = min(time, now)
         if !asked.contains(NVRTime.startOfDay(time)) { Task { await list(dayOf: time) } }
-        if attempt == nil || attemptHasPicture { open(position) } else { next = position }
+        next = position
+        openNext()
+    }
+
+    /// Opens the latest place asked for, once the one before has shown a picture
+    /// and a moment has passed. Each is a new connection, and an NVR allows few.
+    private func openNext() {
+        guard isScrubbing, let next, attempt == nil || attemptHasPicture else { return }
+        let wait = 0.25 - Date.now.timeIntervalSince(lastOpenedAt)
+        guard wait > 0 else { return open(next) }
+        guard !isWaiting else { return }
+        isWaiting = true
+        Task {
+            try? await Task.sleep(for: .seconds(wait))
+            isWaiting = false
+            openNext()
+        }
     }
 
     /// Plays from a time.
@@ -187,6 +206,8 @@ import UIKit
 
     private func open(_ time: Date) {
         close()
+        // Trying a refused password again can lock the account.
+        guard !loginRejected else { return state = .failed(.badLogin) }
         guard let stretch = playable(time), !isScrubbing || stretch.start == time else {
             state = .nothing
             return
@@ -195,6 +216,7 @@ import UIKit
         state = .loading
         attemptHasPicture = false
         lastPictureAt = .now
+        lastOpenedAt = .now
         let attempt = Attempt(start: stretch.start, end: stretch.end)
         self.attempt = attempt
         let onMain = { [weak self, weak attempt] (action: @escaping @MainActor (Playback) -> Void) in
@@ -228,9 +250,8 @@ import UIKit
         if state != .playing { state = .playing }
         if isScrubbing {
             // One picture is enough until the timeline moves on.
-            let next = next
-            self.attempt?.stop()
-            if let next { open(next) }
+            attempt.stop()
+            openNext()
             return
         }
         retries = 0
@@ -239,8 +260,12 @@ import UIKit
     }
 
     private func check() {
-        guard !isScrubbing, let attempt, state == .loading || state == .playing else { return }
+        guard let attempt, state == .loading || state == .playing else { return }
         let quiet = Date.now.timeIntervalSince(lastPictureAt)
+        if isScrubbing {
+            if !attemptHasPicture, quiet > 4 { ended(.lost) }
+            return
+        }
         // Not exact: footage starts at the nearest whole picture.
         if attemptHasPicture, attempt.end.timeIntervalSince(position) < 10, quiet > 2 {
             finished(attempt)
@@ -267,11 +292,13 @@ import UIKit
     private func ended(_ failure: StreamFailure) {
         log.notice("channel \(self.channel) playback: \(String(describing: failure))")
         guard let attempt else { return }
-        if isScrubbing {
+        if failure == .badLogin { loginRejected = true }
+        if isScrubbing, !loginRejected {
             let next = next
             close()
-            if let next { open(next) } else { state = .nothing }
-            return
+            self.next = next
+            if next == nil { state = failure == .noSuchStream ? .nothing : .failed(failure) }
+            return openNext()
         }
         if attemptHasPicture, attempt.end.timeIntervalSince(position) < 10 { return finished(attempt) }
         close()
@@ -279,9 +306,17 @@ import UIKit
         if failure == .noSuchStream, let after = footage.covering(orAfter: position), after.start > position {
             return open(after.start)
         }
-        if failure == .lost, retries < 3 {
+        // An NVR can take a moment to free the connection before this one.
+        if failure == .lost || failure == .refused, retries < 3 {
             retries += 1
-            return open(position)
+            state = .loading
+            let time = position
+            Task {
+                try? await Task.sleep(for: .seconds(0.7))
+                guard self.attempt == nil, state == .loading, !isScrubbing, position == time else { return }
+                open(time)
+            }
+            return
         }
         state = failure == .noSuchStream ? .nothing : .failed(failure)
         onFailure(failure)
