@@ -70,6 +70,10 @@ final class CamerasUITests: XCTestCase {
         waitFor(camera(2), label: "Garden, Live") // H.265
         waitFor(camera(3), label: "Side gate, Live") // has no small stream
         waitFor(camera(4), label: "Street, Live")
+        // iOS offers to keep the password too
+        let notNow = app.buttons["Not Now"]
+        if notNow.waitForExistence(timeout: 5) { notNow.tap() }
+        XCTAssert(notNow.waitForNonExistence(timeout: 5))
         shot("2 grid")
 
         // Full screen
