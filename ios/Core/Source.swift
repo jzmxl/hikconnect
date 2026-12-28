@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 
 /// Why there's no picture.
@@ -56,4 +57,38 @@ protocol VideoSource: AnyObject, Sendable {
     /// Called when a stream has begun and a whole picture would help.
     @MainActor func requestKeyframe(channel: Int, quality: Quality) async
     func close()
+}
+
+/// A recording being played, from one moment on.
+protocol ReplayFeed: AnyObject {
+    /// How many pictures to have ready: it's told to stop reading above the most
+    /// and to go on below the least.
+    var stock: ClosedRange<Int> { get }
+    /// Turn off to leave whatever comes next with the recorder for now.
+    var isReading: Bool { get set }
+    func start()
+    /// Ends without calling `onEnd`.
+    func stop()
+}
+
+enum ReplayEvent {
+    case playing
+    case frame(Frame)
+    /// Nothing more is coming.
+    case finished
+}
+
+/// Where a recorder's footage comes from. Times are its wall clock (see NVRTime).
+protocol FootageSource: AnyObject, Sendable {
+    /// Whether looking for a place is better done in small pictures.
+    var hasSmall: Bool { get }
+    /// As last asked.
+    @MainActor var knownClockOffset: TimeInterval? { get }
+    /// How far the recorder's wall clock is from GMT.
+    func clockOffset() async -> TimeInterval?
+    /// What was recorded in a day, or nil if the recorder won't say.
+    func footage(channel: Int, day: Date) async -> [Footage]?
+    func motion(channel: Int, day: Date) async -> [Motion]?
+    func replay(channel: Int, span: Footage, quality: Quality, queue: DispatchQueue,
+                onEvent: @escaping (ReplayEvent) -> Void, onEnd: @escaping (StreamFailure) -> Void) -> ReplayFeed
 }

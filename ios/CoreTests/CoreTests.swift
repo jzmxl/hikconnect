@@ -213,6 +213,19 @@ final class PlaybackTests: XCTestCase {
         XCTAssertNil(search.receive(Data("<ResponseStatus><statusString>Invalid Operation</statusString></ResponseStatus>".utf8)))
     }
 
+    func testMotionEvents() {
+        let day = NVRTime.parse("2026-12-28T00:00:00Z")!
+        func motion(_ from: Double, _ to: Double, _ kinds: Set<Motion.Kind>) -> Motion { Motion(span: Footage(start: day + from, end: day + to), kinds: kinds) }
+        let all = [motion(500, 520, [.vehicle]), motion(100, 110, [.other]), motion(115, 130, [.person])].joined()
+        XCTAssertEqual(all, [motion(100, 130, [.other, .person]), motion(500, 520, [.vehicle])])
+        XCTAssertEqual(all[0].known, [.person])
+        XCTAssertEqual(motion(0, 1, [.other]).known, [.other])
+        XCTAssertEqual(all.next(after: day + 100)?.span.start, day + 500)
+        XCTAssertNil(all.next(after: day + 498))
+        XCTAssertEqual(all.previous(before: day + 503)?.span.start, day + 100)
+        XCTAssertEqual(all.previous(before: day + 510)?.span.start, day + 500)
+    }
+
     func testPacing() {
         var pacer = Pacer()
         XCTAssertEqual(pacer.due(.max - 1799, now: 10), 10)

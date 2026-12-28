@@ -190,6 +190,9 @@ type reolinkSession struct {
 	key      cipher.Block
 	isIn     bool
 	previews map[uint16]*preview
+	looking  *looking // at a recording
+	seekTo   time.Time
+	searches map[int]*finding
 }
 
 type preview struct {
@@ -210,7 +213,7 @@ func (r *reolink) introduce(digit, cid string) *reolinkSession {
 	}
 	r.next++
 	s := &reolinkSession{r: r, digit: digit, sid: strconv.Itoa(5000 + r.next), cid: cid, did: uint32(100 + r.next), early: map[uint32][]byte{},
-		sent: map[uint32]*sentPacket{}, previews: map[uint16]*preview{}, nonce: fmt.Sprintf("nonce-%d", r.next)}
+		sent: map[uint32]*sentPacket{}, previews: map[uint16]*preview{}, searches: map[int]*finding{}, nonce: fmt.Sprintf("nonce-%d", r.next)}
 	r.sessions[cid] = s
 	return s
 }
@@ -261,6 +264,10 @@ func (s *reolinkSession) close() {
 		close(p.stop)
 	}
 	s.previews = map[uint16]*preview{}
+	if s.looking != nil {
+		close(s.looking.stop)
+		s.looking = nil
+	}
 	reolinkMu.Lock()
 	reolinkLive--
 	reolinkMu.Unlock()
@@ -447,7 +454,7 @@ func (s *reolinkSession) message(head, body []byte) {
 				if name == "" {
 					state = "none"
 				}
-				list += fmt.Sprintf("<ChannelInfo><channelId>%d</channelId><devName>%s</devName><uid></uid><state>%s</state></ChannelInfo>", i, name, state)
+				list += fmt.Sprintf("<ChannelInfo><channelId>%d</channelId><devName>%s</devName><uid>%s</uid><state>%s</state></ChannelInfo>", i, name, s.uid(i), state)
 			}
 			s.reply(145, 250, 0, 0, 0, nil, s.crypt([]byte(xmlHead+`<body><ChannelInfoList version="1.1">`+list+`</ChannelInfoList></body>`), true), false)
 		}
@@ -499,7 +506,31 @@ func (s *reolinkSession) message(head, body []byte) {
 			return
 		}
 		s.reply(44, channel, kind, number, 200, nil, s.crypt([]byte(fmt.Sprintf(xmlHead+`<body><OsdDatetime version="1.1"><channelId>%d</channelId><enable>1</enable></OsdDatetime><OsdChannelName version="1.1"><channelId>%d</channelId><name>%s</name></OsdChannelName></body>`, channel, channel, names[channel])), true), false)
+	default:
+		s.recordings(command, channel, kind, number, ext, xml)
 	}
+}
+
+// item is one picture as it's packaged, and whether it's a whole one.
+func (stream *stream) item(i int, channel byte, clock uint32, taken time.Time) ([]byte, bool) {
+	var picture []byte
+	isKey := false
+	for _, nal := range stream.frames[i%len(stream.frames)] {
+		picture = append(append(picture, 0, 0, 0, 1), nal...)
+		k, _ := stream.kind(nal)
+		isKey = isKey || !stream.h265 && k == 5 || stream.h265 && k >= 16 && k <= 21
+	}
+	magic, name, extra := uint32(0x63643130), "H264", []byte{}
+	if isKey {
+		magic, extra = 0x63643030, le(uint32(taken.Unix()))
+	}
+	if stream.h265 {
+		name = "H265"
+	}
+	item := append(le(magic+uint32(channel%10)), name...)
+	item = append(item, le(uint32(len(picture)), uint32(len(extra)), clock, 0)...)
+	item = append(append(item, extra...), picture...)
+	return append(item, make([]byte, (8-len(picture)%8)%8)...), isKey
 }
 
 // preview begins at a keyframe, as they do. Each picture is cut into messages.
@@ -538,25 +569,7 @@ func (s *reolinkSession) preview(stream *stream, channel, kind byte, number uint
 				continue
 			}
 		}
-		var picture []byte
-		isKey := false
-		for _, nal := range stream.frames[i%len(stream.frames)] {
-			picture = append(append(picture, 0, 0, 0, 1), nal...)
-			k, _ := stream.kind(nal)
-			isKey = isKey || !stream.h265 && k == 5 || stream.h265 && k >= 16 && k <= 21
-		}
-		magic, name, extra := uint32(0x63643130), "H264", []byte{}
-		if isKey {
-			magic, extra = 0x63643030, le(uint32(time.Now().Unix()))
-		}
-		if stream.h265 {
-			name = "H265"
-		}
-		item := append(le(magic+uint32(channel)), name...)
-		item = append(item, le(uint32(len(picture)), uint32(len(extra)), clock, 0)...)
-		item = append(append(item, extra...), picture...)
-		item = append(item, make([]byte, (8-len(picture)%8)%8)...)
-		send(item, isKey)
+		send(stream.item(i, channel, clock, time.Now()))
 		if i%25 == 0 { // some sound, which isn't used
 			send(append([]byte("05wb"), append([]byte{12, 0, 12, 0}, make([]byte, 16)...)...), false)
 		}

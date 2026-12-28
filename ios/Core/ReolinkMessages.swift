@@ -153,7 +153,12 @@ struct ReolinkVideo {
                 }
                 guard rest.count >= 24 + extra + padded(size) else { break }
                 let start = at + 24 + extra
-                if let frame = picture(buffer[start..<(start + size)], isH265: rest[at + 7] == 0x35, time: rest.u32(16)) { frames.append(frame) }
+                if var frame = picture(buffer[start..<(start + size)], isH265: rest[at + 7] == 0x35, time: rest.u32(16)) {
+                    if extra >= 4, frame.isKeyframe, case let seconds = rest.u32(24), seconds > 1_000_000_000 {
+                        frame.taken = Date(timeIntervalSince1970: Double(seconds))
+                    }
+                    frames.append(frame)
+                }
                 at = start + padded(size)
             }
         }

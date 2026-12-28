@@ -40,6 +40,9 @@ struct Frame: Equatable {
     var data: Data
     /// The camera's clock, 90,000 ticks a second.
     var time: UInt32 = 0
+    /// When it was taken by the recorder's wall clock (see NVRTime), to the
+    /// second. Only Reolink says, and only with whole pictures.
+    var taken: Date?
 }
 
 /// Rebuilds pictures from RTP packets (RFC 6184 for H.264, RFC 7798 for H.265).

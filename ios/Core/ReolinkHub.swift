@@ -32,6 +32,10 @@ final class ReolinkHub: VideoSource, @unchecked Sendable {
     private var feeds: [ObjectIdentifier: Feed] = [:]
     private var listeners: [CheckedContinuation<[Camera], Error>] = []
     private var cameras: [Camera]?
+    /// Cameras whose recordings are in use, each as often as it was asked for.
+    private var visits: [Int] = []
+    private var visitedAt = -Double.infinity
+    private var arrivals: [(channel: Int, CheckedContinuation<Void, Error>)] = []
     private var failures = 0 // since it last worked
     /// Why the recorder won't have us. Asking again with a wrong password would
     /// get the phone locked out.
@@ -100,7 +104,7 @@ final class ReolinkHub: VideoSource, @unchecked Sendable {
     /// Makes whatever connections are missing.
     private func connect() {
         if let turnedAway { return endAll(turnedAway) }
-        var wanted = Set(feeds.values.map { key($0.channel) })
+        var wanted = Set((feeds.values.map(\.channel) + arrivals.map(\.channel)).map(key))
         if !listeners.isEmpty { wanted.insert(key(0)) }
         for key in wanted.sorted() where links[key] == nil {
             // A wrong password must only be tried once.
@@ -141,6 +145,7 @@ final class ReolinkHub: VideoSource, @unchecked Sendable {
         lastTrace = currentTrace
         links[key] = nil
         endListeners(failure)
+        arrive { self.key($0) == key ? .failure(failure) : nil }
         for (id, feed) in feeds where self.key(feed.channel) == key {
             feeds[id] = nil
             feed.end(failure)
@@ -151,6 +156,7 @@ final class ReolinkHub: VideoSource, @unchecked Sendable {
     private func endAll(_ failure: StreamFailure) {
         hangUp()
         endListeners(failure)
+        arrive { _ in .failure(failure) }
         let old = feeds
         feeds = [:]
         for feed in old.values { feed.end(failure) }
@@ -167,6 +173,7 @@ final class ReolinkHub: VideoSource, @unchecked Sendable {
         switch event {
         case .loggedIn:
             for feed in feeds.values { play(feed) }
+            arrive { self.links[self.key($0)] === link ? .success(()) : nil }
             connect()
         case .cameras(let found):
             failures = 0
@@ -190,7 +197,7 @@ final class ReolinkHub: VideoSource, @unchecked Sendable {
             }
             feeds[ObjectIdentifier(feed)] = nil
             feed.end(failure)
-        case .send: break
+        case .send, .answer, .recorded, .recordingOver: break // the link's own
         }
     }
 
@@ -249,13 +256,98 @@ final class ReolinkHub: VideoSource, @unchecked Sendable {
     }
 
     private func closeIfIdle() {
-        queue.asyncAfter(deadline: .now() + 5) { [weak self] in
-            guard let self, self.listeners.isEmpty else { return }
-            if self.feeds.isEmpty { return self.hangUp() }
-            for key in self.links.keys where !self.feeds.values.contains(where: { self.key($0.channel) == key }) {
+        // Longer after looking at recordings: there's often a pause before the next.
+        let wait = Link.now - visitedAt < 1 ? 30.0 : 5
+        queue.asyncAfter(deadline: .now() + wait) { [weak self] in
+            guard let self, self.listeners.isEmpty, self.arrivals.isEmpty, Link.now - self.visitedAt > wait - 0.1 else { return }
+            if self.feeds.isEmpty, self.visits.isEmpty { return self.hangUp() }
+            for key in self.links.keys where !(self.feeds.values.map(\.channel) + self.visits).contains(where: { self.key($0) == key }) {
                 self.links.removeValue(forKey: key)?.stop()
             }
         }
+    }
+
+    // MARK: Recordings
+
+    /// Connects if need be. The connection stays until as many calls to `leave`.
+    func visit(_ channel: Int) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            queue.async {
+                self.visits.append(channel)
+                if self.links[self.key(channel)]?.isLoggedIn == true { return continuation.resume() }
+                self.arrivals.append((channel, continuation))
+                self.connect()
+            }
+        }
+    }
+
+    func leave(_ channel: Int) {
+        queue.async {
+            if let i = self.visits.firstIndex(of: channel) { self.visits.remove(at: i) }
+            self.visitedAt = Link.now
+            self.closeIfIdle()
+        }
+    }
+
+    private func arrive(_ outcome: (Int) -> Result<Void, StreamFailure>?) {
+        arrivals.removeAll { channel, continuation in
+            guard let outcome = outcome(channel) else { return false }
+            continuation.resume(with: outcome.mapError { $0 })
+            return true
+        }
+    }
+
+    /// Asks something over a camera's connection. Nil if there's no answer.
+    func ask(_ command: UInt32, about channel: Int, patience: Double = 8,
+             _ request: @escaping @Sendable (ReolinkSession) -> (to: UInt8?, header: String, body: String)) async -> (code: UInt16, text: Tags?)? {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                guard let link = self.links[self.key(channel)], link.isLoggedIn else { return continuation.resume(returning: nil) }
+                link.ask(command, patience: patience, request) { continuation.resume(returning: $0) }
+            }
+        }
+    }
+
+    /// Whether a camera's own UID is known.
+    func hasUID(_ channel: Int) async -> Bool {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: self.links[self.key(channel)]?.hasUID(channel) ?? false) }
+        }
+    }
+
+    /// Plays a recording. `onEvent` is called on the hub's queue, lastly with
+    /// an end unless it's stopped. Only one at a time can play on a connection.
+    func play(_ recording: ReolinkSession.Recording, channel: Int, quality: Quality,
+              onEvent: @escaping @Sendable (RecordingEvent) -> Void) async -> RecordingToken? {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                guard let link = self.links[self.key(channel)], link.isLoggedIn else { return continuation.resume(returning: nil) }
+                continuation.resume(returning: RecordingToken(link: link, id: link.play(recording, channel: channel, quality: quality, onEvent: onEvent)))
+            }
+        }
+    }
+
+    func stop(_ token: RecordingToken) { queue.async { token.link?.stop(recording: token.id) } }
+
+    /// Waits until a camera's connection isn't playing any recording.
+    func clear(_ channel: Int) async {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                guard let link = self.links[self.key(channel)] else { return continuation.resume() }
+                link.clear { continuation.resume() }
+            }
+        }
+    }
+
+    func note(_ text: String) { queue.async { self.links.values.first?.note(text) } }
+
+    enum RecordingEvent {
+        case frame(Frame), over(StreamFailure?)
+    }
+
+    struct RecordingToken: @unchecked Sendable {
+        fileprivate weak var link: Link?
+        fileprivate let id: Int
     }
 
     /// One stream of the hub's. The variables belong to the hub's queue, and the
@@ -307,6 +399,11 @@ fileprivate final class Link: @unchecked Sendable {
     private var isOver = false
     var onEvent: (ReolinkSession.Event) -> Void = { _ in }
     var onEnd: (StreamFailure) -> Void = { _ in }
+    private var asked: [UInt16: (until: Double, onAnswer: ((UInt16, Tags?)?) -> Void)] = [:]
+    private var recordings: [Int: (ReolinkHub.RecordingEvent) -> Void] = [:]
+    /// Recordings that were told to stop but may not have yet.
+    private var stopping = 0
+    private var onClear: [() -> Void] = []
 
     var isLoggedIn: Bool { session.isLoggedIn }
     var trace: [String] { route.trace + session.notes + session.summary }
@@ -341,6 +438,54 @@ fileprivate final class Link: @unchecked Sendable {
         isOver = true
         timer?.cancel()
         socket.stop()
+        let (asked, recordings) = (asked, recordings)
+        (self.asked, self.recordings) = ([:], [:])
+        for question in asked.values { question.onAnswer(nil) }
+        for onEvent in recordings.values { onEvent(.over(.lost)) }
+        cleared()
+    }
+
+    // MARK: Recordings
+
+    func hasUID(_ channel: Int) -> Bool { session.uids[channel] != nil }
+    func note(_ text: String) { session.note(text) }
+
+    func ask(_ command: UInt32, patience: Double, _ request: (ReolinkSession) -> (to: UInt8?, header: String, body: String),
+             onAnswer: @escaping ((UInt16, Tags?)?) -> Void) {
+        let request = request(session)
+        let (id, events) = session.ask(command, channel: request.to, header: request.header, body: request.body)
+        asked[id] = (Self.now + patience, onAnswer)
+        handle(events)
+    }
+
+    func play(_ recording: ReolinkSession.Recording, channel: Int, quality: Quality, onEvent: @escaping (ReolinkHub.RecordingEvent) -> Void) -> Int {
+        let (id, events) = session.play(recording, channel: channel, quality: quality)
+        recordings[id] = onEvent
+        handle(events)
+        return id
+    }
+
+    func stop(recording id: Int) {
+        guard recordings.removeValue(forKey: id) != nil, let (number, events) = session.stop(recording: id) else { return }
+        stopping += 1
+        asked[number] = (Self.now + 1.5, { [weak self] _ in
+            self?.stopping -= 1
+            self?.cleared()
+        })
+        handle(events)
+    }
+
+    func clear(_ then: @escaping () -> Void) {
+        for id in recordings.keys { stop(recording: id) }
+        onClear.append(then)
+        cleared()
+    }
+
+    private func cleared() {
+        guard isOver || stopping <= 0 else { return }
+        let old = onClear
+        onClear = []
+        for then in old { then() }
     }
 
     func play(channel: Int, quality: Quality) -> UInt16 {
@@ -363,6 +508,10 @@ fileprivate final class Link: @unchecked Sendable {
         handle(route.tick(now: Self.now))
         guard !isOver, route.isOpen else { return }
         do { handle(try session.tick(now: Self.now)) } catch { fail(error as? StreamFailure ?? .lost) }
+        for (id, question) in asked where question.until < Self.now {
+            asked[id] = nil
+            question.onAnswer(nil)
+        }
     }
 
     private func handle(_ events: [ReolinkRoute.Event]) {
@@ -379,7 +528,13 @@ fileprivate final class Link: @unchecked Sendable {
 
     private func handle(_ events: [ReolinkSession.Event]) {
         for event in events where !isOver {
-            if case .send(let bytes) = event { handle(route.write(bytes, now: Self.now)) } else { onEvent(event) }
+            switch event {
+            case .send(let bytes): handle(route.write(bytes, now: Self.now))
+            case .answer(let id, let code, let text): asked.removeValue(forKey: id)?.onAnswer((code, text))
+            case .recorded(let id, let frame): recordings[id]?(.frame(frame))
+            case .recordingOver(let id, let failure): recordings.removeValue(forKey: id)?(.over(failure))
+            default: onEvent(event)
+            }
         }
     }
 }

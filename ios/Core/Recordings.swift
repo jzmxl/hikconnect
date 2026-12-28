@@ -26,7 +26,7 @@ enum NVRTime {
             hour: number(8..<10), minute: number(10..<12), second: number(12..<14)))
     }
 
-    private static func parts(_ date: Date) -> [Int] {
+    static func parts(_ date: Date) -> [Int] {
         let c = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
         return [c.year!, c.month!, c.day!, c.hour!, c.minute!, c.second!]
     }
@@ -68,6 +68,43 @@ extension Array where Element == Footage {
 
     /// The stretch playing at a time or, if there's none, the next one.
     func covering(orAfter time: Date) -> Footage? { first { $0.end > time } }
+}
+
+/// Something that moved, or someone who came by.
+struct Motion: Equatable {
+    enum Kind: Int, CaseIterable, Comparable {
+        case visitor, person, vehicle, animal, package, other
+        static func < (a: Kind, b: Kind) -> Bool { a.rawValue < b.rawValue }
+    }
+
+    var span: Footage
+    var kinds: Set<Kind> = [.other]
+
+    /// Nothing better than "something moved" is only worth saying alone.
+    var known: [Kind] { kinds.count > 1 ? kinds.subtracting([.other]).sorted() : Array(kinds) }
+}
+
+extension Array where Element == Motion {
+    /// In order, as one where they're close together.
+    func joined(within gap: TimeInterval = 15) -> [Motion] {
+        var result: [Motion] = []
+        for next in sorted(by: { $0.span.start < $1.span.start }) where next.span.end >= next.span.start {
+            if let last = result.last, next.span.start <= last.span.end + gap {
+                result[result.count - 1].span.end = Swift.max(last.span.end, next.span.end)
+                result[result.count - 1].kinds.formUnion(next.kinds)
+            } else {
+                result.append(next)
+            }
+        }
+        return result
+    }
+
+    /// The first to begin after a time, and not just there already.
+    func next(after time: Date) -> Motion? { first { $0.span.start > time + 5 } }
+
+    /// The one before a time, or the start of the one that's playing if it's
+    /// been on for a while.
+    func previous(before time: Date) -> Motion? { last { $0.span.start < time - 5 } }
 }
 
 extension NVRAddress {

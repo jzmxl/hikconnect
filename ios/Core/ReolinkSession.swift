@@ -11,6 +11,19 @@ struct ReolinkSession {
         case frame(UInt16, Frame)
         /// The recorder won't play this one.
         case refused(UInt16, StreamFailure)
+        /// The code and text that came back for a request.
+        case answer(UInt16, UInt16, Tags?)
+        case recorded(Int, Frame)
+        /// There's no more of a recording, or there never was any.
+        case recordingOver(Int, StreamFailure?)
+    }
+
+    /// The ways to ask for a recording.
+    enum Recording {
+        /// One file, from wherever the last seek was to.
+        case file(ReolinkFile)
+        /// Whatever there is between two times.
+        case span(Footage)
     }
 
     /// Details that differ between recorders. The first suits nearly all.
@@ -19,12 +32,23 @@ struct ReolinkSession {
         var encryption: UInt16 = 0xdc12
     }
 
-    private struct Playing {
-        let channel: UInt8
-        let quality: Quality
+    /// Pictures being taken out of messages.
+    private struct Flow {
         var isPlaying = false
         var isEncryptedWhole = false
         var video = ReolinkVideo()
+    }
+
+    private struct Playing {
+        let channel: UInt8
+        let quality: Quality
+        var flow = Flow()
+    }
+
+    private struct Recorded {
+        /// How to end it.
+        let stop: (command: UInt32, channel: UInt8, header: String, body: String)
+        var flow = Flow()
     }
 
     private enum Stage { case greeting, loggingIn, ready }
@@ -45,6 +69,15 @@ struct ReolinkSession {
     /// How often each stream was asked for, and the pictures that came.
     private var tally: [String: (asked: Int, pictures: Int)] = [:]
     private var playing: [UInt16: Playing] = [:]
+    /// What was asked with each number, until it's answered.
+    private var asked: [UInt16: UInt32] = [:]
+    /// Files being played go by a handle of ours, and spans by their request's
+    /// number. These are the numbers, or the handles plus `handles`.
+    private var recorded: [Int: Recorded] = [:]
+    private var lastHandle: UInt8 = 100
+    private static let handles = 0x10000
+    /// Each camera's own UID, which searching its recordings needs.
+    private(set) var uids: [Int: String] = [:]
     private(set) var notes: [String] = []
 
     var isLoggedIn: Bool { stage == .ready }
@@ -76,6 +109,41 @@ struct ReolinkSession {
         guard let old = playing.removeValue(forKey: id) else { return [] }
         return [.send(preview(4, id, old.channel, old.quality, ""))]
     }
+
+    /// Asks for something. `channel` is what the message is addressed to, which
+    /// for some is the whole recorder even when they're about one camera.
+    mutating func ask(_ command: UInt32, channel: UInt8? = nil, header: String = "", body: String = "") -> (UInt16, [Event]) {
+        let id = number()
+        asked[id] = command
+        return (id, [.send(message(command, channel: channel ?? manner.channel, number: id, header: header, body: body))])
+    }
+
+    mutating func play(_ recording: Recording, channel: Int, quality: Quality) -> (Int, [Event]) {
+        let type = quality == .full ? "mainStream" : "subStream", support = quality == .full ? 0 : 1
+        let uid = uid(channel)
+        switch recording {
+        case .file(let file):
+            lastHandle = lastHandle >= 240 ? 101 : lastHandle + 1
+            let id = Self.handles + Int(lastHandle)
+            recorded[id] = Recorded(stop: (7, manner.channel, "", ReolinkFile.list("<channelId>\(channel)</channelId>\n<name>\(file.stopName(channel: channel))</name>\n<streamType>\(type)</streamType>")))
+            let body = ReolinkFile.list("<channelId>\(channel)</channelId>\n<Id>\(Tags.escaped(file.id))</Id>\(uid)\n<supportSub>\(support)</supportSub>\n<playSpeed>1</playSpeed>\n<streamType>\(type)</streamType>")
+            return (id, [.send(message(5, channel: lastHandle, body: body))])
+        case .span(let span):
+            let id = number(), to = UInt8(clamping: channel + 1), header = about(UInt8(clamping: channel))
+            recorded[Int(id)] = Recorded(stop: (144, to, header, ""))
+            let body = ReolinkFile.list("\(uid)\n<logicChnBitmap>255</logicChnBitmap>\n<channelId>\(channel)</channelId>\n<supportSub>\(support)</supportSub>\n<streamType>\(type)</streamType>\n\(NVRTime.tags(span))")
+            return (Int(id), [.send(message(143, channel: to, number: id, header: header, body: body))])
+        }
+    }
+
+    /// The number is of the answer to expect, once it's really over.
+    mutating func stop(recording id: Int) -> (UInt16, [Event])? {
+        guard let stop = recorded.removeValue(forKey: id)?.stop else { return nil }
+        return ask(stop.command, channel: stop.channel, header: stop.header, body: stop.body)
+    }
+
+    /// For requests about a camera's recordings.
+    func uid(_ channel: Int) -> String { uids[channel].map { "\n<uid>\(Tags.escaped($0))</uid>" } ?? "" }
 
     func goodbye() -> [Event] {
         guard isLoggedIn else { return [] }
@@ -127,6 +195,11 @@ struct ReolinkSession {
     // MARK: Messages in
 
     private mutating func handle(_ m: ReolinkMessage) throws -> [Event] {
+        if stage == .ready, asked[m.number] == m.command {
+            asked[m.number] = nil
+            if m.command == 145 { learnUIDs(m) }
+            return [.answer(m.number, m.code, cipher.text(m.body.isEmpty ? m.header : m.body, channel: m.channel))]
+        }
         switch (stage, m.command) {
         case (.greeting, 1):
             guard m.code >> 8 == 0xdd, let nonce = cipher.text(m.header + m.body, channel: m.channel)?["nonce"]?.value else {
@@ -168,6 +241,7 @@ struct ReolinkSession {
             notes.append("logged in, \(about?["typeInfo"]?.value ?? "unknown type"), \(channelCount) channels")
             return [.loggedIn]
         case (_, 145):
+            learnUIDs(m)
             guard !isListed, let list = cipher.text(m.header.isEmpty ? m.body : m.body.isEmpty ? m.header : m.body, channel: m.channel) else { return [] }
             let cameras = list.all("ChannelInfo").compactMap { info -> Camera? in
                 guard let channel = info.int("channelId"), (0..<250).contains(channel) else { return nil }
@@ -191,15 +265,31 @@ struct ReolinkSession {
             if m.number == ping { return [] }
             return [.send(ReolinkMessage(command: 234, channel: m.channel, stream: m.stream, number: m.number, code: 200, kind: m.kind).bytes)]
         case (.ready, 3): return video(m)
+        case (.ready, 5):
+            let id = Self.handles + Int(m.channel)
+            if recorded[id] != nil { return recording(m, id) }
+            // Some may use a handle of their own instead of ours.
+            guard !(101...240).contains(m.channel), let only = recorded.keys.first(where: { $0 >= Self.handles }) else { return [] }
+            return recording(m, only)
+        case (.ready, 143):
+            // Some leave the number out.
+            guard let id = recorded.keys.first(where: { $0 == Int(m.number) || (m.number == 0 && $0 < Self.handles) }) else { return [] }
+            return recording(m, id)
         default: return []
+        }
+    }
+
+    private mutating func learnUIDs(_ m: ReolinkMessage) {
+        for info in cipher.text(m.body.isEmpty ? m.header : m.body, channel: m.channel)?.all("ChannelInfo") ?? [] {
+            if let channel = info.int("channelId"), let uid = info["uid"]?.value, !uid.isEmpty { uids[channel] = uid }
         }
     }
 
     private mutating func video(_ m: ReolinkMessage) -> [Event] {
         guard var stream = playing[m.number] else { return [] }
-        if m.body.isEmpty || (!stream.isPlaying && m.code >= 400) {
+        if m.body.isEmpty || (!stream.flow.isPlaying && m.code >= 400) {
             if m.code == 200 || m.code == 0 { return [] }
-            guard !stream.isPlaying else { return [] }
+            guard !stream.flow.isPlaying else { return [] }
             playing[m.number] = nil
             note("\(name(stream.channel, stream.quality)) refused (\(m.code))")
             return [.refused(m.number, m.code == 400 ? .noSuchStream : .refused)]
@@ -207,33 +297,49 @@ struct ReolinkSession {
         playing[m.number] = nil // so that what follows changes it in place
         defer { playing[m.number] = stream }
 
-        let data: [UInt8]
-        if let length = m.header.isEmpty ? nil : cipher.text(m.header, channel: m.channel)?.int("encryptLen"), length > 0 {
-            data = cipher.decrypt(m.body.prefix(length), channel: m.channel) + m.body.dropFirst(length)
-            stream.isEncryptedWhole = false
-        } else if case .aes = cipher, !ReolinkVideo.startsItem(m.body) {
-            // Without saying so, some encrypt all of a message or none of it.
-            let plain = cipher.decrypt(m.body[...], channel: m.channel)
-            let starts = ReolinkVideo.startsItem(plain)
-            if starts { stream.isEncryptedWhole = true }
-            data = starts || (stream.video.isMidway && stream.isEncryptedWhole) ? plain : m.body
-        } else {
-            data = m.body
-            stream.isEncryptedWhole = false
-        }
-        guard !data.starts(with: Array("<?xml".utf8)) else { return [] }
-        var events = stream.video.add(data).map { Event.frame(m.number, $0) }
+        var events = pictures(m, &stream.flow).map { Event.frame(m.number, $0) }
         tally[name(stream.channel, stream.quality)]?.pictures += events.count
-        if !stream.isPlaying, !events.isEmpty {
-            stream.isPlaying = true
+        if !stream.flow.isPlaying, !events.isEmpty {
+            stream.flow.isPlaying = true
             events.insert(.playing(m.number), at: 0)
         }
         return events
     }
 
+    private mutating func recording(_ m: ReolinkMessage, _ id: Int) -> [Event] {
+        guard var stream = recorded.removeValue(forKey: id) else { return [] }
+        if m.code >= 300 || (m.body.isEmpty && stream.flow.isPlaying) {
+            note("recording by \(id < Self.handles ? "time" : "file") \(m.code >= 300 ? "refused" : "ended") (\(m.code))")
+            return [.recordingOver(id, m.code < 300 ? nil : m.code == 400 ? .noSuchStream : .refused)]
+        }
+        defer { recorded[id] = stream }
+        guard !m.body.isEmpty else { return [] } // it's on its way
+        let frames = pictures(m, &stream.flow)
+        if !frames.isEmpty { stream.flow.isPlaying = true }
+        return frames.map { .recorded(id, $0) }
+    }
+
+    private func pictures(_ m: ReolinkMessage, _ flow: inout Flow) -> [Frame] {
+        let data: [UInt8]
+        if let length = m.header.isEmpty ? nil : cipher.text(m.header, channel: m.channel)?.int("encryptLen"), length > 0 {
+            data = cipher.decrypt(m.body.prefix(length), channel: m.channel) + m.body.dropFirst(length)
+            flow.isEncryptedWhole = false
+        } else if case .aes = cipher, !ReolinkVideo.startsItem(m.body) {
+            // Without saying so, some encrypt all of a message or none of it.
+            let plain = cipher.decrypt(m.body[...], channel: m.channel)
+            let starts = ReolinkVideo.startsItem(plain)
+            if starts { flow.isEncryptedWhole = true }
+            data = starts || (flow.video.isMidway && flow.isEncryptedWhole) || plain.starts(with: Array("<?xml".utf8)) ? plain : m.body
+        } else {
+            data = m.body
+            flow.isEncryptedWhole = false
+        }
+        return data.starts(with: Array("<?xml".utf8)) ? [] : flow.video.add(data)
+    }
+
     // MARK: Messages out
 
-    private mutating func note(_ text: String) {
+    mutating func note(_ text: String) {
         if !notes.contains(text) { notes.append(text) }
     }
 
@@ -242,7 +348,7 @@ struct ReolinkSession {
     private func about(_ channel: UInt8) -> String { "<Extension version=\"1.1\">\n<channelId>\(channel)</channelId>\n</Extension>" }
 
     private mutating func number() -> UInt16 {
-        repeat { lastNumber = lastNumber == .max ? 1 : lastNumber + 1 } while playing[lastNumber] != nil || nameAsked[lastNumber] != nil
+        repeat { lastNumber = lastNumber == .max ? 1 : lastNumber + 1 } while playing[lastNumber] != nil || nameAsked[lastNumber] != nil || asked[lastNumber] != nil || recorded[Int(lastNumber)] != nil
         return lastNumber
     }
 

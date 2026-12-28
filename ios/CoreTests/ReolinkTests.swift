@@ -309,6 +309,164 @@ final class ReolinkTests: XCTestCase {
         XCTAssertEqual(cameras, [Camera(channel: 0, name: "Camera 1")])
     }
 
+    // MARK: Recordings, whose clock is two hours ahead of UTC
+
+    func testReadsAPageOfRecordings() {
+        func time(_ name: String, _ minute: Int) -> String {
+            "<\(name)><year>2026</year><month>9</month><day>18</day><hour>18</hour><minute>\(minute)</minute><second>8</second></\(name)>"
+        }
+        let page = Tags("<body><FileInfoList version=\"1.1\"><FileInfo><name>0120260918181308</name><Id>/mnt/a/RecM01_DST20260918_181308_181408_x.mp4</Id><streamType>mainStream</streamType><recordType>md, people</recordType>\(time("startTime", 13))\(time("endTime", 14))</FileInfo>"
+            + "<FileInfo><name>s</name><streamType>subStream</streamType>\(time("startTime", 13))\(time("endTime", 14))</FileInfo></FileInfoList></body>")
+        let files = ReolinkFile.read(page, quality: .full)
+        XCTAssertEqual(files.count, 1)
+        XCTAssertEqual(files.first?.start, NVRTime.parse("2026-09-18T18:13:08Z"))
+        XCTAssertEqual(files.first?.end, NVRTime.parse("2026-09-18T18:14:08Z"))
+        XCTAssertEqual(files.first?.reasons, ["md", "people"])
+        XCTAssertEqual(files.first?.stopName(channel: 1), "0220260918181308")
+        var other = files[0]
+        other.id = "odd"
+        XCTAssertEqual(other.stopName(channel: 1), "0120260918181308")
+        other.name = "odd"
+        XCTAssertEqual(other.stopName(channel: 1), "0220260918181308")
+    }
+
+    private final class Player: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _frames: [Frame] = [], _failure: StreamFailure?, _isFinished = false
+        var feed: ReplayFeed?
+        private let began = Date.now
+        private var _firstAt: Double?
+        var firstAt: Double? { lock.withLock { _firstAt } }
+        var frames: [Frame] { lock.withLock { _frames } }
+        var failure: StreamFailure? { lock.withLock { _failure } }
+        var isFinished: Bool { lock.withLock { _isFinished } }
+
+        init(_ footage: FootageSource, _ span: Footage, _ quality: Quality, channel: Int = 0) {
+            feed = footage.replay(channel: channel, span: span, quality: quality, queue: DispatchQueue(label: "player"), onEvent: { [weak self] event in
+                self?.lock.withLock {
+                    if case .frame(let frame) = event {
+                        self?._frames.append(frame)
+                        if let self, self._firstAt == nil { self._firstAt = Date.now.timeIntervalSince(self.began) }
+                    }
+                    if case .finished = event { self?._isFinished = true }
+                }
+            }, onEnd: { [weak self] failure in self?.lock.withLock { self?._failure = failure } })
+            feed?.start()
+        }
+
+        /// When each picture was taken.
+        var times: [Date] {
+            var time: Date?, last: UInt32 = 0
+            return frames.compactMap { frame in
+                let step = Double(Int32(bitPattern: frame.time &- last)) / 90000
+                last = frame.time
+                // The recorder's clock starts again when playing does.
+                time = time.map { $0 + ((0...1).contains(step) ? step : 0.04) }
+                if let taken = frame.taken, abs(taken.timeIntervalSince(time ?? .distantPast)) > 1 { time = taken }
+                return time
+            }
+        }
+    }
+
+    private var recorderNow: Date { .now + 7200 }
+
+    private func footage(_ digit: Int) throws -> (ReolinkHub, ReolinkFootage) {
+        let hub = try hub(digit)
+        return (hub, ReolinkFootage(hub: hub))
+    }
+
+    func testListsRecordings() async throws {
+        for digit in [1, 6] {
+            let (hub, footage) = try footage(digit)
+            let offset = await footage.clockOffset()
+            XCTAssertEqual(offset ?? 0, 7200, accuracy: 3)
+            // Two days ago there was no gap
+            let day = NVRTime.startOfDay(recorderNow - 86400)
+            let found = await footage.footage(channel: 0, day: day)
+            XCTAssertFalse(found?.isEmpty ?? true, hub.trace)
+            XCTAssertGreaterThan(found?.length ?? 0, 20 * 3600)
+            let motion = await footage.motion(channel: 0, day: day) ?? []
+            XCTAssertGreaterThan(motion.count, 60)
+            XCTAssertEqual(Set(motion.flatMap(\.known)), [.person, .vehicle, .animal, .other])
+            XCTAssertLessThan(motion.first.map { $0.span.end.timeIntervalSince($0.span.start) } ?? 0, digit == 1 ? 60 : 301)
+            hub.close()
+        }
+    }
+
+    /// Whichever way a recorder manages, it plays from the moment chosen and on
+    /// into the next file without missing or repeating a picture.
+    private func playRecording(_ digit: Int, _ quality: Quality = .full) async throws {
+        let (hub, footage) = try footage(digit)
+        // Five seconds before a file ends
+        let files = await footage.footage(channel: 0, day: recorderNow - 86400)
+        let base = files?.first?.start ?? NVRTime.startOfDay(recorderNow - 86400)
+        let from = digit == 7 ? base + 7200 : base + 7200 - 6
+        let player = Player(footage, Footage(start: from, end: from + 3600), quality)
+        try await until(25) { player.frames.count >= 300 || player.failure != nil }
+        XCTAssertNil(player.failure, hub.trace)
+        print("recorder \(digit): first picture after \(player.firstAt ?? 99) s")
+        let times = player.times
+        XCTAssertGreaterThanOrEqual(times.count, 300, hub.trace)
+        guard times.count >= 300 else { return }
+        XCTAssertEqual(player.frames[0].isKeyframe, true)
+        XCTAssertEqual(times[0].timeIntervalSince(from), 0, accuracy: 3.1, hub.trace)
+        for (a, b) in zip(times, times.dropFirst()) { XCTAssertEqual(b.timeIntervalSince(a), 0.04, accuracy: 1.1) }
+        XCTAssertEqual(times[299].timeIntervalSince(times[0]), 299 * 0.04, accuracy: 2.1)
+
+        // Told to wait, it does, then goes on exactly where it was
+        player.feed?.isReading = false
+        try await Task.sleep(nanoseconds: 600_000_000)
+        let count = player.frames.count
+        try await Task.sleep(nanoseconds: 500_000_000)
+        XCTAssertEqual(player.frames.count, count)
+        player.feed?.isReading = true
+        try await until { player.frames.count >= count + 100 }
+        XCTAssertGreaterThanOrEqual(player.frames.count, count + 100, hub.trace)
+        let all = player.frames
+        // The stand-in's pictures repeat, but not within its loop
+        for i in max(1, count - 20)..<min(all.count, count + 20) {
+            XCTAssertNotEqual(all[i].data, all[i - 1].data, "\(i - count)")
+        }
+        if all.count > count + 1 {
+            let times = player.times
+            XCTAssertEqual(times[count + 1].timeIntervalSince(times[count - 1]), 0.08, accuracy: 1.1)
+        }
+
+        // The next place, as when dragging
+        player.feed?.stop()
+        let next = Player(footage, Footage(start: from - 3000, end: from), .small)
+        try await until { next.frames.count > 3 || next.failure != nil }
+        XCTAssertEqual(next.times.first.map { $0.timeIntervalSince(from - 3000) } ?? 99, 0, accuracy: 3.1, hub.trace)
+        next.feed?.stop()
+        XCTAssertFalse(hub.trace.contains("already"), hub.trace)
+        hub.close()
+    }
+
+    func testPlaysRecordingsByFile() async throws { try await playRecording(1) }
+    func testPlaysSmallRecordings() async throws { try await playRecording(1, .small) }
+    func testPlaysWhenSmallOnesAreNotKept() async throws { try await playRecording(2, .small) }
+    func testPlaysRecordingsStampedInUTC() async throws { try await playRecording(3) }
+    func testPlaysWhenItCannotSeek() async throws { try await playRecording(5) }
+    func testPlaysByTime() async throws { try await playRecording(6) }
+    func testPlaysWithoutAList() async throws { try await playRecording(7) }
+
+    func testGoesThroughManyPlacesQuickly() async throws {
+        let (hub, footage) = try footage(1)
+        _ = await footage.footage(channel: 0, day: recorderNow - 86400)
+        let base = recorderNow - 86400
+        var players: [Player] = []
+        for i in 0..<12 {
+            players.last?.feed?.stop()
+            players.append(Player(footage, Footage(start: base + Double(i) * 60, end: base + 7200), .small))
+            try await Task.sleep(nanoseconds: 60_000_000)
+        }
+        let last = players[11]
+        try await until { last.frames.count > 5 }
+        XCTAssertEqual(last.times.first.map { $0.timeIntervalSince(base + 660) } ?? 99, 0, accuracy: 3.1, hub.trace)
+        last.feed?.stop()
+        hub.close()
+    }
+
     func testReportsWhatWentWrong() async throws {
         for (digit, password, expected) in [(1, "wrong", StreamFailure.badLogin), (9, "x", .unknownRecorder), (4, "x", .recorderSilent)] {
             let hub = try hub(digit, password: password)
