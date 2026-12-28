@@ -87,7 +87,8 @@ jobs:
           xcrun simctl spawn "$device" notifyutil -p com.apple.BiometricKit.enrollmentChanged
           while sleep 1; do
             if curl -s 127.0.0.1/test/stats | grep -q '"face":true'; then
-              xcrun simctl spawn "$device" notifyutil -p com.apple.BiometricKit_Sim.pearl.match
+              xcrun simctl spawn "$device" notifyutil -p com.apple.BiometricKit_Sim.pearl.match >> faces.txt 2>&1 || true
+              date +"%T shown a face" >> faces.txt
             fi
           done &
           xcodebuild -project Cameras.xcodeproj -scheme Cameras -destination "id=$device" \
@@ -101,6 +102,9 @@ jobs:
           xcrun simctl spawn "$DEVICE" log show --last 15m --style compact --info \
             --predicate 'subsystem == "app.cameras.viewer"' > shots/timings.txt || true
           cat shots/timings.txt
+          cat faces.txt || true
+          xcrun simctl spawn "$DEVICE" log show --last 15m --style compact \
+            --predicate 'process == "biometrickitd" OR process == "coreauthd"' | tail -400 > shots/faces.txt || true
           mkdir -p shots/photos
           find ~/Library/Developer/CoreSimulator/Devices/"$DEVICE"/data/Media/DCIM -newer started -type f -exec cp {} shots/photos/ \;
           ls -la shots/photos

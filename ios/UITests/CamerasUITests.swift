@@ -347,7 +347,135 @@ final class CamerasUITests: XCTestCase {
         XCTAssert(nvr("stats").contains("\"reolink\":{\"wrong\":0"), nvr("stats"))
     }
 
-    // Last, because it locks the app.
+    func testReolinkPlayback() {
+        signIn()
+        app.buttons["Settings"].tap()
+        let add = app.buttons["Add a recorder"]
+        for _ in 0..<6 where !add.isHittable { app.swipeUp() }
+        add.tap()
+        XCTAssert(app.textFields["uid"].waitForExistence(timeout: 5))
+        type("Parents", into: app.textFields["site-name"])
+        type("95270000FAKE0001", into: app.textFields["uid"])
+        type("p@ss/w#rd:1", into: app.secureTextFields["password"])
+        app.buttons["Connect"].tap()
+        let notNow = app.buttons["Not Now"]
+        if notNow.waitForExistence(timeout: 8) { notNow.tap() }
+        waitFor(app.staticTexts["headline"], label: "All 7 live", 30)
+        sleep(1)
+        let porch = camera(1000)
+        for _ in 0..<6 where !porch.isHittable { app.swipeUp() }
+        porch.tap()
+        XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 15))
+
+        // Something that moved
+        app.buttons["Motion"].tap()
+        let motion = app.buttons.matching(identifier: "motion")
+        XCTAssert(app.buttons["Person"].waitForExistence(timeout: 15))
+        sleep(1)
+        shot("na what moved")
+        app.buttons["Person"].firstMatch.tap()
+        sleep(1)
+        shot("nb people only")
+        motion.firstMatch.tap()
+        let time = app.staticTexts["recorded-time"], pause = app.buttons["Pause"]
+        XCTAssert(time.waitForExistence(timeout: 5))
+        XCTAssertLessThan(wait(), 5)
+        sleep(1)
+        shot("nc reolink recording")
+        XCTAssert(isGrey(colours()), "not the recording: \(colours())")
+        let first = time.label
+        sleep(3)
+        XCTAssertNotEqual(time.label, first, "the time must move on")
+
+        // The timeline, then the motion before that
+        dragBack(200)
+        print("Reolink playing after \(wait()) s")
+        XCTAssert(pause.exists)
+        XCTAssertEqual(playedAgo(), 50 * 60, accuracy: 25 * 60)
+        app.buttons["Previous motion"].tap()
+        XCTAssertLessThan(wait(), 5)
+        sleep(1)
+        shot("nd motion before")
+        XCTAssert(isGrey(colours()), "not the recording: \(colours())")
+        pause.tap()
+        let play = app.buttons["Play"]
+        XCTAssert(play.waitForExistence(timeout: 3))
+        sleep(1)
+        play.tap()
+        XCTAssert(pause.waitForExistence(timeout: 5))
+        XCTAssertLessThan(wait(), 5)
+
+        app.buttons["Go live"].tap()
+        XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 15))
+        app.buttons["Back to all cameras"].tap()
+        waitFor(app.staticTexts["headline"], label: "All 7 live", 20)
+    }
+
+    private let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+
+    /// Waits for one of several things on the Home Screen, whose names vary with iOS.
+    private func first(_ found: [XCUIElement], _ timeout: TimeInterval = 6) -> XCUIElement? {
+        let end = Date.now + timeout
+        repeat {
+            if let element = found.first(where: { $0.exists && $0.isHittable }) { return element }
+            usleep(200_000)
+        } while Date.now < end
+        return nil
+    }
+
+    func testWidgets() {
+        signIn()
+        waitFor(app.staticTexts["headline"], label: "All 4 live", 20)
+        XCUIDevice.shared.press(.home)
+        sleep(3)
+
+        // Straight to a camera from the app's icon
+        let icon = home.icons["Cameras"].firstMatch
+        XCTAssert(icon.waitForExistence(timeout: 5))
+        icon.press(forDuration: 1.5)
+        let garden = first([home.buttons["Garden"], home.staticTexts["Garden"]])
+        shot("wa held icon")
+        XCTAssertNotNil(garden)
+        garden?.tap()
+        waitFor(app.staticTexts["viewer-name"], label: "Garden")
+        XCUIDevice.shared.press(.home)
+        sleep(2)
+
+        // A widget, as a person would add it
+        home.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).press(forDuration: 2)
+        first([home.buttons["Edit"]])?.tap()
+        first([home.buttons["Add Widget"], home.buttons["Add widget"]])?.tap()
+        let search = home.searchFields.firstMatch
+        XCTAssert(search.waitForExistence(timeout: 8))
+        shot("wb widgets")
+        search.tap()
+        search.typeText("Cameras")
+        sleep(2)
+        shot("wc found")
+        first([home.cells["Cameras"], home.collectionViews.cells.containing(.staticText, identifier: "Cameras").firstMatch,
+               home.staticTexts["Cameras"].firstMatch])?.tap()
+        sleep(3)
+        shot("wd one camera")
+        home.swipeLeft()
+        sleep(1)
+        shot("we wider")
+        home.swipeLeft()
+        home.swipeLeft()
+        sleep(1)
+        shot("wf several cameras")
+        first([home.buttons[" Add Widget"], home.buttons["Add Widget"]])?.tap()
+        sleep(1)
+        first([home.buttons["Done"]])?.tap()
+        sleep(12)
+        shot("wg on the home screen")
+        let drive = first([home.buttons["Drive"], home.staticTexts["Drive"], home.links["Drive"]])
+        XCTAssertNotNil(drive, home.debugDescription)
+        drive?.tap()
+        waitFor(app.staticTexts["viewer-name"], label: "Drive")
+        XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 15))
+    }
+
+    // It locks the app.
     func testUnlocking() {
         signIn()
         _ = nvr("face?on=1")
