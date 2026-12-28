@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency:
   group: ios-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   engine:
@@ -21,7 +21,7 @@ jobs:
       - name: Test the streaming engine
         working-directory: ios
         run: |
-          (cd fakenvr && go build -o /tmp/fakenvr .)
+          (cd fakenvr && go build -buildvcs=false -o /tmp/fakenvr .)
           /tmp/fakenvr -rtsp 127.0.0.1:8554 -http 127.0.0.1:8080 &
           RTSP_TEST=127.0.0.1:8554 swift test
 
@@ -54,7 +54,7 @@ jobs:
       - name: Use the app on a simulated iPhone
         run: |
           set -o pipefail
-          (cd fakenvr && go build -o /tmp/fakenvr .)
+          (cd fakenvr && go build -buildvcs=false -o /tmp/fakenvr .)
           sudo /tmp/fakenvr -rtsp 127.0.0.1:554 -http 127.0.0.1:80 &
           device=$(xcrun simctl list devices available | grep -oE 'iPhone 1[0-9] Pro \([0-9A-F-]{36}\)' | tail -1 | grep -oE '[0-9A-F-]{36}')
           xcodebuild -project Cameras.xcodeproj -scheme Cameras -destination "id=$device" \
