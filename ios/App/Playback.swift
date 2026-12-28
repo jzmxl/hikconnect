@@ -66,6 +66,7 @@ import UIKit
     private(set) var position = Date.distantPast
     private(set) var hasPicture = false
     private(set) var footage: [Footage] = []
+    private(set) var motion: [Footage] = []
     private(set) var isScrubbing = false
     @ObservationIgnored var onFailure: (StreamFailure) -> Void = { _ in }
     /// Playback has reached the present.
@@ -120,6 +121,13 @@ import UIKit
         guard let found = await web.footage(channel: channel, from: day, to: day + 86400) else { return }
         footage = (footage + found).joined()
         known.insert(day)
+        // Extra, so it never holds up playing. An NVR that can't tell motion
+        // apart may answer with everything, which says nothing.
+        Task {
+            guard let moved = await web.footage(channel: channel, from: day, to: day + 86400, motionOnly: true),
+                  moved.length < found.length * 0.95 else { return }
+            motion = (motion + moved).joined()
+        }
     }
 
     /// Where to begin for a chosen time, or nil if nothing was recorded from

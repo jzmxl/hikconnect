@@ -8,7 +8,7 @@
 // Recordings go back three days in half-hour clips, with nothing between three
 // and two hours ago, and are in grey. The recorder's clock is two hours ahead
 // of UTC but it labels its times UTC. It lists ten clips at a time and ignores
-// requests for the next page. It sends footage as fast as it's taken.
+// requests for the next page. Each clip has two minutes of motion. It sends footage as fast as it's taken.
 package main
 
 import (
@@ -208,6 +208,12 @@ func search(w http.ResponseWriter, r *http.Request) {
 	from, _ := time.Parse(long, string(m[2]))
 	to, _ := time.Parse(long, string(m[3]))
 	found, status := clips(from, to), "OK"
+	if strings.Contains(string(body), "recordType.meta.std-cgi.com/motion<") {
+		for i := range found {
+			found[i].from = found[i].from.Add(10 * time.Minute)
+			found[i].to = found[i].from.Add(2 * time.Minute)
+		}
+	}
 	if len(found) == 0 {
 		status = "NO MATCHES"
 	}

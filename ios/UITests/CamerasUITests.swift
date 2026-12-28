@@ -185,6 +185,62 @@ final class CamerasUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
+    func testThemes() {
+        signIn()
+        waitFor(app.staticTexts["headline"], label: "All 4 live")
+        shot("n large pictures")
+        app.buttons["Smaller pictures"].tap()
+        XCTAssert(app.buttons["Larger pictures"].waitForExistence(timeout: 3))
+        sleep(1)
+        shot("o small pictures")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(2)
+        shot("p sideways")
+        XCUIDevice.shared.orientation = .portrait
+        app.buttons["Larger pictures"].tap()
+
+        for (letter, theme) in [("q", "Moonlight"), ("r", "Dusk"), ("s", "Street light"), ("t", "Harbour"), ("u", "Night vision")] {
+            app.buttons["Settings"].tap()
+            XCTAssert(app.buttons[theme].waitForExistence(timeout: 5))
+            app.buttons[theme].tap()
+            sleep(1)
+            if theme == "Dusk" { shot("v theme settings") }
+            app.buttons["Done"].tap()
+            openFirstCamera()
+            dragBack(200)
+            sleep(2)
+            shot("\(letter) \(theme)")
+            app.buttons["Back to all cameras"].tap()
+        }
+        shot("w themed wall")
+
+        // The strip changes camera, and a replay ends up live again
+        openFirstCamera()
+        app.buttons["Show Street"].tap()
+        waitFor(app.staticTexts["viewer-name"], label: "Street")
+        XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
+        shot("x strip")
+        app.buttons["Replay the last 30 seconds"].tap()
+        XCTAssert(app.staticTexts["recorded-time"].waitForExistence(timeout: 5))
+        sleep(2)
+        XCTAssert(isGrey(colours()), "no replay: \(colours())")
+        XCTAssertEqual(playedAgo(), 33, accuracy: 5)
+        app.buttons["Go live"].tap()
+        XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
+        app.buttons["Back to all cameras"].tap()
+
+        app.buttons["Settings"].tap()
+        app.switches["Match the app icon"].switches.firstMatch.tap()
+        sleep(2)
+        shot("y icon changed")
+        let ok = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["OK"]
+        if ok.waitForExistence(timeout: 3) { ok.tap() }
+        app.buttons["Black"].tap()
+        if ok.waitForExistence(timeout: 3) { ok.tap() }
+        app.buttons["Done"].tap()
+        waitFor(camera(1), label: "Drive, Live")
+    }
+
     // Last, because it locks the app.
     func testUnlocking() {
         signIn()

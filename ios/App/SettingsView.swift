@@ -5,10 +5,19 @@ struct SettingsView: View {
     let lock: Lock
     @Environment(\.dismiss) private var dismiss
     @State private var confirmsRemoval = false
+    @AppStorage("theme") private var themeID = ""
+    @AppStorage("matchesIcon") private var matchesIcon = false
+
+    private var theme: Theme { .named(themeID) }
 
     var body: some View {
         NavigationStack {
             List {
+                Section("Theme") {
+                    ThemePicker(chosen: $themeID)
+                    Toggle("Match the app icon", isOn: $matchesIcon).tint(theme.switchTint)
+                }
+                .listRowBackground(theme.surface)
                 Section {
                     ForEach(store.models) { model in
                         TextField("Name", text: Binding { model.camera.name } set: { store.rename(model, to: $0) })
@@ -20,21 +29,28 @@ struct SettingsView: View {
                 } footer: {
                     Text("Tap a name to change it. Use Edit to reorder or hide cameras.")
                 }
+                .listRowBackground(theme.surface)
                 Section {
                     Toggle("Ask for Face ID", isOn: Binding { lock.isOn } set: { on in Task { await lock.turn(on: on) } })
-                        .tint(.green)
+                        .tint(theme.switchTint)
                 } header: {
                     Text("Privacy")
                 } footer: {
                     Text("Asks for Face ID, Touch ID or your passcode each time you open the app.")
                 }
+                .listRowBackground(theme.surface)
                 Section("NVR") {
                     NavigationLink("Change login or find cameras again") {
-                        SetupView(store: store) { dismiss() }.navigationTitle("NVR login")
+                        SetupView(store: store) { dismiss() }
+                            .navigationTitle("NVR login")
+                            .environment(\.theme, theme)
                     }
                     Button("Remove NVR from this phone", role: .destructive) { confirmsRemoval = true }
                 }
+                .listRowBackground(theme.surface)
             }
+            .scrollContentBackground(.hidden)
+            .background(theme.background)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -49,6 +65,50 @@ struct SettingsView: View {
                 }
             }
         }
+        .tint(theme.accent)
         .preferredColorScheme(.dark)
+        .onChange(of: themeID) { setIcon() }
+        .onChange(of: matchesIcon) { setIcon() }
+    }
+
+    private func setIcon() {
+        let icon = matchesIcon ? theme.icon : nil
+        let app = UIApplication.shared
+        guard app.supportsAlternateIcons, app.alternateIconName != icon else { return }
+        app.setAlternateIconName(icon) { error in
+            if let error { log.error("icon: \(error)") }
+        }
+    }
+}
+
+/// Each theme as a tiny picture of the app wearing it.
+private struct ThemePicker: View {
+    @Binding var chosen: String
+
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 14) {
+            ForEach(Theme.all) { theme in
+                let isChosen = theme == .named(chosen)
+                Button { chosen = theme.id } label: {
+                    VStack(spacing: 8) {
+                        RoundedRectangle(cornerRadius: 12)
+                            .fill(theme.background)
+                            .overlay { Lens(theme: theme, size: 38) }
+                            .frame(height: 72)
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 12)
+                                    .strokeBorder(isChosen ? theme.accent : .white.opacity(0.14), lineWidth: isChosen ? 2.5 : 1)
+                            }
+                        Text(theme.name).font(.footnote).fontWeight(isChosen ? .semibold : .regular)
+                            .foregroundStyle(isChosen ? .white : .quiet)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(theme.name)
+                .accessibilityAddTraits(isChosen ? .isSelected : [])
+            }
+        }
+        .padding(.vertical, 8)
+        .sensoryFeedback(.selection, trigger: chosen)
     }
 }

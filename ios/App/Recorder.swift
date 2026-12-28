@@ -165,6 +165,7 @@ enum Kept {
 
     private(set) var startedAt: Date?
     private(set) var message: String?
+    private(set) var isGoodNews = true
     @ObservationIgnored private var recording: Recording?
     @ObservationIgnored private var messages = 0
 
@@ -188,7 +189,7 @@ enum Kept {
         startedAt = nil
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         finishing {
-            guard let file = await recording.tape.end() else { return self.say("The video couldn’t be saved") }
+            guard let file = await recording.tape.end() else { return self.say("The video couldn’t be saved", isGoodNews: false) }
             let place = await Kept.keep(file, as: .video, takenAt: recording.takenAt, named: recording.camera)
             self.say("Video", place)
         }
@@ -202,7 +203,7 @@ enum Kept {
                 guard let data = Stills.image(from: picture)?.jpegData(compressionQuality: 0.95) else { return false }
                 return (try? data.write(to: file)) != nil
             }.value
-            guard isWritten else { return self.say("The photo couldn’t be saved") }
+            guard isWritten else { return self.say("The photo couldn’t be saved", isGoodNews: false) }
             self.say("Photo", await Kept.keep(file, as: .photo, takenAt: takenAt, named: camera))
         }
     }
@@ -220,11 +221,12 @@ enum Kept {
         switch place {
         case .photos: say("\(what) saved to Photos")
         case .files: say("\(what) saved in the Files app, under Cameras. To use Photos, allow it in the iPhone’s Settings.")
-        case .nowhere: say("The \(what.lowercased()) couldn’t be saved")
+        case .nowhere: say("The \(what.lowercased()) couldn’t be saved", isGoodNews: false)
         }
     }
 
-    private func say(_ text: String) {
+    private func say(_ text: String, isGoodNews: Bool = true) {
+        self.isGoodNews = isGoodNews
         message = text
         messages += 1
         let number = messages

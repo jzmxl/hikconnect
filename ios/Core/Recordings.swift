@@ -64,6 +64,8 @@ extension Array where Element == Footage {
         return result
     }
 
+    var length: TimeInterval { reduce(0) { $0 + $1.end.timeIntervalSince($1.start) } }
+
     /// The stretch playing at a time or, if there's none, the next one.
     func covering(orAfter time: Date) -> Footage? { first { $0.end > time } }
 }
@@ -83,11 +85,12 @@ extension NVRAddress {
 struct FootageSearch {
     let channel: Int
     let end: Date
+    let motionOnly: Bool
     private(set) var from: Date
     private(set) var found: [Footage] = []
 
-    init(channel: Int, from: Date, to end: Date) {
-        (self.channel, self.from, self.end) = (channel, from, end)
+    init(channel: Int, from: Date, to end: Date, motionOnly: Bool = false) {
+        (self.channel, self.from, self.end, self.motionOnly) = (channel, from, end, motionOnly)
     }
 
     /// "searchResultPostion" is how the NVR spells it.
@@ -98,7 +101,7 @@ struct FootageSearch {
         <trackList><trackID>\(channel)01</trackID></trackList>\
         <timeSpanList><timeSpan><startTime>\(NVRTime.long(from))</startTime><endTime>\(NVRTime.long(end))</endTime></timeSpan></timeSpanList>\
         <maxResults>40</maxResults><searchResultPostion>0</searchResultPostion>\
-        <metadataList><metadataDescriptor>//recordType.meta.std-cgi.com</metadataDescriptor></metadataList></CMSearchDescription>
+        <metadataList><metadataDescriptor>//recordType.meta.std-cgi.com\(motionOnly ? "/motion" : "")</metadataDescriptor></metadataList></CMSearchDescription>
         """.utf8)
     }
 

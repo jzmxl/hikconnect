@@ -39,8 +39,8 @@ final class NVRWeb: NSObject, URLSessionTaskDelegate {
     }
 
     /// What was recorded between two times, or nil if the NVR won't say.
-    @MainActor func footage(channel: Int, from: Date, to: Date) async -> [Footage]? {
-        var search = FootageSearch(channel: channel, from: from, to: to)
+    @MainActor func footage(channel: Int, from: Date, to: Date, motionOnly: Bool = false) async -> [Footage]? {
+        var search = FootageSearch(channel: channel, from: from, to: to, motionOnly: motionOnly)
         for _ in 0..<50 {
             var request = URLRequest(url: login.address.footageSearchURL, timeoutInterval: 10)
             request.httpMethod = "POST"

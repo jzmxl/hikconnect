@@ -11,13 +11,15 @@ struct ViewerView: View {
     @State private var full: CameraStream?
     @State private var playback: Playback?
     @State private var showsBar = true
+    @Environment(\.theme) private var theme
+    @Environment(\.verticalSizeClass) private var height
     @Environment(\.scenePhase) private var phase
 
     private var current: CameraModel? { store.models.first { $0.id == selection } }
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            theme.background.ignoresSafeArea()
             TabView(selection: $selection) {
                 ForEach(store.models) { model in
                     ZoomableCamera(model: model, full: full?.channel == model.id ? full : nil,
@@ -40,11 +42,20 @@ struct ViewerView: View {
                 Spacer()
                 RecorderMessage(recorder: store.recorder).padding(.bottom, 12)
                 if showsBar, let playback {
+                    if height != .compact, store.models.count > 1 {
+                        // Live pictures don't belong next to old ones.
+                        CameraStrip(models: store.models, selection: $selection)
+                            .opacity(playback.isActive ? 0 : 1)
+                            .allowsHitTesting(!playback.isActive)
+                            .accessibilityHidden(playback.isActive)
+                    }
                     ControlBar(playback: playback, recorder: store.recorder, canCapture: canCapture,
                                onMove: moved, onLive: goLive, onPhoto: takePhoto, onRecord: record)
                 }
             }
         }
+        .tint(.white)
+        .foregroundStyle(.white)
         .statusBarHidden(!showsBar)
         .persistentSystemOverlays(showsBar ? .automatic : .hidden)
         .onChange(of: selection, initial: true) { cameraChanged() }
@@ -71,7 +82,7 @@ struct ViewerView: View {
                 Image(systemName: "chevron.left").font(.title3.weight(.semibold)).frame(width: 44, height: 44)
             }
             .accessibilityLabel("Back to all cameras")
-            Text(current.camera.name).font(.headline).lineLimit(1).accessibilityIdentifier("viewer-name")
+            Text(current.camera.name).font(.wide(.headline)).lineLimit(1).accessibilityIdentifier("viewer-name")
             Spacer()
             Group {
                 if let playback, playback.isActive {
@@ -84,7 +95,8 @@ struct ViewerView: View {
         }
         .padding(.leading, 4)
         .padding(.trailing, 16)
-        .background(Color.black.opacity(0.72).ignoresSafeArea())
+        .padding(.bottom, 12)
+        .background(Shade(from: .top))
     }
 
     /// The next camera shows the same moment when looking back.
@@ -149,6 +161,62 @@ struct ViewerView: View {
     private var takenAt: Date { playback?.isActive == true ? playback?.takenAt ?? .now : .now }
 }
 
+/// Darkens the picture behind the controls, fading out towards the middle.
+private struct Shade: View {
+    let from: VerticalEdge
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        LinearGradient(stops: [.init(color: theme.background.opacity(0.88), location: 0),
+                               .init(color: theme.background.opacity(0.7), location: 0.7),
+                               .init(color: theme.background.opacity(0), location: 1)],
+                       startPoint: from == .top ? .top : .bottom, endPoint: from == .top ? .bottom : .top)
+            .ignoresSafeArea()
+    }
+}
+
+/// All the cameras, small and live, to change between.
+private struct CameraStrip: View {
+    let models: [CameraModel]
+    @Binding var selection: Int
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        ScrollViewReader { reader in
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(models) { model in
+                        let isShown = model.id == selection
+                        Button { withAnimation { selection = model.id } } label: {
+                            theme.surface
+                                .overlay {
+                                    ZStack {
+                                        if let still = model.still { Image(uiImage: still).resizable().saturation(0).opacity(0.6) }
+                                        LiveVideo(stream: model.stream).opacity(model.isLive ? 1 : 0)
+                                    }
+                                    .aspectRatio(model.aspect, contentMode: .fit)
+                                }
+                                .frame(width: 84, height: 50)
+                                .clipShape(.rect(cornerRadius: 8))
+                                .padding(3)
+                                .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(isShown ? theme.accent : .clear, lineWidth: 2) }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Show \(model.camera.name)")
+                        .accessibilityAddTraits(isShown ? .isSelected : [])
+                    }
+                }
+                .padding(.horizontal, 12)
+            }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .defaultScrollAnchor(.center)
+            .onChange(of: selection) { withAnimation { reader.scrollTo(selection) } }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 private struct RecordedTime: View {
     let playback: Playback
 
@@ -161,6 +229,7 @@ private struct RecordedTime: View {
 
 private struct PlaybackMessage: View {
     let playback: Playback
+    @Environment(\.theme) private var theme
 
     var body: some View {
         switch playback.state {
@@ -176,7 +245,7 @@ private struct PlaybackMessage: View {
             .multilineTextAlignment(.center)
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(Color.black.opacity(0.72), in: .rect(cornerRadius: 10))
+            .background(theme.surface, in: .rect(cornerRadius: 18))
             .padding(32)
     }
 }
@@ -205,15 +274,16 @@ private struct RecordingTime: View {
 /// What became of the last recording or photo.
 struct RecorderMessage: View {
     let recorder: Recorder
+    @Environment(\.theme) private var theme
 
     var body: some View {
         if let message = recorder.message {
-            Text(message)
+            Label(message, systemImage: recorder.isGoodNews ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                 .font(.subheadline)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
-                .background(Color(white: 0.16), in: .rect(cornerRadius: 18))
+                .background(theme.surface, in: .rect(cornerRadius: 18))
                 .padding(.horizontal, 24)
                 .allowsHitTesting(false)
         }
@@ -232,6 +302,7 @@ private struct ControlBar: View {
     let onRecord: () -> Void
     @State private var picksDay = false
     @Environment(\.verticalSizeClass) private var height
+    @Environment(\.theme) private var theme
 
     var body: some View {
         VStack(spacing: 2) {
@@ -254,12 +325,14 @@ private struct ControlBar: View {
 
             TimelineView(.periodic(from: .now, by: 1)) { _ in
                 FootageTimeline(time: playback.isActive ? playback.position : playback.now, now: playback.now,
-                                footage: playback.footage, onDrag: drag, onRelease: go)
+                                footage: playback.footage, motion: playback.motion, theme: theme,
+                                onDrag: drag, onRelease: go)
             }
             .frame(height: 64)
         }
+        .padding(.top, 12)
         .padding(.bottom, 4)
-        .background(Color.black.opacity(0.72).ignoresSafeArea())
+        .background(Shade(from: .bottom))
         .sheet(isPresented: $picksDay) {
             DayPicker(day: playback.isActive ? playback.position : playback.now, now: playback.now) { day in
                 picksDay = false
@@ -280,8 +353,10 @@ private struct ControlBar: View {
                 playback.pause()
             }
             button("goforward.10", "Forward 10 seconds") { go(to: playback.position + 10) }
-            if height != .compact { Spacer() }
+        } else {
+            button("gobackward.30", "Replay the last 30 seconds") { go(to: playback.now - 30) }
         }
+        if height != .compact { Spacer() }
         Button(action: onRecord) {
             ZStack {
                 Circle().strokeBorder(.white, lineWidth: 2.5).frame(width: 34, height: 34)
@@ -312,9 +387,9 @@ private struct ControlBar: View {
 
     @ViewBuilder private var liveButton: some View {
         if playback.isActive {
-            Button("Go live", action: onLive).font(.subheadline).frame(minHeight: 44)
+            Button("Go live", action: onLive).font(.subheadline.weight(.semibold)).foregroundStyle(theme.accent).frame(minHeight: 44)
         } else {
-            Text("Drag to look back").font(.subheadline).foregroundStyle(Color(white: 0.62))
+            Text("Drag to look back").font(.subheadline).foregroundStyle(Color.quiet)
         }
     }
 

@@ -206,6 +206,10 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(search.found.map { NVRTime.short($0.end) }, ["20261228T020000Z", "20261228T060000Z"])
         XCTAssertEqual(search.receive(reply("NO MATCHES", [])), false)
         XCTAssertNil(search.receive(Data("<html>".utf8)))
+        XCTAssertTrue(String(decoding: search.body, as: UTF8.self).contains(".std-cgi.com</metadataDescriptor>"))
+        let motion = FootageSearch(channel: 1, from: .now, to: .now, motionOnly: true)
+        XCTAssertTrue(String(decoding: motion.body, as: UTF8.self).contains(".std-cgi.com/motion</metadataDescriptor>"))
+        XCTAssertEqual(search.found.length, 3 * 3600)
         XCTAssertNil(search.receive(Data("<ResponseStatus><statusString>Invalid Operation</statusString></ResponseStatus>".utf8)))
     }
 

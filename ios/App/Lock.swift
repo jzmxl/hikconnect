@@ -50,13 +50,14 @@ import SwiftUI
 
 struct LockView: View {
     let lock: Lock
+    @Environment(\.theme) private var theme
 
     var body: some View {
-        VStack(spacing: 20) {
-            Image(systemName: "lock.fill").font(.largeTitle)
+        VStack(spacing: 32) {
+            Lens(theme: theme, size: 96)
             Button("Unlock") { Task { await lock.unlock() } }.buttonStyle(.bordered).controlSize(.large)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.black)
+        .background(theme.background)
     }
 }

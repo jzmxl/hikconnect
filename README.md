@@ -21,14 +21,15 @@ Sideloadly, which signs it with your Apple ID. With a free Apple ID it has to be
 3. Allow access to your local network when the iPhone asks.
 
 The app finds the cameras and their names. Tap one for full screen, swipe sideways to change
-camera, pinch or double-tap to zoom, and swipe down to close. A green dot means live; otherwise
-you see how old the picture is. Rename, reorder or hide cameras in Settings.
+camera or tap one in the strip, pinch or double-tap to zoom, and swipe down to close. A green dot
+means live; otherwise the picture is grey and says how old it is. The button at the top switches
+between large and small pictures. Rename, reorder or hide cameras in Settings.
 
 ## Look back
 
 In full screen, drag the timeline at the bottom to the right to go back. Lighter stretches have
-footage. Pinch the timeline to see more or less time, or tap the day to jump further. **Go live**
-returns to now. Swiping to another camera shows the same moment there.
+footage, and bright ones have motion, if the NVR can tell them apart. Pinch the timeline to see more or less time, or tap the day to jump further. **Go live**
+returns to now, and from live, the **30** button replays the last half minute. Swiping to another camera shows the same moment there.
 
 ## Keep something
 
@@ -36,6 +37,11 @@ The red button records, live or in playback, and the camera button takes a photo
 Photos app in the camera's own quality, dated when they happened, without sound. A live recording
 starts a moment before you press the button. Changing camera, moving the timeline or leaving the app ends and
 saves a recording. If you don't allow Photos, they go to the Files app, under **Cameras**.
+
+## Make it yours
+
+Settings has six dark themes: Black, Moonlight, Dusk, Street light, Harbour and Night vision. The
+app icon can match.
 
 ## Keep it private
 

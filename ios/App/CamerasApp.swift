@@ -3,6 +3,7 @@ import SwiftUI
 @main struct CamerasApp: App {
     @State private var store = Store()
     @State private var lock = Lock()
+    @AppStorage("theme") private var themeID = ""
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
@@ -17,7 +18,9 @@ import SwiftUI
                 }
             }
             .preferredColorScheme(.dark)
-            .tint(.white)
+            .foregroundStyle(.white)
+            .tint(Theme.named(themeID).accent)
+            .environment(\.theme, .named(themeID))
         }
         .onChange(of: phase, initial: true) {
             switch phase {

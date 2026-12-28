@@ -10,9 +10,19 @@ struct SetupView: View {
     @State private var password = ""
     @State private var problem: String?
     @State private var isConnecting = false
+    @Environment(\.theme) private var theme
 
     var body: some View {
         Form {
+            if store.login == nil {
+                VStack(alignment: .leading, spacing: 20) {
+                    Lens(theme: theme, size: 64)
+                    Text("See your cameras").font(.wide(.title))
+                }
+                .padding(.top, 24)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 0))
+            }
             Section {
                 TextField("Address, like 192.168.1.50", text: $address)
                     .keyboardType(.URL)
@@ -31,6 +41,7 @@ struct SetupView: View {
             }
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
+            .listRowBackground(theme.surface)
 
             Button(action: connect) {
                 HStack {
@@ -39,9 +50,10 @@ struct SetupView: View {
                 }
             }
             .disabled(isConnecting || address.isEmpty || user.isEmpty || password.isEmpty)
+            .listRowBackground(theme.surface)
         }
         .scrollContentBackground(.hidden)
-        .background(.black)
+        .background(theme.background)
         .disabled(isConnecting)
         .onAppear {
             guard let login = store.login, address.isEmpty else { return }

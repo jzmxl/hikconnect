@@ -1,11 +1,14 @@
 import SwiftUI
 
-/// A strip of time to drag through. Light stretches have footage. The line in
-/// the middle marks the time being shown, and the right-hand end is now.
+/// A strip of time to drag through. Lighter stretches have footage, and bright
+/// ones have motion. The line in the middle marks the time being shown, and the
+/// right-hand end is now.
 struct FootageTimeline: UIViewRepresentable {
     let time: Date
     let now: Date
     let footage: [Footage]
+    let motion: [Footage]
+    let theme: Theme
     let onDrag: (Date) -> Void
     let onRelease: (Date) -> Void
 
@@ -14,7 +17,7 @@ struct FootageTimeline: UIViewRepresentable {
     func updateUIView(_ view: TimelineScroller, context _: Context) {
         view.onDrag = onDrag
         view.onRelease = onRelease
-        view.update(time: time, now: now, footage: footage)
+        view.update(time: time, now: now, footage: footage, motion: motion, accent: UIColor(theme.accent))
     }
 }
 
@@ -63,10 +66,12 @@ final class TimelineScroller: UIView, UIScrollViewDelegate {
         follow(time)
     }
 
-    func update(time: Date, now: Date, footage: [Footage]) {
+    func update(time: Date, now: Date, footage: [Footage], motion: [Footage], accent: UIColor) {
         self.now = now
         strip.now = now
         strip.footage = footage
+        strip.motion = motion
+        strip.accent = accent
         if isDragging || isPinching { strip.setNeedsDisplay() } else { follow(time) }
     }
 
@@ -129,6 +134,8 @@ private final class TimelineStrip: UIView {
     var time = Date.now
     var now = Date.now
     var footage: [Footage] = []
+    var motion: [Footage] = []
+    var accent = UIColor.white
     var pointsPerSecond = 4.0 / 60
 
     private static let steps: [Double] = [60, 300, 600, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86400]
@@ -143,11 +150,14 @@ private final class TimelineStrip: UIView {
 
         UIColor(white: 1, alpha: 0.1).setFill()
         UIRectFill(CGRect(x: 0, y: bar.minY, width: max(0, min(bounds.width, x(now))), height: bar.height))
-        UIColor(white: 1, alpha: 0.42).setFill()
-        for stretch in footage {
+        func fill(_ stretch: Footage) {
             let left = max(0, x(stretch.start)), right = min(bounds.width, x(stretch.end))
-            if right > left { UIRectFill(CGRect(x: left, y: bar.minY, width: max(1, right - left), height: bar.height)) }
+            if right > left { UIRectFill(CGRect(x: left, y: bar.minY, width: max(1.5, right - left), height: bar.height)) }
         }
+        accent.withAlphaComponent(0.34).setFill()
+        footage.forEach(fill)
+        accent.setFill()
+        motion.forEach(fill)
 
         let step = Self.steps.first { $0 * pointsPerSecond >= 64 } ?? 86400
         var tick = (time.timeIntervalSinceReferenceDate - middle / pointsPerSecond) / step
