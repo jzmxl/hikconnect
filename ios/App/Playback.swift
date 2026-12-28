@@ -242,6 +242,7 @@ import UIKit
     func play(from time: Date) {
         let target = min(time, now)
         let wasScrubbing = isScrubbing
+        log.notice("channel \(self.channel) playback: play from \(NVRTime.short(target), privacy: .public)")
         isScrubbing = false
         retries = 0
         begin()
@@ -335,6 +336,7 @@ import UIKit
         attemptHasPicture = false
         lastPictureAt = .now
         lastOpenedAt = .now
+        log.notice("channel \(self.channel) playback: opening \(NVRTime.short(stretch.start), privacy: .public)\(self.isScrubbing ? " to look" : "", privacy: .public)")
         let attempt = Attempt(start: stretch.start, end: stretch.end, tape: tape, isHeld: isScrubbing)
         self.attempt = attempt
         let onMain = { [weak self, weak attempt] (action: @escaping @MainActor (Playback) -> Void) in
