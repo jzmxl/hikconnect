@@ -475,6 +475,7 @@ final class CamerasUITests: XCTestCase {
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)))
         waitFor(app.staticTexts["viewer-name"], label: "Garden")
         let swipe = wait()
+        XCTAssertLessThan(playedAgo(), 3600, "not the same moment on the next camera")
         sleep(2)
         XCTAssert(isGrey(colours()), "no recording on the next camera: \(colours())")
         shot(String(format: "h slow NVR, release %.1f, swipe %.1f", release, swipe))

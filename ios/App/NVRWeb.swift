@@ -31,11 +31,15 @@ final class NVRWeb: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         if (response as? HTTPURLResponse)?.statusCode != 200 { keyframesWork = false }
     }
 
+    /// As last asked.
+    @MainActor private(set) var knownClockOffset: TimeInterval?
+
     /// How far the NVR's wall clock is from GMT.
     @MainActor func clockOffset() async -> TimeInterval? {
         guard let (data, response) = try? await session.data(from: login.address.clockURL),
               (response as? HTTPURLResponse)?.statusCode == 200, let clock = parseClock(data) else { return nil }
-        return clock.timeIntervalSince(.now)
+        knownClockOffset = clock.timeIntervalSince(.now)
+        return knownClockOffset
     }
 
     /// What was recorded between two times, or nil if the NVR won't say.

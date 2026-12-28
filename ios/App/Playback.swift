@@ -139,6 +139,8 @@ import UIKit
 
     init(id: Int, channel: Int, login: NVRLogin, web: NVRWeb, times: PlaybackTimes) {
         (self.id, self.channel, self.login, self.web, self.times) = (id, channel, login, web, times)
+        // The next camera is asked for the same moment before the clock is asked again.
+        if let offset = web.knownClockOffset { clockOffset = offset }
     }
 
     /// The time on the NVR's clock.

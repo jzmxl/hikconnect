@@ -10,6 +10,7 @@ import UIKit
     private(set) var still: UIImage?
     private(set) var stillTakenAt: Date?
     @ObservationIgnored private var wasLive = false
+    @ObservationIgnored private var saving: Task<Void, Never>?
 
     var aspect: Double { camera.aspect ?? 16 / 9 }
     var isLive: Bool { stream.state == .live }
@@ -36,16 +37,34 @@ import UIKit
         camera.aspect = Double(CVPixelBufferGetWidth(picture)) / Double(CVPixelBufferGetHeight(picture))
     }
 
+    func removeStill() {
+        Task {
+            await saving?.value // or it would turn up afterwards
+            Stills.remove(id)
+        }
+    }
+
+    private func show(_ image: UIImage, from time: Date) {
+        if stillTakenAt == time { still = image }
+    }
+
     /// When live video ends, its last picture becomes the still.
     private func streamChanged() {
         if isLive, camera.aspect == nil, let onShape, let picture = stream.picture {
             learnShape(from: picture)
             onShape()
         }
-        if wasLive, !isLive, let picture = stream.picture, let image = Stills.image(from: picture) {
-            still = image
-            stillTakenAt = .now
-            Stills.save(image, id)
+        if wasLive, !isLive, let last = stream.picture {
+            // Off the main thread: several cameras often stop at once, and
+            // doing this for each in turn freezes the screen.
+            nonisolated(unsafe) let picture = last
+            let time = Date.now
+            stillTakenAt = time
+            saving = Task.detached(priority: .userInitiated) { [id] in
+                guard let image = Stills.image(from: picture) else { return }
+                Stills.save(image, id)
+                await self.show(image, from: time)
+            }
         }
         wasLive = isLive
     }
@@ -324,7 +343,7 @@ enum Stills {
 
     func forget(_ site: Site) {
         site.end()
-        for model in site.models { Stills.remove(model.id) }
+        for model in site.models { model.removeStill() }
         Keychain.set(nil, for: site.id)
         sites.removeAll { $0 === site }
         save()
