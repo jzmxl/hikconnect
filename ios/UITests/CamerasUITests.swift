@@ -278,14 +278,21 @@ final class CamerasUITests: XCTestCase {
         XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 15))
         XCTAssert(isColourful(colours()), "no live picture: \(colours())")
         XCTAssertFalse(app.descendants(matching: .any)["timeline"].exists)
+        // The strip opens at the camera being watched
+        XCTAssert(app.buttons["Show Porch & path"].isHittable)
         app.buttons["Take photo"].tap()
-        allow()
-        XCTAssert(app.staticTexts["Photo saved to Photos"].waitForExistence(timeout: 10))
+        let photoSaved = app.staticTexts["Photo saved to Photos"]
+        if !photoSaved.waitForExistence(timeout: 3) { // iOS asks the first time
+            allow()
+            XCTAssert(photoSaved.waitForExistence(timeout: 10))
+        }
         app.buttons["Record"].tap()
         sleep(4)
         shot("zd reolink full screen")
         app.buttons["Stop recording"].tap()
         XCTAssert(app.staticTexts["Video saved to Photos"].waitForExistence(timeout: 10))
+        app.buttons["Show Porch & path"].swipeLeft()
+        sleep(1)
         app.buttons["Show Back garden"].tap()
         waitFor(app.staticTexts["viewer-name"], label: "Back garden")
         XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 15))

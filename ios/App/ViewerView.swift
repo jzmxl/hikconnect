@@ -217,7 +217,8 @@ private struct CameraStrip: View {
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             .defaultScrollAnchor(.center)
-            .onChange(of: selection) { withAnimation { reader.scrollTo(selection) } }
+            .onAppear { reader.scrollTo(selection, anchor: .center) }
+            .onChange(of: selection) { withAnimation { reader.scrollTo(selection, anchor: .center) } }
         }
         .fixedSize(horizontal: false, vertical: true)
     }
