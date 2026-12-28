@@ -3,55 +3,43 @@
 **Why:** Hik-Connect takes ages to show live video and isn't dark. The owner wants to
 glance at their cameras quickly, on an iPhone, at home and away.
 
+**What they asked for:** an IPA to sideload.
+
 **Goals**
-- Something to look at immediately; live video in about a second at home.
-- One home screen icon and one address that works at home and away.
+- Something to look at immediately, and live video soon after.
 - True black interface with nothing in it but the cameras.
 - Never pass off an old picture as live.
 
 **Not in this version:** recorded playback, motion alerts, sound, camera movement.
 Hik-Connect stays installed for those.
 
-**Anti-goals:** exposing the NVR to the internet; NVR credentials on the phone.
-
 ## Approaches
 
 | | Trade-off |
 |---|---|
-| **Web app hosted on the Home Assistant box (chosen)** | No Mac, developer account or reinstalling. Needs a small server running at home. |
-| Native iPhone app | Needs a Mac and $99/year, or weekly reinstalls. Video starts no faster. |
-| Home Assistant dashboard | Least to build, but Home Assistant's own interface has to load first. |
-
-The owner was shown all three with the first recommended, and said they watch both at
-home and away.
+| **Native app that talks to the NVR (chosen)** | Nothing to install at home, and plays H.265. The NVR login is on the phone, in its Keychain. |
+| Native wrapper around a web page | Less code, but needs a server at home to convert the video. |
+| Web app hosted at home | Built first, in commit 071b81f. It isn't an IPA, so it was replaced. |
 
 ## How it works
 
-A Home Assistant app (a container on the host's network) runs two programs:
+- `ios/Core` holds the RTSP conversation and rebuilds pictures from packets. It does no
+  networking itself, so it's tested on Linux.
+- `ios/App` connects it to the network, decodes with VideoToolbox, and shows the result.
+- `ios/fakenvr` imitates a Hikvision NVR for tests, including its login and lockout.
+- GitHub Actions builds the unsigned IPA. No Mac is needed.
 
-- **go2rtc** pulls RTSP from the NVR and sends it to the phone as WebRTC, without
-  re-encoding. The small streams stay connected all the time, so a phone waits only for
-  the next complete frame. Its control API can run commands, so it listens on a private
-  socket and never on the network.
-- **Our server** serves the page, checks the login, keeps a recent still of each camera,
-  and passes on only two things to go2rtc: a still, and a WebRTC offer for a configured camera.
+## Decisions
 
-Away from home, Tailscale on the box shares the home network with the phone, so the same
-address works. No ports are opened on the router.
-
-## What the owner sees
-
-- **Grid:** each camera's last still straight away, labelled with its age, replaced by live
-  video marked with a green dot. A stalled stream loses its dot and reconnects.
-- **Full screen:** tap a camera. The small stream carries over with no gap, then sharpens to
-  the full-quality stream. Swipe sideways to change camera, swipe down to close, pinch to zoom.
-- **Login:** one password, remembered on the phone. Changing it signs every phone out.
-- **In the background:** streams stop, and restart when the app is reopened.
-
-## Constraints
-
-- NVR addresses follow Hikvision's scheme: channel 1 is `101` (full) and `102` (small).
-- Small streams are often 640x480 even when the camera is 16:9, i.e. squashed. The server
-  works out each camera's true shape from one full-quality still.
-- Streams should be H.264. The app can't convert other formats.
-- The NVR's address, names and passwords are app settings, never committed.
+- **Small streams in the grid, full quality in full screen.** The grid's stream carries on
+  underneath until the full-quality one has a picture.
+- **Whole pictures on request.** Video can only begin at a keyframe, which may be seconds away,
+  so the app asks the NVR for one through ISAPI. If the NVR won't, it waits as usual.
+- **A wrong password is tried once.** Hikvision NVRs lock out an address after a few failures,
+  so a rejected login pauses everything until it's re-entered.
+- **Live means pictures are arriving.** After 3 seconds without one, the dot goes and the
+  picture's age shows. After 8 the app reconnects.
+- **True shape.** Small streams are often squashed to 4:3, so the shape comes from the
+  full-quality stream.
+- **Away from home** needs a VPN into the home network, such as Tailscale. The app never asks for the NVR
+  to be opened to the internet.

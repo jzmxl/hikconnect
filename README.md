@@ -1,37 +1,52 @@
 # Cameras
 
-A fast, dark replacement for Hik-Connect's live view. It runs on your Home Assistant box, talks
-straight to a Hikvision NVR, and goes on your iPhone's home screen like an app.
+A fast, dark iPhone app for watching a Hikvision NVR live. It talks straight to the NVR, not
+through Hikvision's servers.
 
 It shows live view only. Keep Hik-Connect for recordings and motion alerts.
 
-## Install
+## Get the IPA
 
-1. On GitHub, choose **Code**, then **Download ZIP**, and unzip it.
-2. Copy the `cameras` folder into Home Assistant's `addons` share (the Samba share app shows it
-   on your network).
-3. In Home Assistant, go to **Settings → Apps → Install app**, open the **⋮** menu and choose
-   **Check for updates**. **Cameras** appears under **Local apps**.
-4. Install it. The first install builds the app on the box, so allow several minutes.
-5. Fill in its **Configuration** tab and start it.
+Every change under `ios/` builds one. On GitHub, open **Actions → iPhone app**, choose the
+latest run, and download **Cameras-ipa** at the bottom. Unzip it to get `Cameras.ipa`.
 
-[cameras/DOCS.md](cameras/DOCS.md) covers settings, adding it to your iPhone, using it away
-from home and making it faster. Home Assistant shows the same page on the app's
-**Documentation** tab.
+The IPA is unsigned. Install it with a sideloading tool such as AltStore, SideStore or
+Sideloadly, which signs it with your Apple ID. With a free Apple ID it has to be refreshed every
+7 days. It needs iOS 17 or later.
 
-To update, replace the folder, check for updates again, and press **Update**. When changing the
-code, raise `version` in `cameras/config.yaml`, or Home Assistant may reuse the old build.
+## Set it up
 
-## How it works
+1. Connect the phone to your home Wi-Fi and open the app.
+2. Enter the NVR's address and an NVR login (not your Hik-Connect account).
+3. Allow access to your local network when the iPhone asks.
 
-[go2rtc](https://github.com/AlexxIT/go2rtc) keeps every camera's small stream open and sends it to
-the phone as WebRTC, without converting it. A small Go server handles the login, keeps recent
-stills, and is the only thing that can talk to go2rtc.
+The app finds the cameras and their names. Tap one for full screen, swipe sideways to change
+camera, pinch or double-tap to zoom, and swipe down to close. A green dot means live; otherwise
+you see how old the picture is. Rename, reorder or hide cameras in Settings.
 
-## Tests
+## Away from home
+
+The phone needs a private route home. With Tailscale and Home Assistant:
+
+1. In Home Assistant's app store, install **Tailscale**, start it, open its web page and sign in.
+2. In its settings, add your home network under `advertise_routes`. If your addresses look like
+   `192.168.1.x`, that's `192.168.1.0/24`. Restart it.
+3. On Tailscale's [Machines page](https://console.tailscale.com/admin/machines), open the **…** menu
+   next to Home Assistant, choose **Edit route settings** and approve the route.
+4. Install Tailscale on the iPhone, sign in with the same account, and turn it on.
+
+## Making it faster
+
+For each camera, in the NVR's video settings, set the sub-stream's **I-frame interval** to the same
+number as its frame rate, for example 25 at 25 fps. Video can only begin at an I-frame. The app
+asks the NVR to send one at once, but not every model does.
+
+## Working on it
 
 ```sh
-(cd cameras && go test -race ./...)
-node --test cameras/webtest/*.test.mjs
-node e2e/run.js    # simulated NVR and a real browser; needs ffmpeg, Playwright and go2rtc v1.11.0
+cd ios
+swift test    # the streaming engine; works on Linux too
+xcodegen      # makes Cameras.xcodeproj, on a Mac
 ```
+
+`ios/fakenvr` imitates an NVR (`go run . -rtsp :8554 -http :8080`, login `admin` / `p@ss/w#rd:1`).
