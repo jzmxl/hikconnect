@@ -17,7 +17,7 @@ let log = Logger(subsystem: "app.cameras.viewer", category: "stream")
     }
 
     /// One connection attempt, run off the main thread.
-    private final class Attempt {
+    private final class Attempt: @unchecked Sendable {
         let queue = DispatchQueue(label: "stream", qos: .userInteractive)
         let decoder = Decoder()
         var connection: StreamConnection?
@@ -152,11 +152,14 @@ let log = Logger(subsystem: "app.cameras.viewer", category: "stream")
     }
 }
 
+/// Used only on the probe's queue.
+private final class Holder: @unchecked Sendable { var connection: StreamConnection? }
+
 /// Connects just long enough to learn a stream's format.
 func probe(_ login: NVRLogin, channel: Int, quality: Quality) async throws -> VideoFormat {
     let queue = DispatchQueue(label: "probe")
-    var connection: StreamConnection?
-    defer { queue.async { connection?.stop() } }
+    let holder = Holder()
+    defer { queue.async { holder.connection?.stop() } }
     return try await withCheckedThrowingContinuation { continuation in
         var waiting: CheckedContinuation<VideoFormat, Error>? = continuation
         let new = StreamConnection(
@@ -171,7 +174,9 @@ func probe(_ login: NVRLogin, channel: Int, quality: Quality) async throws -> Vi
                 waiting?.resume(throwing: failure)
                 waiting = nil
             })
-        connection = new
-        queue.async { new.start() }
+        queue.async {
+            holder.connection = new
+            new.start()
+        }
     }
 }

@@ -32,6 +32,8 @@ jobs:
       run: { working-directory: ios }
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with: { go-version: stable, cache: false }
       - name: Make the project
         run: |
           brew install --quiet xcodegen

@@ -33,8 +33,9 @@ struct NVRLogin: Equatable {
     var password: String
 }
 
-/// Runs an RTSPClient over the network. Everything happens on `queue`.
-final class StreamConnection {
+/// Runs an RTSPClient over the network. Everything happens on `queue`, which is
+/// what makes it safe to share.
+final class StreamConnection: @unchecked Sendable {
     private let queue: DispatchQueue
     private let connection: NWConnection
     private let onEvent: (RTSPClient.Event) -> Void
