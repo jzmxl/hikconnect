@@ -450,6 +450,38 @@ final class CamerasUITests: XCTestCase {
         XCTAssert(nvr("stats").contains("\"wrong\":0"), nvr("stats"))
     }
 
+    /// Seconds until a recording is playing.
+    private func wait() -> Double {
+        let began = Date.now
+        let photo = app.buttons["Take photo"]
+        while !photo.isEnabled, Date.now.timeIntervalSince(began) < 20 { usleep(50_000) }
+        return Date.now.timeIntervalSince(began)
+    }
+
+    /// How soon playback starts when the NVR takes its time.
+    func testSlowPlayback() {
+        signIn()
+        _ = nvr("slow?on=1")
+        defer { _ = nvr("slow?on=0") }
+        camera(1).tap()
+        XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
+        sleep(8)
+
+        dragBack(100)
+        let release = wait()
+        sleep(3)
+        XCTAssert(isGrey(colours()), "not the recording: \(colours())")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)))
+        waitFor(app.staticTexts["viewer-name"], label: "Garden")
+        let swipe = wait()
+        sleep(2)
+        XCTAssert(isGrey(colours()), "no recording on the next camera: \(colours())")
+        shot(String(format: "h slow NVR, release %.1f, swipe %.1f", release, swipe))
+        XCTAssertLessThan(release, 1, "after letting go")
+        XCTAssertLessThan(swipe, 2.5, "on the next camera")
+    }
+
     func testEverything() {
         _ = nvr("unlock")
         app.launch()

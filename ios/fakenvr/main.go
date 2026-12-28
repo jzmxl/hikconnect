@@ -180,7 +180,17 @@ var (
 	footage  *stream
 	trackURL = regexp.MustCompile(`/Streaming/tracks/(\d+)/?\?starttime=(\w+)&endtime=(\w+)`)
 	started  = clock()
+	// Like a busy real NVR: slow to list and find footage, with room for only two
+	// playbacks at once. Guarded by mu.
+	slow      bool
+	playbacks int
 )
+
+func isSlow() bool {
+	mu.Lock()
+	defer mu.Unlock()
+	return slow
+}
 
 func clock() time.Time { return time.Now().UTC().Add(2 * time.Hour).Truncate(time.Second) }
 
@@ -210,6 +220,9 @@ func search(w http.ResponseWriter, r *http.Request) {
 	if m == nil {
 		http.Error(w, "badXmlContent", http.StatusBadRequest)
 		return
+	}
+	if isSlow() {
+		time.Sleep(700 * time.Millisecond)
 	}
 	from, _ := time.Parse(long, string(m[2]))
 	to, _ := time.Parse(long, string(m[3]))
@@ -314,6 +327,26 @@ func serve(conn net.Conn, streams map[string]*stream) {
 			case "SETUP":
 				reply("200 OK", []string{"Session: 99;timeout=60", "Transport: RTP/AVP/TCP;unicast;interleaved=0-1"}, "")
 			case "PLAY":
+				if isSlow() {
+					mu.Lock()
+					isFull := playbacks >= 2
+					if !isFull {
+						playbacks++
+					}
+					mu.Unlock()
+					if isFull {
+						reply("453 Not Enough Bandwidth", nil, "")
+						continue
+					}
+					defer func() {
+						time.AfterFunc(500*time.Millisecond, func() {
+							mu.Lock()
+							playbacks--
+							mu.Unlock()
+						})
+					}()
+					time.Sleep(1200 * time.Millisecond)
+				}
 				reply("200 OK", []string{"Session: 99"}, "")
 				mu.Lock()
 				played = playing.from.Format(compact)
@@ -498,6 +531,11 @@ func main() {
 	http.HandleFunc("/test/face", func(_ http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		face = r.FormValue("on") == "1"
+		mu.Unlock()
+	})
+	http.HandleFunc("/test/slow", func(_ http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		slow = r.FormValue("on") == "1"
 		mu.Unlock()
 	})
 	http.HandleFunc("/test/stats", func(w http.ResponseWriter, _ *http.Request) {
