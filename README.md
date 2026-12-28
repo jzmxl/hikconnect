@@ -3,7 +3,8 @@
 A fast, dark iPhone app for watching a Hikvision NVR live. It talks straight to the NVR, not
 through Hikvision's servers. Reolink NVRs in other houses can sit underneath.
 
-It shows live video and plays back what the Hikvision NVR recorded. Keep Hik-Connect for motion alerts.
+It shows live video and plays back what the NVRs recorded. Keep Hik-Connect and the Reolink app for
+motion alerts.
 
 ## Get the IPA
 
@@ -34,8 +35,7 @@ You can add as many as you like. In **Settings → Add a recorder**, choose Reol
 
 Nothing has to be installed at the other house. Reolink's servers introduce the phone to the NVR,
 as they do for the Reolink app, and pass the video on if the two can't connect directly. **UID**
-must be on in the NVR's network settings. These cameras are live only for now, with photos and
-recording. If something doesn't work, **Copy connection details**, also in Settings, says how far it
+must be on in the NVR's network settings. If something doesn't work, **Copy connection details**, also in Settings, says how far it
 got, without the UID, addresses or password.
 
 Reolink doesn't publish how this works, so an update of theirs could break it.
@@ -43,8 +43,30 @@ Reolink doesn't publish how this works, so an update of theirs could break it.
 ## Look back
 
 In full screen, drag the timeline at the bottom to the right to go back. Lighter stretches have
-footage, and bright ones have motion, if the NVR can tell them apart. Pinch the timeline to see more or less time, or tap the day to jump further. **Go live**
-returns to now, and from live, the **30** button replays the last half minute. Swiping to another camera shows the same moment there.
+footage, and bright ones have motion, if the NVR can tell them apart. Pinch the timeline to see
+more or less time, or tap the day to jump further. The buttons beside play go to the motion before
+and after. **Go live** returns to now, and from live, the **30** button replays the last half
+minute. Swiping to another camera shows the same moment there.
+
+**Motion** lists everything that moved in a day. Reolink NVRs also say whether it was a person,
+vehicle or animal, and you can show only those.
+
+Reolink recordings play in full quality, and in small pictures while you drag the timeline or if the
+connection is too slow.
+
+## Widgets and shortcuts
+
+Hold a finger on the Home Screen, tap **Edit → Add Widget** and choose Cameras. One widget shows one
+camera and the other shows several. Tap a picture to watch it live. The pictures aren't live: each says
+when it was taken. The phone fetches new ones about every half hour, when you leave the app, and when
+you tap the round arrow. There are Lock Screen ones too, which open a camera. To choose cameras, hold
+the widget and tap **Edit Widget**.
+
+If the sideloading tool asks about app extensions, **keep** them, because the widgets are one. They
+also need storage they share with the app. AltStore sets that up. If another tool doesn't, the
+widgets only open the app, and Settings says so.
+
+Hold the app's icon to go straight to a camera, or ask Siri to “open” a camera “in Cameras”.
 
 ## Keep something
 
@@ -60,7 +82,7 @@ app icon can match.
 
 ## Keep it private
 
-**Ask for Face ID** in Settings locks the app each time you leave it.
+**Ask for Face ID** in Settings locks the app each time you leave it. Widgets then show no pictures.
 
 ## Away from home
 
