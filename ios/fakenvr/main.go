@@ -3,7 +3,7 @@
 // wrong passwords.
 //
 // Channel 1 is ordinary. Channel 2 is 4:3 with an H.265 small stream.
-// Channel 3 has no small stream. Channel 4 is ordinary.
+// Channel 3 has no small stream. Channel 4's full stream is H.265.
 //
 // Recordings go back three days in half-hour clips, with nothing between three
 // and two hours ago, and are in grey. The recorder's clock is two hours ahead
@@ -434,7 +434,7 @@ func main() {
 		"101": load("wide.h264"), "102": load("small.h264"),
 		"201": load("tall.h264"), "202": load("small.h265"),
 		"301": load("wide.h264"),
-		"401": load("wide.h264"), "402": load("small.h264"),
+		"401": load("small.h265"), "402": load("small.h264"),
 	}
 	footage = load("recorded.h264")
 

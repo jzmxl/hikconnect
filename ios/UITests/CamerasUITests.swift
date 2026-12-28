@@ -108,6 +108,12 @@ final class CamerasUITests: XCTestCase {
         }
     }
 
+    /// The recorded time on screen, in seconds.
+    private func shownTime() -> Int {
+        let numbers = app.staticTexts["recorded-time"].label.split { !$0.isNumber }.compactMap { Int($0) }.suffix(3)
+        return numbers.reduce(0) { $0 * 60 + $1 }
+    }
+
     // CI looks at what this leaves in Photos.
     func testRecording() {
         signIn()
@@ -142,25 +148,27 @@ final class CamerasUITests: XCTestCase {
         app.buttons["Stop recording"].tap()
         XCTAssert(app.staticTexts["Video saved to Photos"].waitForExistence(timeout: 10))
 
-        // Skipping ends a recording, and moves ten seconds
+        // Pausing ends a recording, and skipping moves ten seconds
         app.buttons["Record"].tap()
         XCTAssert(time.waitForExistence(timeout: 3))
         sleep(2)
-        let before = playedAgo()
-        app.buttons["Back 10 seconds"].tap()
+        app.buttons["Pause"].tap()
         XCTAssert(app.staticTexts["Video saved to Photos"].waitForExistence(timeout: 10))
         XCTAssertFalse(time.exists)
-        XCTAssertNotEqual(playedAgo(), before, accuracy: 0.5)
-        let there = playedAgo()
+        let before = shownTime()
+        app.buttons["Back 10 seconds"].tap()
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 5))
+        app.buttons["Pause"].tap()
+        let back = shownTime()
+        XCTAssertLessThan(back, before)
         app.buttons["Forward 10 seconds"].tap()
-        sleep(2)
-        XCTAssertLessThan(playedAgo(), there - 5)
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(shownTime(), back + 10)
 
-        // The other kind of video, ended by leaving the app
-        app.buttons["Go live"].tap()
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
-            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)))
-        waitFor(app.staticTexts["viewer-name"], label: "Garden")
+        // H.265, ended by leaving the app
+        app.buttons["Back to all cameras"].tap()
+        waitFor(camera(4), label: "Street, Live")
+        camera(4).tap()
         XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
         app.buttons["Record"].tap()
         sleep(4)
