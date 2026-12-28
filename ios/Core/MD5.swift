@@ -10,8 +10,11 @@ func md5Hex(_ text: String) -> String {
 
     var state: [UInt32] = [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476]
     for start in stride(from: 0, to: bytes.count, by: 64) {
-        let words = (0..<16).map { i in
-            (0..<4).reduce(UInt32(0)) { $0 | UInt32(bytes[start + i * 4 + $1]) << UInt32(8 * $1) }
+        // Spelt out, because older Macs give up on working out the types.
+        var words = [UInt32](repeating: 0, count: 16)
+        for i in 0..<64 {
+            let byte = UInt32(bytes[start + i])
+            words[i / 4] |= byte << UInt32(i % 4 * 8)
         }
         var (a, b, c, d) = (state[0], state[1], state[2], state[3])
         for i in 0..<64 {
