@@ -11,6 +11,8 @@ struct ViewerView: View {
     @State private var full: CameraStream?
     @State private var playback: Playback?
     @State private var showsBar = true
+    /// The recorder whose live pictures are off while looking back.
+    @State private var quiet: Site?
     @Environment(\.theme) private var theme
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.scenePhase) private var phase
@@ -65,12 +67,14 @@ struct ViewerView: View {
         .statusBarHidden(!showsBar)
         .persistentSystemOverlays(showsBar ? .automatic : .hidden)
         .onChange(of: selection, initial: true) { cameraChanged() }
+        .onChange(of: playback?.isActive) { makeRoom() }
         .onChange(of: phase) {
             if phase == .background {
                 full?.stop()
                 playback?.pause()
             } else if phase == .active {
                 full?.start()
+                Task { quiet?.quieten() } // everything has just started again
             }
         }
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
@@ -78,6 +82,7 @@ struct ViewerView: View {
             store.recorder.stop()
             full?.stop()
             playback?.stop()
+            makeRoom()
             UIApplication.shared.isIdleTimerDisabled = false
         }
     }
@@ -121,6 +126,17 @@ struct ViewerView: View {
         } else {
             sharpen()
         }
+        makeRoom()
+    }
+
+    /// Recordings come over the same connection as the live pictures, which are
+    /// out of sight while looking back.
+    private func makeRoom() {
+        let site = playback?.isActive == true ? site : nil
+        guard quiet !== site else { return }
+        quiet?.start()
+        quiet = site
+        site?.quieten()
     }
 
     private func sharpen() {

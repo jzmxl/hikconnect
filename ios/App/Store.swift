@@ -134,7 +134,10 @@ enum Stills {
     }
 
     /// What happened while connecting, for working out what went wrong.
-    var connectionDetails: String? { (source as? ReolinkHub)?.trace }
+    var connectionDetails: String? {
+        (source as? ReolinkHub)?.trace ?? (times.lines.isEmpty ? nil : times.lines.joined(separator: "\n"))
+    }
+    @ObservationIgnored private let times = PlaybackTimes()
 
     /// Set for a Reolink recorder that turns out to need a connection for each camera.
     fileprivate private(set) var isApart: Bool
@@ -198,7 +201,7 @@ enum Stills {
     /// Only Hikvision recorders can be looked back through, for now.
     func playback(for model: CameraModel) -> Playback? {
         guard case .hikvision(let login) = login, let web else { return nil }
-        let playback = Playback(id: model.id, channel: model.camera.channel, login: login, web: web)
+        let playback = Playback(id: model.id, channel: model.camera.channel, login: login, web: web, times: times)
         playback.onFailure = { [weak self] in self?.failed($0) }
         return playback
     }
@@ -208,8 +211,13 @@ enum Stills {
         for model in models { model.stream.start() }
     }
 
-    func stop() {
+    /// Stops the live pictures for a while.
+    func quieten() {
         for model in models { model.stream.stop() }
+    }
+
+    func stop() {
+        quieten()
         source.close()
     }
 

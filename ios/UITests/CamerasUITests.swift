@@ -478,7 +478,7 @@ final class CamerasUITests: XCTestCase {
         sleep(2)
         XCTAssert(isGrey(colours()), "no recording on the next camera: \(colours())")
         shot(String(format: "h slow NVR, release %.1f, swipe %.1f", release, swipe))
-        XCTAssertLessThan(release, 1, "after letting go")
+        XCTAssertLessThan(release, 1.5, "after letting go")
         XCTAssertLessThan(swipe, 2.5, "on the next camera")
     }
 

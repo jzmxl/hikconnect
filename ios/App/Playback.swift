@@ -2,6 +2,16 @@ import Observation
 import QuartzCore
 import UIKit
 
+/// How long playback has been taking, for working out what's slow.
+@MainActor final class PlaybackTimes {
+    private(set) var lines: [String] = []
+
+    func add(_ text: String) {
+        lines.append(text)
+        if lines.count > 60 { lines.removeFirst() }
+    }
+}
+
 /// One camera's recordings: what there is, and playing it from any moment.
 /// Times are the NVR's wall clock (see NVRTime).
 @MainActor @Observable final class Playback: PictureSource {
@@ -15,15 +25,42 @@ import UIKit
         let end: Date
         let queue = DispatchQueue(label: "playback", qos: .userInteractive)
         var connection: StreamConnection?
-        var onPicture: (CVPixelBuffer, TimeInterval) -> Void = { _, _ in }
+        /// The last is how long getting this far took, step by step.
+        var onPicture: (CVPixelBuffer, TimeInterval, String) -> Void = { _, _, _ in }
         private let tape: Tape
         private let decoder = Decoder()
         private var pacer = Pacer()
         private var frames: [Frame] = []
         private var isWaiting = false
         private var isStopped = false
+        /// Stays on its first picture until let go, leaving the rest with the NVR.
+        private var isHeld: Bool
+        private let openedAt = CACurrentMediaTime()
+        private var steps = ""
 
-        init(start: Date, end: Date, tape: Tape) { (self.start, self.end, self.tape) = (start, end, tape) }
+        init(start: Date, end: Date, tape: Tape, isHeld: Bool) {
+            (self.start, self.end, self.tape, self.isHeld) = (start, end, tape, isHeld)
+        }
+
+        func handle(_ event: RTSPClient.Event) {
+            switch event {
+            case .found: note("found")
+            case .playing: note("started")
+            case .frame(let frame): add(frame)
+            case .send: break
+            }
+        }
+
+        private func note(_ step: String) { steps += String(format: "%@ %.1f, ", step, CACurrentMediaTime() - openedAt) }
+
+        func letGo() {
+            queue.async {
+                guard self.isHeld else { return }
+                self.isHeld = false
+                self.connection?.isReading = true
+                self.showNext()
+            }
+        }
 
         func stop() {
             queue.async {
@@ -33,7 +70,7 @@ import UIKit
             }
         }
 
-        func add(_ frame: Frame) {
+        private func add(_ frame: Frame) {
             frames.append(frame)
             // The NVR may send faster than real time. Leave the rest with it.
             if frames.count >= 100 { connection?.isReading = false }
@@ -53,7 +90,11 @@ import UIKit
                 if self.frames.count < 50 { self.connection?.isReading = true }
                 if let picture = self.decoder.decode(frame) {
                     self.tape.add(frame)
-                    self.onPicture(picture, elapsed)
+                    self.onPicture(picture, elapsed, self.steps)
+                    if self.isHeld {
+                        self.connection?.isReading = false
+                        return
+                    }
                 }
                 self.showNext()
             }
@@ -78,9 +119,12 @@ import UIKit
 
     private let login: NVRLogin
     private let web: NVRWeb
+    private let times: PlaybackTimes
     private var clockOffset = TimeInterval(TimeZone.current.secondsFromGMT())
     private var known: Set<Date> = [] // days whose footage has been listed
-    @ObservationIgnored private var asked: Set<Date> = [] // an NVR that refuses isn't asked again
+    @ObservationIgnored private var listing: [Date: Task<Void, Never>] = [:] // an NVR that refuses isn't asked again
+    /// Where playing began before knowing whether there's footage there.
+    @ObservationIgnored private var unsure: Date?
     @ObservationIgnored private var attempt: Attempt?
     @ObservationIgnored private var attemptHasPicture = false
     @ObservationIgnored private var next: Date?
@@ -93,7 +137,9 @@ import UIKit
     @ObservationIgnored private var watchdog: Timer?
     @ObservationIgnored private let views = NSHashTable<AnyObject>.weakObjects()
 
-    init(id: Int, channel: Int, login: NVRLogin, web: NVRWeb) { (self.id, self.channel, self.login, self.web) = (id, channel, login, web) }
+    init(id: Int, channel: Int, login: NVRLogin, web: NVRWeb, times: PlaybackTimes) {
+        (self.id, self.channel, self.login, self.web, self.times) = (id, channel, login, web, times)
+    }
 
     /// The time on the NVR's clock.
     var now: Date { Date.now + clockOffset }
@@ -119,13 +165,24 @@ import UIKit
 
     private func list(dayOf time: Date, again: Bool = false) async {
         let day = NVRTime.startOfDay(time)
-        guard day <= now, asked.insert(day).inserted || again else { return }
-        guard let found = await web.footage(channel: channel, from: day, to: day + 86400) else { return }
+        guard day <= now else { return }
+        if let task = listing[day], !again { return await task.value }
+        let task = Task { await fetch(day) }
+        listing[day] = task
+        await task.value
+    }
+
+    private func fetch(_ day: Date) async {
+        let began = Date.now
+        let found = await web.footage(channel: channel, from: day, to: day + 86400)
+        times.add("camera \(channel) list: \(found.map { "\($0.count) stretches" } ?? "none") after \(Self.seconds(since: began))")
+        guard let found else { return }
         footage = (footage + found).joined()
         known.insert(day)
         // Extra, so it never holds up playing. An NVR that can't tell motion
         // apart may answer with everything, which says nothing.
         Task {
+            while state == .loading || isScrubbing { try? await Task.sleep(for: .seconds(0.5)) }
             guard let moved = await web.footage(channel: channel, from: day, to: day + 86400, motionOnly: true),
                   moved.length < found.length * 0.95 else { return }
             motion = (motion + moved).joined()
@@ -150,17 +207,26 @@ import UIKit
     /// each place as often as is fair to the NVR.
     func scrub(to time: Date) {
         isScrubbing = true
+        unsure = nil
         begin()
         position = min(time, now)
-        if !asked.contains(NVRTime.startOfDay(time)) { Task { await list(dayOf: time) } }
+        if listing[NVRTime.startOfDay(time)] == nil { Task { await list(dayOf: time) } }
         next = position
         openNext()
+        // Once it rests somewhere, that's the place to have ready, not one
+        // passed on the way.
+        let place = position
+        Task {
+            try? await Task.sleep(for: .seconds(0.2))
+            guard isScrubbing, next == place, let attempt, !attemptHasPicture, attempt.start != place else { return }
+            open(place)
+        }
     }
 
     /// Opens the latest place asked for, once the one before has shown a picture
     /// and a moment has passed. Each is a new connection, and an NVR allows few.
     private func openNext() {
-        guard isScrubbing, let next, attempt == nil || attemptHasPicture else { return }
+        guard isScrubbing, let next, attempt == nil || attemptHasPicture, attempt?.start != next else { return }
         let wait = 0.25 - Date.now.timeIntervalSince(lastOpenedAt)
         guard wait > 0 else { return open(next) }
         guard !isWaiting else { return }
@@ -174,24 +240,57 @@ import UIKit
 
     /// Plays from a time.
     func play(from time: Date) {
-        isScrubbing = false
-        begin()
-        close()
-        state = .loading
         let target = min(time, now)
-        position = target
+        let wasScrubbing = isScrubbing
+        isScrubbing = false
         retries = 0
+        begin()
+        // Where the timeline stopped is usually open already. Opening it again
+        // would take as long again. A point on the timeline is 15 seconds.
+        if wasScrubbing, let attempt, abs(attempt.start.timeIntervalSince(target)) <= 15 {
+            next = nil
+            position = attempt.start
+            lastPictureAt = .now
+            state = attemptHasPicture ? .playing : .loading
+            attempt.letGo()
+            Task { await list(dayOf: target + 86400) }
+            return
+        }
+        position = target
+        open(target)
+        // Listing a day can take an NVR seconds, so it doesn't wait for that.
+        unsure = known.contains(NVRTime.startOfDay(target)) ? nil : target
         Task {
             await list(dayOf: target)
-            guard !isScrubbing, state == .loading, attempt == nil, position == target else { return }
-            open(target)
+            settle(target)
             await list(dayOf: target + 86400)
         }
     }
 
+    /// Now that the day's footage is known, moves on if there was none at the
+    /// place chosen.
+    private func settle(_ target: Date) {
+        guard unsure == target else { return }
+        unsure = nil
+        let isKnown = known.contains(NVRTime.startOfDay(target))
+        if attempt == nil, state == .loading {
+            if isKnown { open(target) } else { fail(.noSuchStream) }
+        } else if isKnown, attempt?.start == target, let found = footage.covering(orAfter: target), found.start > target {
+            open(target)
+        }
+    }
+
+    private func fail(_ failure: StreamFailure) {
+        state = failure == .noSuchStream ? .nothing : .failed(failure)
+        onFailure(failure)
+    }
+
+    private static func seconds(since time: Date) -> String { String(format: "%.1f s", Date.now.timeIntervalSince(time)) }
+
     func pause() {
         guard isActive else { return }
         isScrubbing = false
+        unsure = nil
         close()
         state = .paused
     }
@@ -203,6 +302,7 @@ import UIKit
         watchdog = nil
         close()
         isScrubbing = false
+        unsure = nil
         hasPicture = false
         picture = nil
         state = .off
@@ -235,7 +335,7 @@ import UIKit
         attemptHasPicture = false
         lastPictureAt = .now
         lastOpenedAt = .now
-        let attempt = Attempt(start: stretch.start, end: stretch.end, tape: tape)
+        let attempt = Attempt(start: stretch.start, end: stretch.end, tape: tape, isHeld: isScrubbing)
         self.attempt = attempt
         let onMain = { [weak self, weak attempt] (action: @escaping @MainActor (Playback) -> Void) in
             DispatchQueue.main.async {
@@ -243,11 +343,11 @@ import UIKit
                 action(self)
             }
         }
-        attempt.onPicture = { picture, elapsed in onMain { $0.arrived(picture, at: elapsed) } }
+        attempt.onPicture = { picture, elapsed, steps in onMain { $0.arrived(picture, at: elapsed, after: steps) } }
         let connection = StreamConnection(
             login: login, url: login.address.playbackURL(channel: channel, from: stretch.start, to: stretch.end),
             queue: attempt.queue,
-            onEvent: { [weak attempt] event in if case .frame(let frame) = event { attempt?.add(frame) } },
+            onEvent: { [weak attempt] in attempt?.handle($0) },
             onEnd: { failure in onMain { $0.ended(failure) } })
         attempt.queue.async {
             attempt.connection = connection
@@ -255,9 +355,10 @@ import UIKit
         }
     }
 
-    private func arrived(_ picture: CVPixelBuffer, at elapsed: TimeInterval) {
+    private func arrived(_ picture: CVPixelBuffer, at elapsed: TimeInterval, after steps: String) {
         guard let attempt else { return }
         if !attemptHasPicture {
+            times.add("camera \(channel)\(isScrubbing ? " looking" : ""): \(steps)picture after \(Self.seconds(since: lastOpenedAt))")
             log.notice("channel \(self.channel) playback: first picture after \(Int(Date.now.timeIntervalSince(self.lastPictureAt) * 1000)) ms")
         }
         attemptHasPicture = true
@@ -267,8 +368,7 @@ import UIKit
         if !hasPicture { hasPicture = true }
         if state != .playing { state = .playing }
         if isScrubbing {
-            // One picture is enough until the timeline moves on.
-            attempt.stop()
+            // It stays on this picture until the timeline moves on or is let go.
             openNext()
             return
         }
@@ -296,6 +396,12 @@ import UIKit
     private func finished(_ attempt: Attempt) {
         close()
         state = .loading
+        // Only the last hour's list can be out of date.
+        if attempt.end < now - 3600, known.contains(NVRTime.startOfDay(attempt.end)), footage.covering(orAfter: attempt.end) != nil {
+            open(attempt.end)
+            Task { await list(dayOf: attempt.end + 86400) }
+            return
+        }
         Task {
             await list(dayOf: attempt.end, again: true)
             await list(dayOf: attempt.end + 86400)
@@ -310,12 +416,13 @@ import UIKit
     private func ended(_ failure: StreamFailure) {
         log.notice("channel \(self.channel) playback: \(String(describing: failure))")
         guard let attempt else { return }
+        times.add("camera \(channel): \(failure) after \(Self.seconds(since: lastOpenedAt))")
         if failure == .badLogin { loginRejected = true }
         if isScrubbing, !loginRejected {
             let next = next
             close()
             self.next = next
-            if next == nil { state = failure == .noSuchStream ? .nothing : .failed(failure) }
+            if next == nil, !attemptHasPicture { state = failure == .noSuchStream ? .nothing : .failed(failure) }
             return openNext()
         }
         if attemptHasPicture, attempt.end.timeIntervalSince(position) < 10 { return finished(attempt) }
@@ -324,20 +431,24 @@ import UIKit
         if failure == .noSuchStream, let after = footage.covering(orAfter: position), after.start > position {
             return open(after.start)
         }
+        if failure == .noSuchStream, unsure != nil {
+            state = .loading // the list will tell
+            return
+        }
         // An NVR can take a moment to free the connection before this one.
         if failure == .lost || failure == .refused, retries < 3 {
+            let wait = [0.3, 0.7, 1.5][retries]
             retries += 1
             state = .loading
             let time = position
             Task {
-                try? await Task.sleep(for: .seconds(0.7))
+                try? await Task.sleep(for: .seconds(wait))
                 guard self.attempt == nil, state == .loading, !isScrubbing, position == time else { return }
                 open(time)
             }
             return
         }
-        state = failure == .noSuchStream ? .nothing : .failed(failure)
-        onFailure(failure)
+        fail(failure)
     }
 }
 
