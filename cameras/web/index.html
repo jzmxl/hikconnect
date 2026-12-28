@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cameras</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Cameras">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="icon" href="/icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/app.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<div id="screen">
+  <header>
+    <h1>Cameras</h1>
+    <p id="summary" role="status"></p>
+  </header>
+
+  <main id="grid" hidden></main>
+
+  <form id="login" class="notice" hidden>
+    <input type="text" name="username" value="cameras" autocomplete="username" hidden>
+    <label for="password">Password</label>
+    <input type="password" id="password" name="password" autocomplete="current-password" required>
+    <p id="login-error" role="alert"></p>
+    <button>Show cameras</button>
+  </form>
+
+  <div id="problem" class="notice" hidden>
+    <p>Can’t reach your cameras box. Away from home, check that Tailscale is connected.</p>
+    <button id="retry" type="button">Try again</button>
+  </div>
+</div>
+
+<div id="viewer" role="dialog" aria-modal="true" aria-labelledby="viewer-name" hidden>
+  <div id="stage">
+    <div class="frame">
+      <img alt="" hidden>
+      <video id="soft" muted playsinline autoplay></video>
+      <video id="hd" muted playsinline autoplay></video>
+    </div>
+  </div>
+  <div class="bar">
+    <button id="close" type="button" aria-label="Back to all cameras">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+    </button>
+    <h2 id="viewer-name"></h2>
+    <span id="viewer-status" class="status"></span>
+  </div>
+</div>
+
+<template id="tile">
+  <button type="button" class="tile">
+    <span class="picture">
+      <span class="frame">
+        <img alt="" hidden>
+        <video muted playsinline autoplay></video>
+      </span>
+    </span>
+    <span class="caption"><span class="name"></span><span class="status"></span></span>
+  </button>
+</template>
+</body>
+</html>

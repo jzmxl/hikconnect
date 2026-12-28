@@ -1,0 +1,34 @@
+name: Cameras
+version: "1.0.0"
+slug: cameras
+description: Fast, dark live view for a Hikvision NVR
+arch:
+  - amd64
+  - aarch64
+startup: application
+host_network: true
+webui: "http://[HOST]:[PORT:8480]"
+options:
+  nvr_host: null
+  nvr_username: null
+  nvr_password: null
+  app_password: null
+  port: 8480
+  cameras:
+    - name: Camera 1
+      channel: 1
+    - name: Camera 2
+      channel: 2
+    - name: Camera 3
+      channel: 3
+    - name: Camera 4
+      channel: 4
+schema:
+  nvr_host: str
+  nvr_username: str
+  nvr_password: password
+  app_password: password
+  port: port
+  cameras:
+    - name: str
+      channel: int(1,64)
