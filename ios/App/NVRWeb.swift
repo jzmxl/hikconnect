@@ -70,3 +70,35 @@ final class NVRWeb: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         completionHandler(.useCredential, URLCredential(user: login.user, password: login.password, persistence: .forSession))
     }
 }
+
+/// What a Hikvision recorder has recorded. It's found over the web interface and
+/// played like live video.
+final class HikvisionFootage: FootageSource {
+    /// Small pictures aren't usually kept.
+    let hasSmall = false
+    private let login: NVRLogin
+    private let web: NVRWeb
+
+    init(login: NVRLogin, web: NVRWeb) { (self.login, self.web) = (login, web) }
+
+    @MainActor var knownClockOffset: TimeInterval? { web.knownClockOffset }
+
+    func clockOffset() async -> TimeInterval? { await web.clockOffset() }
+
+    func footage(channel: Int, day: Date) async -> [Footage]? { await web.footage(channel: channel, from: day, to: day + 86400) }
+
+    func motion(channel: Int, day: Date) async -> [Motion]? {
+        await web.footage(channel: channel, from: day, to: day + 86400, motionOnly: true)?.map { Motion(span: $0) }
+    }
+
+    func replay(channel: Int, span: Footage, quality _: Quality, queue: DispatchQueue,
+                onEvent: @escaping (ReplayEvent) -> Void, onEnd: @escaping (StreamFailure) -> Void) -> ReplayFeed {
+        StreamConnection(login: login, url: login.address.playbackURL(channel: channel, from: span.start, to: span.end), queue: queue, onEvent: { event in
+            switch event {
+            case .playing: onEvent(.playing)
+            case .frame(let frame): onEvent(.frame(frame))
+            case .found, .send: break
+            }
+        }, onEnd: onEnd)
+    }
+}

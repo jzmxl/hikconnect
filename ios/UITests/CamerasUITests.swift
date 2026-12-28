@@ -277,7 +277,7 @@ final class CamerasUITests: XCTestCase {
         porch.tap()
         XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 15))
         XCTAssert(isColourful(colours()), "no live picture: \(colours())")
-        XCTAssertFalse(app.descendants(matching: .any)["timeline"].exists)
+        XCTAssert(app.descendants(matching: .any)["timeline"].exists)
         // The strip opens at the camera being watched
         XCTAssert(app.buttons["Show Porch & path"].isHittable)
         app.buttons["Take photo"].tap()

@@ -100,11 +100,11 @@ extension Array where Element == Motion {
     }
 
     /// The first to begin after a time, and not just there already.
-    func next(after time: Date) -> Motion? { first { $0.span.start > time + 5 } }
+    func next(after time: Date) -> Motion? { first { $0.span.start > time + 8 } }
 
     /// The one before a time, or the start of the one that's playing if it's
     /// been on for a while.
-    func previous(before time: Date) -> Motion? { last { $0.span.start < time - 5 } }
+    func previous(before time: Date) -> Motion? { last { $0.span.start < time - 8 } }
 }
 
 extension NVRAddress {

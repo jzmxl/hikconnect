@@ -7,7 +7,7 @@ struct FootageTimeline: UIViewRepresentable {
     let time: Date
     let now: Date
     let footage: [Footage]
-    let motion: [Footage]
+    let motion: [Motion]
     let theme: Theme
     let onDrag: (Date) -> Void
     let onRelease: (Date) -> Void
@@ -17,7 +17,7 @@ struct FootageTimeline: UIViewRepresentable {
     func updateUIView(_ view: TimelineScroller, context _: Context) {
         view.onDrag = onDrag
         view.onRelease = onRelease
-        view.update(time: time, now: now, footage: footage, motion: motion, accent: UIColor(theme.accent))
+        view.update(time: time, now: now, footage: footage, motion: motion.map(\.span), accent: UIColor(theme.accent))
     }
 }
 

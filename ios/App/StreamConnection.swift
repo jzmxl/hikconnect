@@ -9,7 +9,7 @@ struct NVRLogin: Equatable {
 
 /// Runs an RTSPClient over the network. Everything happens on `queue`, which is
 /// what makes it safe to share.
-final class StreamConnection: VideoFeed, @unchecked Sendable {
+final class StreamConnection: VideoFeed, ReplayFeed, @unchecked Sendable {
     private let queue: DispatchQueue
     private let connection: NWConnection
     private let onEvent: (RTSPClient.Event) -> Void
@@ -17,6 +17,9 @@ final class StreamConnection: VideoFeed, @unchecked Sendable {
     private var client: RTSPClient
     private var waitingFor = StreamFailure.unreachable
     private var isReceiving = false
+
+    /// The NVR may send faster than real time.
+    let stock = 50...100
 
     /// Turn off to leave whatever comes next with the NVR for now.
     var isReading = true {

@@ -56,8 +56,6 @@ struct ViewerView: View {
                     if let playback {
                         ControlBar(playback: playback, recorder: store.recorder, canCapture: canCapture,
                                    onMove: moved, onLive: goLive, onPhoto: takePhoto, onRecord: record)
-                    } else {
-                        LiveBar(recorder: store.recorder, canCapture: canCapture, onPhoto: takePhoto, onRecord: record)
                     }
                 }
             }
@@ -345,25 +343,6 @@ private struct RecordButton: View {
     }
 }
 
-/// For a camera that can't be looked back through.
-private struct LiveBar: View {
-    let recorder: Recorder
-    let canCapture: Bool
-    let onPhoto: () -> Void
-    let onRecord: () -> Void
-
-    var body: some View {
-        HStack {
-            BarButton(symbol: "camera", label: "Take photo", action: onPhoto).disabled(!canCapture)
-            Spacer()
-            RecordButton(isRecording: recorder.isRecording, canCapture: canCapture, action: onRecord)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(Shade(from: .bottom))
-    }
-}
-
 /// Photo, playback and record buttons over the timeline, with the day and a way
 /// back to live.
 private struct ControlBar: View {
@@ -375,6 +354,7 @@ private struct ControlBar: View {
     let onPhoto: () -> Void
     let onRecord: () -> Void
     @State private var picksDay = false
+    @State private var showsMotion = false
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.theme) private var theme
 
@@ -413,6 +393,12 @@ private struct ControlBar: View {
                 go(to: day)
             }
         }
+        .sheet(isPresented: $showsMotion) {
+            MotionList(playback: playback, day: playback.isActive ? playback.position : playback.now) { time in
+                showsMotion = false
+                go(to: time)
+            }
+        }
     }
 
     @ViewBuilder private var buttons: some View {
@@ -420,6 +406,7 @@ private struct ControlBar: View {
         if height != .compact { Spacer() }
         if playback.isActive {
             let isPaused = ![.loading, .playing].contains(playback.state)
+            skip("backward.end.fill", "Previous motion", isNext: false)
             BarButton(symbol: "gobackward.10", label: "Back 10 seconds") { go(to: playback.position - 10) }
             BarButton(symbol: isPaused ? "play.fill" : "pause.fill", label: isPaused ? "Play" : "Pause") {
                 if isPaused { return playback.resume() }
@@ -427,6 +414,7 @@ private struct ControlBar: View {
                 playback.pause()
             }
             BarButton(symbol: "goforward.10", label: "Forward 10 seconds") { go(to: playback.position + 10) }
+            skip("forward.end.fill", "Next motion", isNext: true)
         } else {
             BarButton(symbol: "gobackward.30", label: "Replay the last 30 seconds") { go(to: playback.now - 30) }
         }
@@ -434,13 +422,23 @@ private struct ControlBar: View {
         RecordButton(isRecording: recorder.isRecording, canCapture: canCapture, action: onRecord)
     }
 
+    private func skip(_ symbol: String, _ label: String, isNext: Bool) -> some View {
+        let time = playback.motion(isNext)
+        return Button { if let time { go(to: time) } } label: { Image(systemName: symbol).font(.body).frame(width: 36, height: 44) }
+            .accessibilityLabel(label)
+            .disabled(time == nil)
+    }
+
     private var day: some View {
-        Button { picksDay = true } label: {
-            Label(playback.isActive ? TimeText.day(playback.position, now: playback.now) : "Today", systemImage: "calendar")
-                .frame(minHeight: 44)
+        HStack(spacing: 20) {
+            Button { picksDay = true } label: {
+                Label(playback.isActive ? TimeText.day(playback.position, now: playback.now) : "Today", systemImage: "calendar")
+                    .frame(minHeight: 44)
+            }
+            .accessibilityIdentifier("day")
+            Button { showsMotion = true } label: { Label("Motion", systemImage: "figure.walk.motion").frame(minHeight: 44) }
         }
         .font(.subheadline)
-        .accessibilityIdentifier("day")
     }
 
     @ViewBuilder private var liveButton: some View {

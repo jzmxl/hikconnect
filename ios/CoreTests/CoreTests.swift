@@ -223,7 +223,7 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(all.next(after: day + 100)?.span.start, day + 500)
         XCTAssertNil(all.next(after: day + 498))
         XCTAssertEqual(all.previous(before: day + 503)?.span.start, day + 100)
-        XCTAssertEqual(all.previous(before: day + 510)?.span.start, day + 500)
+        XCTAssertEqual(all.previous(before: day + 515)?.span.start, day + 500)
     }
 
     func testPacing() {

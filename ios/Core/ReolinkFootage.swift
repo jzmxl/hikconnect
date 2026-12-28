@@ -108,6 +108,8 @@ final class ReolinkFootage: FootageSource, @unchecked Sendable {
     private let gate = Gate()
     private let lock = NSLock()
     private var lists: [Day: Task<[ReolinkFile]?, Never>] = [:]
+    /// Days that were over when they were listed, so nothing can be added.
+    private var final: Set<Day> = []
     private var offset: TimeInterval?
     private var _way = Way.files
     /// Seeking stays in force, and not every recorder can.
@@ -146,13 +148,14 @@ final class ReolinkFootage: FootageSource, @unchecked Sendable {
     fileprivate func files(_ channel: Int, _ time: Date, _ quality: Quality, again: Bool = false) async -> [ReolinkFile]? {
         let key = Day(channel: channel, day: NVRTime.startOfDay(time), quality: quality)
         let task = lock.withLock {
-            if !again, let task = lists[key] { return task }
+            if !again || final.contains(key), let task = lists[key] { return task }
+            if let offset, Date.now + offset > key.day + 90000 { final.insert(key) }
             let task = Task { await self.list(key) }
             lists[key] = task
             return task
         }
         let found = await task.value
-        if found == nil { lock.withLock { if lists[key] == task { lists[key] = nil } } }
+        if found == nil { lock.withLock { if lists[key] == task { (lists[key], _) = (nil, final.remove(key)) } } }
         return found
     }
 

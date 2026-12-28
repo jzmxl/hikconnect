@@ -144,6 +144,7 @@ enum Stills {
     @ObservationIgnored fileprivate var onChange: () -> Void = {}
     @ObservationIgnored private let source: VideoSource
     @ObservationIgnored private let web: NVRWeb?
+    @ObservationIgnored private let footage: FootageSource
 
     /// Why nothing at all is showing, if that's settled.
     var problem: StreamFailure? {
@@ -154,7 +155,8 @@ enum Stills {
 
     /// What happened while connecting, for working out what went wrong.
     var connectionDetails: String? {
-        (source as? ReolinkHub)?.trace ?? (times.lines.isEmpty ? nil : times.lines.joined(separator: "\n"))
+        let lines = [(source as? ReolinkHub)?.trace].compactMap { $0 } + times.lines
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
     @ObservationIgnored private let times = PlaybackTimes()
 
@@ -167,9 +169,10 @@ enum Stills {
         switch login {
         case .hikvision(let login):
             let web = NVRWeb(login: login)
-            (self.web, source) = (web, HikvisionSource(login: login, web: web))
+            (self.web, source, footage) = (web, HikvisionSource(login: login, web: web), HikvisionFootage(login: login, web: web))
         case .reolink(let login):
-            (web, source) = (nil, hub ?? Site.hub(login, isApart: isApart))
+            let hub = hub ?? Site.hub(login, isApart: isApart)
+            (web, source, footage) = (nil, hub, ReolinkFootage(hub: hub))
         }
         models = cameras.map { camera in
             // Unique among all the recorders' cameras
@@ -217,10 +220,8 @@ enum Stills {
         return stream
     }
 
-    /// Only Hikvision recorders can be looked back through, for now.
-    func playback(for model: CameraModel) -> Playback? {
-        guard case .hikvision(let login) = login, let web else { return nil }
-        let playback = Playback(id: model.id, channel: model.camera.channel, login: login, web: web, times: times)
+    func playback(for model: CameraModel) -> Playback {
+        let playback = Playback(id: model.id, channel: model.camera.channel, source: footage, times: times)
         playback.onFailure = { [weak self] in self?.failed($0) }
         return playback
     }
