@@ -1,0 +1,385 @@
+// Fakenvr imitates the parts of a Hikvision NVR the app uses, playing test
+// patterns. It's strict on purpose: digest login, and a lockout after five
+// wrong passwords.
+//
+// Channel 1 is ordinary. Channel 2 is 4:3 with an H.265 small stream.
+// Channel 3 has no small stream. Channel 4 is ordinary.
+package main
+
+import (
+	"bufio"
+	"crypto/md5"
+	"crypto/rand"
+	"embed"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/textproto"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+)
+
+//go:embed media
+var media embed.FS
+
+const lockAfter = 5
+
+var (
+	user     = flag.String("user", "admin", "")
+	password = flag.String("password", "p@ss/w#rd:1", "")
+
+	mu       sync.Mutex
+	wrong    int
+	accepted int // connections that logged in
+	keyframe int // keyframes asked for
+)
+
+// ---- Video
+
+type stream struct {
+	h265    bool
+	frames  [][][]byte // each picture is a list of NAL units
+	sets    [][]byte   // parameter sets
+	mu      sync.Mutex
+	viewers map[chan [][]byte]bool
+	next    int
+	frozen  bool
+}
+
+func (s *stream) kind(nal []byte) (kind int, picture bool) {
+	if s.h265 {
+		kind = int(nal[0] >> 1 & 0x3f)
+		return kind, kind < 32
+	}
+	kind = int(nal[0] & 0x1f)
+	return kind, kind >= 1 && kind <= 5
+}
+
+func load(name string) *stream {
+	raw, err := media.ReadFile("media/" + name)
+	if err != nil {
+		log.Fatal(err)
+	}
+	s := &stream{h265: strings.HasSuffix(name, "265"), viewers: map[chan [][]byte]bool{}}
+	var current [][]byte
+	hasPicture := false
+	seen := map[int]bool{}
+	for _, nal := range splitAnnexB(raw) {
+		kind, picture := s.kind(nal)
+		first := picture && (s.h265 && nal[2]&0x80 != 0 || !s.h265 && nal[1]&0x80 != 0)
+		if hasPicture && (!picture || first) {
+			s.frames, current, hasPicture = append(s.frames, current), nil, false
+		}
+		isSet := s.h265 && kind >= 32 && kind <= 34 || !s.h265 && (kind == 7 || kind == 8)
+		if isSet && !seen[kind] {
+			seen[kind] = true
+			s.sets = append(s.sets, nal)
+		}
+		current = append(current, nal)
+		hasPicture = hasPicture || picture
+	}
+	s.frames = append(s.frames, current)
+	go s.run()
+	return s
+}
+
+func splitAnnexB(b []byte) (nals [][]byte) {
+	start := -1
+	for i := 0; i+3 <= len(b); i++ {
+		if b[i] == 0 && b[i+1] == 0 && b[i+2] == 1 {
+			if start >= 0 {
+				nals = append(nals, []byte(strings.TrimRight(string(b[start:i]), "\x00")))
+			}
+			start = i + 3
+			i += 2
+		}
+	}
+	return append(nals, b[start:])
+}
+
+// run plays in real time whether or not anyone is watching, so viewers join
+// partway between keyframes, as they do on a real NVR.
+func (s *stream) run() {
+	for range time.Tick(40 * time.Millisecond) {
+		s.mu.Lock()
+		if !s.frozen {
+			frame := s.frames[s.next%len(s.frames)]
+			s.next++
+			for v := range s.viewers {
+				select {
+				case v <- frame:
+				default:
+				}
+			}
+		}
+		s.mu.Unlock()
+	}
+}
+
+// ---- RTSP
+
+func h(s string) string { sum := md5.Sum([]byte(s)); return hex.EncodeToString(sum[:]) }
+
+var field = regexp.MustCompile(`(\w+)="([^"]*)"`)
+
+// login returns "" when the request may go ahead, or the status to refuse with.
+func login(authorization, method, nonce string) string {
+	mu.Lock()
+	defer mu.Unlock()
+	if wrong >= lockAfter {
+		return "403 Forbidden"
+	}
+	if authorization == "" {
+		return "401 Unauthorized"
+	}
+	f := map[string]string{}
+	for _, m := range field.FindAllStringSubmatch(authorization, -1) {
+		f[m[1]] = m[2]
+	}
+	want := h(h(*user+":NVR:"+*password) + ":" + nonce + ":" + h(method+":"+f["uri"]))
+	if f["username"] != *user || f["nonce"] != nonce || f["response"] != want {
+		wrong++
+		log.Printf("wrong login %d", wrong)
+		return "401 Unauthorized"
+	}
+	return ""
+}
+
+func serve(conn net.Conn, streams map[string]*stream) {
+	defer conn.Close()
+	random := make([]byte, 16)
+	_, _ = rand.Read(random)
+	nonce := hex.EncodeToString(random)
+	in := bufio.NewReader(conn)
+	var out sync.Mutex
+	var watching *stream
+	frames := make(chan [][]byte, 50)
+	defer func() {
+		if watching != nil {
+			watching.mu.Lock()
+			delete(watching.viewers, frames)
+			watching.mu.Unlock()
+		}
+		close(frames)
+	}()
+	first := true
+	for {
+		line, err := in.ReadString('\n')
+		if err != nil {
+			return
+		}
+		parts := strings.Fields(line)
+		if len(parts) != 3 {
+			log.Printf("bad request line %q", line)
+			return
+		}
+		header, err := textproto.NewReader(in).ReadMIMEHeader()
+		if err != nil {
+			return
+		}
+		method, uri := parts[0], parts[1]
+		reply := func(status string, headers []string, body string) {
+			out.Lock()
+			defer out.Unlock()
+			fmt.Fprintf(conn, "RTSP/1.0 %s\r\nCSeq: %s\r\n", status, header.Get("CSeq"))
+			for _, h := range headers {
+				fmt.Fprintf(conn, "%s\r\n", h)
+			}
+			if body != "" {
+				fmt.Fprintf(conn, "Content-Length: %d\r\n", len(body))
+			}
+			fmt.Fprintf(conn, "\r\n%s", body)
+		}
+		if refuse := login(header.Get("Authorization"), method, nonce); refuse != "" {
+			reply(refuse, []string{
+				fmt.Sprintf(`WWW-Authenticate: Digest realm="NVR", nonce="%s", stale="FALSE"`, nonce),
+				`WWW-Authenticate: Basic realm="NVR"`,
+			}, "")
+			continue
+		}
+		if first {
+			first = false
+			mu.Lock()
+			accepted++
+			mu.Unlock()
+		}
+		match := regexp.MustCompile(`(?i)/Streaming/Channels/(\d+)`).FindStringSubmatch(uri)
+		var s *stream
+		if match != nil {
+			s = streams[match[1]]
+		}
+		if s == nil {
+			reply("404 Not Found", nil, "")
+			continue
+		}
+		base := uri[:strings.Index(strings.ToLower(uri), "/streaming")] + "/Streaming/Channels/" + match[1] + "/"
+		switch method {
+		case "OPTIONS":
+			reply("200 OK", []string{"Public: OPTIONS, DESCRIBE, PLAY, SETUP, TEARDOWN"}, "")
+		case "DESCRIBE":
+			reply("200 OK", []string{"Content-Type: application/sdp", "Content-Base: " + base}, s.sdp(base))
+		case "SETUP":
+			reply("200 OK", []string{"Session: 1273222592;timeout=60", "Transport: RTP/AVP/TCP;unicast;interleaved=0-1;ssrc=4b7a1f2c"}, "")
+		case "PLAY":
+			reply("200 OK", []string{"Session: 1273222592", "RTP-Info: url=" + base + "trackID=1;seq=1;rtptime=0"}, "")
+			watching = s
+			s.mu.Lock()
+			s.viewers[frames] = true
+			s.mu.Unlock()
+			go s.send(conn, &out, frames)
+		case "TEARDOWN":
+			reply("200 OK", nil, "")
+			return
+		default:
+			reply("405 Method Not Allowed", nil, "")
+		}
+	}
+}
+
+func (s *stream) sdp(base string) string {
+	var sets []string
+	for _, set := range s.sets {
+		sets = append(sets, base64.StdEncoding.EncodeToString(set))
+	}
+	video := "a=rtpmap:96 H264/90000\r\na=fmtp:96 profile-level-id=420029; packetization-mode=1; sprop-parameter-sets=" + strings.Join(sets, ",")
+	if s.h265 {
+		video = fmt.Sprintf("a=rtpmap:96 H265/90000\r\na=fmtp:96 sprop-vps=%s; sprop-sps=%s; sprop-pps=%s", sets[0], sets[1], sets[2])
+	}
+	return "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=Media Presentation\r\nc=IN IP4 0.0.0.0\r\nt=0 0\r\na=control:" + base + "\r\n" +
+		"m=video 0 RTP/AVP 96\r\nb=AS:5000\r\na=recvonly\r\na=control:" + base + "trackID=1\r\n" + video + "\r\n" +
+		"m=audio 0 RTP/AVP 8\r\na=control:" + base + "trackID=2\r\na=rtpmap:8 PCMA/8000\r\n"
+}
+
+func (s *stream) send(conn io.Writer, out *sync.Mutex, frames <-chan [][]byte) {
+	seq, clock := uint16(65500), uint32(4294900000) // both soon wrap round
+	packet := func(marker bool, body ...[]byte) {
+		payload := []byte{}
+		for _, b := range body {
+			payload = append(payload, b...)
+		}
+		p := make([]byte, 16, 16+len(payload))
+		p[0], p[1] = '$', 0
+		binary.BigEndian.PutUint16(p[2:], uint16(12+len(payload)))
+		p[4], p[5] = 0x80, 96
+		if marker {
+			p[5] |= 0x80
+		}
+		binary.BigEndian.PutUint16(p[6:], seq)
+		binary.BigEndian.PutUint32(p[8:], clock)
+		seq++
+		out.Lock()
+		_, _ = conn.Write(append(p, payload...))
+		out.Unlock()
+	}
+	const size = 1400
+	for frame := range frames {
+		for i, nal := range frame {
+			last := i == len(frame)-1
+			if len(nal) <= size {
+				packet(last, nal)
+				continue
+			}
+			var head, body []byte
+			var kind byte
+			if s.h265 {
+				kind, head, body = nal[0]>>1&0x3f, []byte{nal[0]&0x81 | 49<<1, nal[1]}, nal[2:]
+			} else {
+				kind, head, body = nal[0]&0x1f, []byte{nal[0]&0xe0 | 28}, nal[1:]
+			}
+			for start := true; len(body) > 0; start = false {
+				n := min(size, len(body))
+				flags := kind
+				if start {
+					flags |= 0x80
+				}
+				if n == len(body) {
+					flags |= 0x40
+				}
+				packet(last && n == len(body), head, []byte{flags}, body[:n])
+				body = body[n:]
+			}
+		}
+		clock += 3600
+	}
+}
+
+func main() {
+	rtsp := flag.String("rtsp", "127.0.0.1:8554", "")
+	web := flag.String("http", "127.0.0.1:8080", "")
+	flag.Parse()
+	streams := map[string]*stream{
+		"101": load("wide.h264"), "102": load("small.h264"),
+		"201": load("tall.h264"), "202": load("small.h265"),
+		"301": load("wide.h264"),
+		"401": load("wide.h264"), "402": load("small.h264"),
+	}
+
+	http.HandleFunc("/ISAPI/", func(w http.ResponseWriter, r *http.Request) {
+		if refuse := login(r.Header.Get("Authorization"), r.Method, "webnonce"); refuse != "" {
+			w.Header().Set("WWW-Authenticate", `Digest realm="NVR", nonce="webnonce"`)
+			http.Error(w, refuse, http.StatusUnauthorized)
+			return
+		}
+		if m := regexp.MustCompile(`channels/(\d+)/requestKeyFrame$`).FindStringSubmatch(r.URL.Path); m != nil && r.Method == "PUT" {
+			s := streams[m[1]]
+			if s == nil {
+				http.NotFound(w, r)
+				return
+			}
+			s.mu.Lock()
+			s.next = 0
+			s.mu.Unlock()
+			mu.Lock()
+			keyframe++
+			mu.Unlock()
+			return
+		}
+		if r.URL.Path != "/ISAPI/ContentMgmt/InputProxy/channels" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, `<?xml version="1.0" encoding="UTF-8"?><InputProxyChannelList version="1.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">`)
+		for i, name := range []string{"Drive", "Garden", "Side gate", "Street"} {
+			fmt.Fprintf(w, `<InputProxyChannel><id>%d</id><name>%s</name><sourceInputPortDescriptor><id>9</id><name>no</name><ipAddress>10.0.0.%d</ipAddress></sourceInputPortDescriptor></InputProxyChannel>`, i+1, name, i+2)
+		}
+		fmt.Fprint(w, `</InputProxyChannelList>`)
+	})
+	http.HandleFunc("/test/freeze", func(_ http.ResponseWriter, r *http.Request) {
+		s := streams[r.FormValue("id")]
+		s.mu.Lock()
+		s.frozen = r.FormValue("on") == "1"
+		s.mu.Unlock()
+	})
+	http.HandleFunc("/test/stats", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		fmt.Fprintf(w, `{"wrong":%d,"accepted":%d,"keyframes":%d}`, wrong, accepted, keyframe)
+	})
+	http.HandleFunc("/test/unlock", func(http.ResponseWriter, *http.Request) {
+		mu.Lock()
+		wrong = 0
+		mu.Unlock()
+	})
+	go func() { log.Fatal(http.ListenAndServe(*web, nil)) }()
+
+	ln, err := net.Listen("tcp", *rtsp)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("ready on %s and %s", *rtsp, *web)
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			log.Fatal(err)
+		}
+		go serve(conn, streams)
+	}
+}

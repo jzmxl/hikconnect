@@ -1,0 +1,8 @@
+.build/
+build/
+Payload/
+shots/
+*.xcodeproj
+*.xcresult
+*.ipa
+Info.plist

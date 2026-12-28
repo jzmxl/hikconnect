@@ -1,0 +1,71 @@
+name: iPhone app
+on:
+  push:
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: swift:6.3
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with: { go-version: stable, cache: false }
+      - name: Test the streaming engine
+        working-directory: ios
+        run: |
+          (cd fakenvr && go build -o /tmp/fakenvr .)
+          /tmp/fakenvr -rtsp 127.0.0.1:8554 -http 127.0.0.1:8080 &
+          RTSP_TEST=127.0.0.1:8554 swift test
+
+  app:
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run: { working-directory: ios }
+    steps:
+      - uses: actions/checkout@v6
+      - name: Make the project
+        run: |
+          brew install --quiet xcodegen
+          xcodegen
+      - name: Build the IPA
+        run: |
+          set -o pipefail
+          xcodebuild -project Cameras.xcodeproj -scheme Cameras -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO build | grep -E 'error:|warning:|BUILD' 
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Cameras.app Payload/
+          zip -qry Cameras.ipa Payload
+          lipo -info Payload/Cameras.app/Cameras
+          plutil -p Payload/Cameras.app/Info.plist
+      - uses: actions/upload-artifact@v6
+        with: { name: Cameras-ipa, path: ios/Cameras.ipa, if-no-files-found: error }
+      - name: Use the app on a simulated iPhone
+        run: |
+          set -o pipefail
+          (cd fakenvr && go build -o /tmp/fakenvr .)
+          sudo /tmp/fakenvr -rtsp 127.0.0.1:554 -http 127.0.0.1:80 &
+          device=$(xcrun simctl list devices available | grep -oE 'iPhone 1[0-9] Pro \([0-9A-F-]{36}\)' | tail -1 | grep -oE '[0-9A-F-]{36}')
+          xcodebuild -project Cameras.xcodeproj -scheme Cameras -destination "id=$device" \
+            -derivedDataPath build -resultBundlePath result.xcresult \
+            CODE_SIGN_IDENTITY=- test | grep -E 'error:|TEST|Test Case|\*\*'
+      - name: Collect screenshots and timings
+        if: always()
+        run: |
+          mkdir -p shots
+          xcrun xcresulttool export attachments --path result.xcresult --output-path shots || true
+          xcrun simctl spawn booted log show --last 15m --style compact --info \
+            --predicate 'subsystem == "app.cameras.viewer"' > shots/timings.txt || true
+          cat shots/timings.txt
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with: { name: screenshots, path: ios/shots }

@@ -1,0 +1,134 @@
+import AVFoundation
+import SwiftUI
+
+/// Shows a stream's pictures, stretched to fill: the frame around it has the
+/// camera's true shape, and small streams often don't.
+final class VideoView: UIView, PictureView {
+    override static var layerClass: AnyClass { AVSampleBufferDisplayLayer.self }
+    private var display: AVSampleBufferDisplayLayer { layer as! AVSampleBufferDisplayLayer }
+
+    weak var stream: CameraStream? {
+        didSet {
+            guard oldValue !== stream else { return }
+            oldValue?.detach(self)
+            stream?.attach(self)
+        }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        display.videoGravity = .resize
+        isUserInteractionEnabled = false
+    }
+
+    @available(*, unavailable) required init?(coder _: NSCoder) { fatalError() }
+
+    func show(_ picture: CVPixelBuffer) {
+        var format: CMVideoFormatDescription?
+        CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: picture, formatDescriptionOut: &format)
+        guard let format else { return }
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()),
+                                        decodeTimeStamp: .invalid)
+        var sample: CMSampleBuffer?
+        CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: picture, formatDescription: format,
+                                                 sampleTiming: &timing, sampleBufferOut: &sample)
+        guard let sample else { return }
+        if let list = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) as? [NSMutableDictionary] {
+            list.first?[kCMSampleAttachmentKey_DisplayImmediately] = true
+        }
+        let renderer = display.sampleBufferRenderer
+        if renderer.status == .failed || renderer.requiresFlushToResumeDecoding { renderer.flush() }
+        renderer.enqueue(sample)
+    }
+}
+
+struct LiveVideo: UIViewRepresentable {
+    let stream: CameraStream
+
+    func makeUIView(context _: Context) -> VideoView { VideoView() }
+    func updateUIView(_ view: VideoView, context _: Context) { view.stream = stream }
+}
+
+/// A camera filling the screen, with pinch and double-tap zoom.
+struct ZoomableCamera: UIViewRepresentable {
+    let model: CameraModel
+    let full: CameraStream?
+    let isCurrent: Bool
+    let onTap: () -> Void
+    let onClose: () -> Void
+
+    func makeUIView(context _: Context) -> ZoomView { ZoomView() }
+
+    func updateUIView(_ view: ZoomView, context _: Context) {
+        view.aspect = model.aspect
+        view.still.image = model.still
+        view.small.stream = model.stream
+        view.small.isHidden = !model.isLive
+        view.full.stream = full
+        view.full.isHidden = full?.state != .live
+        view.onTap = onTap
+        view.onClose = onClose
+        if !isCurrent { view.zoomScale = 1 }
+    }
+}
+
+final class ZoomView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
+    let still = UIImageView()
+    let small = VideoView()
+    let full = VideoView()
+    var onTap = {}
+    var onClose = {}
+    var aspect = 16.0 / 9 { didSet { if aspect != oldValue { setNeedsLayout() } } }
+    private let content = UIView()
+    private var laidOutFor = CGSize.zero
+    private var laidOutAspect = 0.0
+
+    init() {
+        super.init(frame: .zero)
+        delegate = self
+        maximumZoomScale = 6
+        showsVerticalScrollIndicator = false
+        showsHorizontalScrollIndicator = false
+        contentInsetAdjustmentBehavior = .never
+        still.contentMode = .scaleToFill
+        addSubview(content)
+        [still, small, full].forEach(content.addSubview)
+        panGestureRecognizer.isEnabled = false // until zoomed, swipes change camera
+
+        let double = UITapGestureRecognizer(target: self, action: #selector(doubleTapped))
+        double.numberOfTapsRequired = 2
+        let single = UITapGestureRecognizer(target: self, action: #selector(tapped))
+        single.require(toFail: double)
+        let down = UISwipeGestureRecognizer(target: self, action: #selector(swipedDown))
+        down.direction = .down
+        down.delegate = self
+        [double, single, down].forEach(addGestureRecognizer)
+    }
+
+    @available(*, unavailable) required init?(coder _: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.size != laidOutFor || aspect != laidOutAspect, bounds.width > 0 else { return }
+        (laidOutFor, laidOutAspect) = (bounds.size, aspect)
+        zoomScale = 1
+        content.frame = CGRect(origin: .zero, size: bounds.size)
+        contentSize = bounds.size
+        let picture = AVMakeRect(aspectRatio: CGSize(width: aspect, height: 1), insideRect: content.bounds)
+        [still, small, full].forEach { $0.frame = picture }
+    }
+
+    func viewForZooming(in _: UIScrollView) -> UIView? { content }
+    func scrollViewDidZoom(_: UIScrollView) { panGestureRecognizer.isEnabled = zoomScale > 1.01 }
+
+    func gestureRecognizer(_: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer) -> Bool { true }
+
+    @objc private func tapped() { onTap() }
+    @objc private func swipedDown() { if zoomScale <= 1.01 { onClose() } }
+    @objc private func doubleTapped(_ tap: UITapGestureRecognizer) {
+        if zoomScale > 1.01 { return setZoomScale(1, animated: true) }
+        let at = tap.location(in: content)
+        let size = CGSize(width: bounds.width / 3, height: bounds.height / 3)
+        zoom(to: CGRect(x: at.x - size.width / 2, y: at.y - size.height / 2, width: size.width, height: size.height), animated: true)
+    }
+}

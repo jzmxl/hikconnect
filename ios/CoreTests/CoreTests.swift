@@ -1,0 +1,167 @@
+import XCTest
+@testable import Core
+
+final class LoginTests: XCTestCase {
+    func testMD5ReferenceValues() { // RFC 1321
+        XCTAssertEqual(md5Hex(""), "d41d8cd98f00b204e9800998ecf8427e")
+        XCTAssertEqual(md5Hex("message digest"), "f96b697d7cb7938d525a2f31aaf161d0")
+        XCTAssertEqual(md5Hex(String(repeating: "1234567890", count: 8)), "57edf4a22be3c955ac49da2e2107b67a")
+    }
+
+    func testDigestReferenceExample() throws { // RFC 2617, section 3.5
+        let c = try XCTUnwrap(LoginChallenge(header: """
+        Digest realm="testrealm@host.com", qop="auth,auth-int", nonce="dcd98b7102dd2f0e8b11d0f600bfb0c093", \
+        opaque="5ccc069c403ebaf9f0171e9517f40e41"
+        """))
+        let a = c.authorization(user: "Mufasa", password: "Circle Of Life", method: "GET", uri: "/dir/index.html",
+                                count: 1, cnonce: "0a4f113b")
+        XCTAssertTrue(a.contains("response=\"6629fae49393a05397450978507c4ef1\""), a)
+        XCTAssertTrue(a.contains("opaque=\"5ccc069c403ebaf9f0171e9517f40e41\""), a)
+    }
+
+    func testPrefersDigestAndSkipsWhatItCannotDo() {
+        let best = LoginChallenge.best(of: [
+            "Basic realm=\"x\"", "Digest realm=\"a\", nonce=\"n1\", algorithm=SHA-256",
+            "Digest realm=\"b, c\", nonce=\"n2\", stale=\"TRUE\"",
+        ])
+        XCTAssertEqual(best?.realm, "b, c")
+        XCTAssertEqual(best?.isStale, true)
+        XCTAssertEqual(LoginChallenge.best(of: ["Basic realm=\"x\""])?.isDigest, false)
+        XCTAssertNil(LoginChallenge.best(of: ["Negotiate"]))
+    }
+}
+
+final class ParserTests: XCTestCase {
+    private let stream = Array("RTSP/1.0 200 OK\r\nCSeq: 2\r\ncontent-length: 5\r\n\r\nhello".utf8)
+        + [0x24, 0, 0, 3, 1, 2, 3] + Array("RTSP/1.0 401 Unauthorized\r\nCSeq: 3\r\nA: x\r\nA: y\r\n\r\n".utf8)
+
+    private func messages(chunk: Int) throws -> [RTSPParser.Message] {
+        var parser = RTSPParser()
+        var found: [RTSPParser.Message] = []
+        for start in stride(from: 0, to: stream.count, by: chunk) {
+            parser.append(stream[start..<min(start + chunk, stream.count)])
+            while let m = try parser.next() { found.append(m) }
+        }
+        return found
+    }
+
+    func testSameResultHoweverTheBytesArrive() throws {
+        let whole = try messages(chunk: stream.count)
+        XCTAssertEqual(whole.count, 3)
+        XCTAssertEqual(whole[1], .packet(channel: 0, [1, 2, 3]))
+        guard case .response(let first) = whole[0], case .response(let last) = whole[2] else { return XCTFail() }
+        XCTAssertEqual(first.body, "hello")
+        XCTAssertEqual(last.all("a"), ["x", "y"])
+        for chunk in 1...9 { XCTAssertEqual(try messages(chunk: chunk), whole, "chunks of \(chunk)") }
+    }
+
+    func testRejectsNonsense() {
+        var parser = RTSPParser()
+        parser.append(Array("HTTP/1.1 200 OK\r\n\r\n".utf8))
+        XCTAssertThrowsError(try parser.next())
+        parser = RTSPParser()
+        parser.append(Array("RTSP/1.0 200 OK\r\nContent-Length: -5\r\n\r\n".utf8))
+        XCTAssertThrowsError(try parser.next())
+        parser = RTSPParser()
+        parser.append([UInt8](repeating: 65, count: 100_000))
+        XCTAssertThrowsError(try parser.next())
+    }
+}
+
+final class FrameTests: XCTestCase {
+    private func packet(_ seq: UInt16, time: UInt32, marker: Bool = false, _ body: [UInt8]) -> [UInt8] {
+        [0x80, marker ? 0xe0 : 0x60, UInt8(seq >> 8), UInt8(seq & 0xff)]
+            + (0..<4).map { UInt8(truncatingIfNeeded: time >> (24 - 8 * UInt32($0))) } + [0, 0, 0, 1] + body
+    }
+    private let ready = VideoFormat(codec: .h264, sps: [0x67, 1], pps: [0x68, 1])
+
+    func testWaitsForAKeyframe() {
+        var a = FrameAssembler(format: ready)
+        XCTAssertEqual(a.add(packet: packet(1, time: 1, marker: true, [0x41, 9])), [])
+        let key = a.add(packet: packet(2, time: 2, marker: true, [0x65, 9]))
+        XCTAssertEqual(key, [Frame(format: ready, isKeyframe: true, data: Data([0, 0, 0, 2, 0x65, 9]))])
+        XCTAssertEqual(a.add(packet: packet(3, time: 3, marker: true, [0x41, 9])).first?.isKeyframe, false)
+    }
+
+    func testJoinsPiecesAndPicksUpNewParameters() {
+        var a = FrameAssembler(format: VideoFormat(codec: .h264))
+        XCTAssertEqual(a.add(packet: packet(65534, time: 5, [24, 0, 2, 0x67, 7, 0, 2, 0x68, 8])), [])
+        XCTAssertEqual(a.add(packet: packet(65535, time: 5, [0x7c, 0x85, 1, 2])), [])
+        let frames = a.add(packet: packet(0, time: 5, marker: true, [0x7c, 0x45, 3])) // sequence wraps
+        XCTAssertEqual(frames.first?.data, Data([0, 0, 0, 4, 0x65, 1, 2, 3]))
+        XCTAssertEqual(frames.first?.format.sps, [0x67, 7])
+    }
+
+    func testDropsAPieceWithAGap() {
+        var a = FrameAssembler(format: ready)
+        _ = a.add(packet: packet(1, time: 1, marker: true, [0x65, 9]))
+        _ = a.add(packet: packet(2, time: 2, [0x7c, 0x81, 1]))
+        XCTAssertEqual(a.add(packet: packet(4, time: 2, marker: true, [0x7c, 0x41, 3])), [])
+    }
+
+    func testEndsAPictureWhenTheTimeChanges() {
+        var a = FrameAssembler(format: ready)
+        XCTAssertEqual(a.add(packet: packet(1, time: 1, [0x65, 1])), [])
+        XCTAssertEqual(a.add(packet: packet(2, time: 2, marker: true, [0x41, 2])).map(\.isKeyframe), [true, false])
+    }
+
+    func testH265Pieces() {
+        var a = FrameAssembler(format: VideoFormat(codec: .h265, vps: [64, 1], sps: [66, 1], pps: [68, 1]))
+        _ = a.add(packet: packet(1, time: 1, [49 << 1, 1, 0x80 | 19, 5, 6]))
+        let frames = a.add(packet: packet(2, time: 1, marker: true, [49 << 1, 1, 0x40 | 19, 7]))
+        XCTAssertEqual(frames.first?.data, Data([0, 0, 0, 5, 19 << 1, 1, 5, 6, 7]))
+        XCTAssertEqual(frames.first?.isKeyframe, true)
+    }
+
+    func testSurvivesDamagedPackets() {
+        var generator = SystemRandomNumberGenerator()
+        for codec in [Codec.h264, .h265] {
+            var a = FrameAssembler(format: VideoFormat(codec: codec))
+            for _ in 0..<20_000 {
+                var bytes = (0..<Int.random(in: 0...40, using: &generator)).map { _ in UInt8.random(in: 0...255) }
+                if !bytes.isEmpty { bytes[0] = bytes[0] & 0x3f | 0x80 }
+                _ = a.add(packet: bytes)
+            }
+        }
+    }
+}
+
+final class SetupTests: XCTestCase {
+    func testTrackAddresses() {
+        func control(_ line: String, base: String) -> String? {
+            SDPVideo("m=audio 0 RTP/AVP 8\r\na=control:a\r\nm=video 0 RTP/AVP 96\r\na=control:\(line)\r\na=rtpmap:96 H264/90000\r\n", base: base)?.control
+        }
+        XCTAssertEqual(control("rtsp://n/x/trackID=1", base: "rtsp://n/x/"), "rtsp://n/x/trackID=1")
+        XCTAssertEqual(control("trackID=1", base: "rtsp://n/x/"), "rtsp://n/x/trackID=1")
+        XCTAssertEqual(control("trackID=1", base: "rtsp://n/x"), "rtsp://n/x/trackID=1")
+        XCTAssertEqual(control("*", base: "rtsp://n/x"), "rtsp://n/x")
+        XCTAssertNil(SDPVideo("m=audio 0 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\n", base: ""))
+    }
+
+    func testAddresses() {
+        XCTAssertEqual(NVRAddress(" 192.168.1.50 ")?.rtspURL(channel: 3, .small), "rtsp://192.168.1.50:554/Streaming/Channels/302")
+        XCTAssertEqual(NVRAddress("nvr.local:8554")?.rtspPort, 8554)
+        XCTAssertEqual(NVRAddress("http://192.168.1.50:81/doc/page")?.httpPort, 81)
+        XCTAssertEqual(NVRAddress("http://192.168.1.50:81/doc/page")?.rtspPort, 554)
+        for bad in ["", "a b", "me@host", "host:0", "host:x", "a:1:2"] { XCTAssertNil(NVRAddress(bad), bad) }
+    }
+
+    func testChannelNames() {
+        let xml = """
+        <?xml version="1.0"?><InputProxyChannelList xmlns="http://www.hikvision.com/ver20/XMLSchema">
+        <InputProxyChannel><id>2</id><name></name></InputProxyChannel>
+        <InputProxyChannel><id>1</id><name>Front &amp; drive</name><sourceInputPortDescriptor><id>7</id><name>x</name></sourceInputPortDescriptor></InputProxyChannel>
+        </InputProxyChannelList>
+        """
+        XCTAssertEqual(parseChannelList(Data(xml.utf8)).map(\.name), ["Front & drive", "Camera 2"])
+        XCTAssertEqual(parseChannelList(Data("<html>login".utf8)), [])
+    }
+
+    func testWrongPasswordIsTriedOnlyOnce() throws {
+        var client = RTSPClient(url: "rtsp://n/1", user: "u", password: "p")
+        _ = client.start()
+        let refusal = { (n: Int) in Array("RTSP/1.0 401 No\r\nCSeq: \(n)\r\nWWW-Authenticate: Digest realm=\"r\", nonce=\"n\(n)\"\r\n\r\n".utf8) }
+        XCTAssertEqual(try client.receive(refusal(1)).count, 1)
+        XCTAssertThrowsError(try client.receive(refusal(2))) { XCTAssertEqual($0 as? RTSPError, .badLogin) }
+    }
+}
