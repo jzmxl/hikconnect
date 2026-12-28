@@ -77,17 +77,7 @@ final class LiveTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(o.frames.count, 60, path)
             XCTAssertEqual(o.frames.first?.isKeyframe, true)
             if let folder = ProcessInfo.processInfo.environment["DUMP"] {
-                var annexB = Data()
-                for frame in o.frames {
-                    if frame.isKeyframe { for set in frame.format.parameterSets { annexB += [0, 0, 0, 1] + set } }
-                    var i = frame.data.startIndex
-                    while i < frame.data.endIndex {
-                        let size = frame.data[i..<(i + 4)].reduce(0) { $0 << 8 | Int($1) }
-                        annexB += [0, 0, 0, 1] + frame.data[(i + 4)..<(i + 4 + size)]
-                        i += 4 + size
-                    }
-                }
-                try annexB.write(to: URL(fileURLWithPath: folder + (codec == .h264 ? "/out.h264" : "/out.h265")))
+                try annexB(o.frames).write(to: URL(fileURLWithPath: folder + (codec == .h264 ? "/out.h264" : "/out.h265")))
             }
         }
     }

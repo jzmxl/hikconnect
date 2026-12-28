@@ -1,9 +1,9 @@
 # Cameras
 
 A fast, dark iPhone app for watching a Hikvision NVR live. It talks straight to the NVR, not
-through Hikvision's servers.
+through Hikvision's servers. Reolink NVRs in other houses can sit underneath.
 
-It shows live video and plays back what the NVR recorded. Keep Hik-Connect for motion alerts.
+It shows live video and plays back what the Hikvision NVR recorded. Keep Hik-Connect for motion alerts.
 
 ## Get the IPA
 
@@ -24,6 +24,21 @@ The app finds the cameras and their names. Tap one for full screen, swipe sidewa
 camera or tap one in the strip, pinch or double-tap to zoom, and swipe down to close. A green dot
 means live; otherwise the picture is grey and says how old it is. The button at the top switches
 between large and small pictures. Rename, reorder or hide cameras in Settings.
+
+## Add a Reolink NVR
+
+In **Settings → Add a recorder**, choose Reolink and enter:
+
+- its UID, which the Reolink app shows in the NVR's settings under Device Info
+- the NVR's own username and password, not a Reolink account
+
+Nothing has to be installed at the other house. Reolink's servers introduce the phone to the NVR,
+as they do for the Reolink app, and pass the video on if the two can't connect directly. **UID**
+must be on in the NVR's network settings. These cameras are live only for now, with photos and
+recording. If connecting fails, **Copy connection details** says how far it got, without the UID,
+addresses or password.
+
+Reolink doesn't publish how this works, so an update of theirs could break it.
 
 ## Look back
 
@@ -73,3 +88,12 @@ xcodegen      # makes Cameras.xcodeproj, on a Mac
 ```
 
 `ios/fakenvr` imitates an NVR (`go run . -rtsp :8554 -http :8080`, login `admin` / `p@ss/w#rd:1`).
+It also imitates Reolink's servers with recorders behind them, on UDP port 9999. Their UIDs are
+`95270000FAKE0001` to `95270000FAKE0005`, each reached differently (see `reolink.go`).
+
+## Credits
+
+What's known here about Reolink's protocol comes from two MIT-licensed projects:
+[nodelink-js](https://www.npmjs.com/package/@apocaliss92/nodelink-js), copyright (c) 2026
+apocaliss92, and [reolink_aio](https://github.com/starkillerOG/reolink_aio), copyright (c) 2023
+starkillerOG. Their licence is the [MIT licence](https://opensource.org/license/mit).

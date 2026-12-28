@@ -60,8 +60,10 @@ import UIKit
         }
     }
 
-    let channel: Int
+    /// Which camera on the wall this is.
+    let id: Int
     let tape = Tape()
+    private let channel: Int
     private(set) var state = State.off
     private(set) var position = Date.distantPast
     private(set) var hasPicture = false
@@ -91,7 +93,7 @@ import UIKit
     @ObservationIgnored private var watchdog: Timer?
     @ObservationIgnored private let views = NSHashTable<AnyObject>.weakObjects()
 
-    init(channel: Int, login: NVRLogin, web: NVRWeb) { (self.channel, self.login, self.web) = (channel, login, web) }
+    init(id: Int, channel: Int, login: NVRLogin, web: NVRWeb) { (self.id, self.channel, self.login, self.web) = (id, channel, login, web) }
 
     /// The time on the NVR's clock.
     var now: Date { Date.now + clockOffset }

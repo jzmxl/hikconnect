@@ -2,7 +2,7 @@ import Foundation
 
 /// The few things the NVR offers over its web interface. All are optional:
 /// the app works without them.
-final class NVRWeb: NSObject, URLSessionTaskDelegate {
+final class NVRWeb: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let login: NVRLogin
     private var keyframesWork = true
     private lazy var session: URLSession = {

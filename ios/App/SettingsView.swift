@@ -4,7 +4,7 @@ struct SettingsView: View {
     let store: Store
     let lock: Lock
     @Environment(\.dismiss) private var dismiss
-    @State private var confirmsRemoval = false
+    @State private var removing: Site?
     @AppStorage("theme") private var themeID = ""
     @AppStorage("matchesIcon") private var matchesIcon = false
 
@@ -19,18 +19,6 @@ struct SettingsView: View {
                 }
                 .listRowBackground(theme.surface)
                 Section {
-                    ForEach(store.models) { model in
-                        TextField("Name", text: Binding { model.camera.name } set: { store.rename(model, to: $0) })
-                    }
-                    .onMove(perform: store.move)
-                    .onDelete(perform: store.remove)
-                } header: {
-                    Text("Cameras")
-                } footer: {
-                    Text("Tap a name to change it. Use Edit to reorder or hide cameras.")
-                }
-                .listRowBackground(theme.surface)
-                Section {
                     Toggle("Ask for Face ID", isOn: Binding { lock.isOn } set: { on in Task { await lock.turn(on: on) } })
                         .tint(theme.switchTint)
                 } header: {
@@ -39,13 +27,11 @@ struct SettingsView: View {
                     Text("Asks for Face ID, Touch ID or your passcode each time you open the app.")
                 }
                 .listRowBackground(theme.surface)
-                Section("NVR") {
-                    NavigationLink("Change login or find cameras again") {
-                        SetupView(store: store) { dismiss() }
-                            .navigationTitle("NVR login")
-                            .environment(\.theme, theme)
-                    }
-                    Button("Remove NVR from this phone", role: .destructive) { confirmsRemoval = true }
+                ForEach(store.sites) { site in recorder(site) }
+                Section {
+                    NavigationLink("Add a recorder") { setup(nil, title: "Add a recorder") }
+                } footer: {
+                    Text("Another Hikvision NVR, or a Reolink one anywhere.")
                 }
                 .listRowBackground(theme.surface)
             }
@@ -57,11 +43,12 @@ struct SettingsView: View {
                 ToolbarItem(placement: .topBarLeading) { EditButton() }
                 ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
             }
-            .confirmationDialog("Remove the NVR’s address, login and saved pictures from this phone?",
-                                isPresented: $confirmsRemoval, titleVisibility: .visible) {
+            .confirmationDialog("Remove the NVR’s details, login and saved pictures from this phone?",
+                                isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } },
+                                titleVisibility: .visible, presenting: removing) { site in
                 Button("Remove NVR", role: .destructive) {
-                    dismiss()
-                    store.forget()
+                    if store.sites.count == 1 { dismiss() }
+                    store.forget(site)
                 }
             }
         }
@@ -69,6 +56,35 @@ struct SettingsView: View {
         .preferredColorScheme(.dark)
         .onChange(of: themeID) { setIcon() }
         .onChange(of: matchesIcon) { setIcon() }
+    }
+
+    /// One recorder's cameras and login.
+    private func recorder(_ site: Site) -> some View {
+        Section {
+            if store.sites.count > 1 {
+                LabeledContent("Name") {
+                    TextField("Name", text: Binding { site.name } set: { store.rename(site, to: $0) }).multilineTextAlignment(.trailing)
+                }
+            }
+            ForEach(site.models) { model in
+                TextField("Name", text: Binding { model.camera.name } set: { store.rename(model, to: $0) })
+            }
+            .onMove { store.move(in: site, from: $0, to: $1) }
+            .onDelete { store.remove(in: site, at: $0) }
+            NavigationLink("Change login or find cameras again") { setup(site, title: "NVR login") }
+            Button("Remove NVR from this phone", role: .destructive) { removing = site }
+        } header: {
+            Text(store.sites.count > 1 ? site.name : "Cameras")
+        } footer: {
+            Text("Tap a name to change it. Use Edit to reorder or hide cameras.")
+        }
+        .listRowBackground(theme.surface)
+    }
+
+    private func setup(_ site: Site?, title: String) -> some View {
+        SetupView(store: store, site: site) { dismiss() }
+            .navigationTitle(title)
+            .environment(\.theme, theme)
     }
 
     private func setIcon() {

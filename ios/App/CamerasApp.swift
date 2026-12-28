@@ -11,7 +11,7 @@ import SwiftUI
             Group {
                 if lock.isLocked {
                     LockView(lock: lock)
-                } else if store.login == nil {
+                } else if store.sites.isEmpty {
                     SetupView(store: store)
                 } else {
                     GridView(store: store, lock: lock)

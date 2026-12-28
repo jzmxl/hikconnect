@@ -17,18 +17,18 @@ struct GridView: View {
         VStack(spacing: 0) {
             header
             ScrollView {
-                if store.loginRejected { rejected }
-                VStack(spacing: Self.gap) {
-                    ForEach(rows, id: \.first?.id) { row in
-                        HStack(alignment: .top, spacing: Self.gap) {
-                            ForEach(row) { model in
-                                Button { open = model.id } label: { Tile(model: model, isAlone: columns == 1) }
-                                    .buttonStyle(TileStyle())
-                                    .accessibilityIdentifier("camera-\(model.id)")
-                            }
-                            // Keeps the last row's pictures the same size as the rest
-                            ForEach(row.count..<max(columns, row.count), id: \.self) { _ in Color.clear.frame(maxWidth: .infinity, maxHeight: 0) }
+                VStack(spacing: 0) {
+                    ForEach(store.sites) { site in
+                        if store.sites.count > 1 {
+                            Text(site.name).font(.wide(.headline)).lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 16)
+                                .padding(.top, site.id == store.sites.first?.id ? 4 : 24)
+                                .padding(.bottom, 10)
+                                .accessibilityAddTraits(.isHeader)
                         }
+                        note(site)
+                        wall(site.models)
                     }
                 }
             }
@@ -41,6 +41,22 @@ struct GridView: View {
                 .environment(\.theme, theme)
         }
         .sheet(isPresented: $showsSettings) { SettingsView(store: store, lock: lock) }
+    }
+
+    private func wall(_ models: [CameraModel]) -> some View {
+        VStack(spacing: Self.gap) {
+            ForEach(rows(models), id: \.first?.id) { row in
+                HStack(alignment: .top, spacing: Self.gap) {
+                    ForEach(row) { model in
+                        Button { open = model.id } label: { Tile(model: model, isAlone: columns == 1) }
+                            .buttonStyle(TileStyle())
+                            .accessibilityIdentifier("camera-\(model.id)")
+                    }
+                    // Keeps the last row's pictures the same size as the rest
+                    ForEach(row.count..<max(columns, row.count), id: \.self) { _ in Color.clear.frame(maxWidth: .infinity, maxHeight: 0) }
+                }
+            }
+        }
     }
 
     private var header: some View {
@@ -65,18 +81,27 @@ struct GridView: View {
 
     private var headline: String {
         let live = store.models.filter(\.isLive).count, all = store.models.count
-        if store.loginRejected { return "Paused" }
+        if store.sites.allSatisfy(\.loginRejected) { return "Paused" }
         if live == all { return all == 1 ? "Live" : "All \(all) live" }
         return live == 0 ? "Connecting" : "\(live) of \(all) live"
     }
 
-    private var rejected: some View {
-        VStack(spacing: 14) {
-            Text("The NVR no longer accepts the saved login, so the cameras are paused.")
-                .multilineTextAlignment(.center)
-            Button("Update login") { showsSettings = true }.buttonStyle(.bordered)
+    /// Why a whole house is missing, and what to do about it.
+    @ViewBuilder private func note(_ site: Site) -> some View {
+        if site.loginRejected {
+            VStack(spacing: 14) {
+                Text("The NVR no longer accepts the saved login, so \(store.sites.count > 1 ? "these" : "the") cameras are paused.")
+                    .multilineTextAlignment(.center)
+                Button("Update login") { showsSettings = true }.buttonStyle(.bordered)
+            }
+            .padding(24)
+        } else if let problem = site.problem, let details = site.connectionDetails {
+            VStack(spacing: 14) {
+                Text(problem.message).multilineTextAlignment(.center)
+                CopyDetails(details: details).buttonStyle(.bordered)
+            }
+            .padding(24)
         }
-        .padding(24)
     }
 
     private var columns: Int {
@@ -85,8 +110,8 @@ struct GridView: View {
         return (isRoomy ? 2 : 1) + (isLarge ? 0 : 1)
     }
 
-    private var rows: [[CameraModel]] {
-        stride(from: 0, to: store.models.count, by: columns).map { Array(store.models[$0..<min($0 + columns, store.models.count)]) }
+    private func rows(_ models: [CameraModel]) -> [[CameraModel]] {
+        stride(from: 0, to: models.count, by: columns).map { Array(models[$0..<min($0 + columns, models.count)]) }
     }
 }
 

@@ -1,32 +1,6 @@
 import Foundation
 import Network
 
-enum StreamFailure: Error, Equatable {
-    case badLogin, noSuchStream, unsupported, unreachable, localNetworkDenied, refused, lost
-
-    init(_ error: Error) {
-        switch error as? RTSPError {
-        case .badLogin: self = .badLogin
-        case .noSuchStream: self = .noSuchStream
-        case .noVideo: self = .unsupported
-        case .refused: self = .refused
-        default: self = .lost
-        }
-    }
-
-    var message: String {
-        switch self {
-        case .badLogin: "The NVR didn’t accept that username and password."
-        case .noSuchStream: "The NVR has no camera on that channel."
-        case .unsupported: "The camera’s video format isn’t supported. Set it to H.264 or H.265."
-        case .unreachable: "Can’t reach the NVR. Check the address. Away from home, check that your VPN is on."
-        case .localNetworkDenied: "This app isn’t allowed on your network. Turn on Local Network for Cameras in Settings, Privacy & Security."
-        case .refused: "The NVR refused to send video. It may have too many viewers."
-        case .lost: "The connection to the NVR was lost."
-        }
-    }
-}
-
 struct NVRLogin: Equatable {
     var address: NVRAddress
     var user: String
@@ -35,7 +9,7 @@ struct NVRLogin: Equatable {
 
 /// Runs an RTSPClient over the network. Everything happens on `queue`, which is
 /// what makes it safe to share.
-final class StreamConnection: @unchecked Sendable {
+final class StreamConnection: VideoFeed, @unchecked Sendable {
     private let queue: DispatchQueue
     private let connection: NWConnection
     private let onEvent: (RTSPClient.Event) -> Void
@@ -145,4 +119,30 @@ final class StreamConnection: @unchecked Sendable {
             self.scheduleKeepAlive()
         }
     }
+}
+
+/// A Hikvision recorder. Each stream is a connection of its own.
+final class HikvisionSource: VideoSource {
+    let patience = 12.0
+    private let login: NVRLogin
+    private let web: NVRWeb
+
+    init(login: NVRLogin, web: NVRWeb) { (self.login, self.web) = (login, web) }
+
+    func feed(channel: Int, quality: Quality, queue: DispatchQueue,
+              onEvent: @escaping (StreamEvent) -> Void, onEnd: @escaping (StreamFailure) -> Void) -> VideoFeed {
+        StreamConnection(login: login, url: login.address.rtspURL(channel: channel, quality), queue: queue, onEvent: { event in
+            switch event {
+            case .playing: onEvent(.playing)
+            case .frame(let frame): onEvent(.frame(frame))
+            case .found, .send: break
+            }
+        }, onEnd: onEnd)
+    }
+
+    @MainActor func requestKeyframe(channel: Int, quality: Quality) async {
+        await web.requestKeyframe(channel: channel, quality: quality)
+    }
+
+    func close() {}
 }

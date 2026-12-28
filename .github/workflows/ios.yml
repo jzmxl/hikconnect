@@ -23,7 +23,7 @@ jobs:
         run: |
           (cd fakenvr && go build -buildvcs=false -o /tmp/fakenvr .)
           /tmp/fakenvr -rtsp 127.0.0.1:8554 -http 127.0.0.1:8080 &
-          RTSP_TEST=127.0.0.1:8554 swift test
+          RTSP_TEST=127.0.0.1:8554 REOLINK_TEST=127.0.0.1:9999 swift test
 
   app:
     runs-on: macos-26
@@ -82,7 +82,7 @@ jobs:
           mkdir -p shots/photos
           find ~/Library/Developer/CoreSimulator/Devices/"$DEVICE"/data/Media/DCIM -newer Cameras.ipa -type f -exec cp {} shots/photos/ \;
           ls -la shots/photos
-          test "$(find shots/photos -iname '*.mp4' | wc -l)" -eq 4
+          test "$(find shots/photos -iname '*.mp4' | wc -l)" -eq 5
       - uses: actions/upload-artifact@v6
         if: always()
         with: { name: screenshots, path: ios/shots }

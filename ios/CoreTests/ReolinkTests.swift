@@ -1,0 +1,293 @@
+import XCTest
+@testable import Core
+
+final class ReolinkTests: XCTestCase {
+    private func bytes(_ hex: String) -> [UInt8] {
+        let digits = Array(hex.filter { $0 != " " })
+        return stride(from: 0, to: digits.count, by: 2).map { UInt8(String(digits[$0...($0 + 1)]), radix: 16)! }
+    }
+
+    func testEncryptionReferenceValues() { // NIST SP 800-38A, F.3.13
+        let aes = AES128(key: bytes("2b7e151628aed2a6abf7158809cf4f3c")), iv = bytes("000102030405060708090a0b0c0d0e0f")
+        let plain = bytes("6bc1bee22e409f96e93d7e117393172a ae2d8a571e03ac9c9eb76fac45af8e51 30c81c46a35ce411e5fbc1191a0a52ef")
+        let secret = bytes("3b3fd92eb72dad20333449f8e83cfb4a c8a64537a0b3a93fcde3cdad9f1ce58b 26751f67a3cbb140b1808cf187a4f4df")
+        XCTAssertEqual(aes.encrypt(plain, iv: iv), secret)
+        for count in 0...48 { XCTAssertEqual(aes.decrypt(secret.prefix(count), iv: iv), Array(plain.prefix(count))) }
+        XCTAssertEqual(aes.decrypt(([1, 2, 3] + secret)[3...], iv: iv), plain)
+    }
+
+    func testPacketsSurviveTheTrip() {
+        let packets: [ReolinkPacket] = [
+            .hello(tid: 0xffff_fff0, xml: "<P2P><C2D_HB><cid>1</cid></C2D_HB></P2P>"),
+            .ack(connection: -5, upTo: 7, more: [1, 0, 1]), .ack(connection: 1, upTo: ReolinkPacket.nothingYet, more: []),
+            .data(connection: 9, id: 3, [1, 2, 3]),
+        ]
+        for packet in packets {
+            XCTAssertEqual(ReolinkPacket(packet.bytes), packet)
+            for count in 0..<packet.bytes.count { XCTAssertNil(ReolinkPacket(Array(packet.bytes.prefix(count)))) }
+        }
+        XCTAssertEqual(ReolinkPacket.ack(connection: 1, upTo: ReolinkPacket.nothingYet, more: []).bytes[12..<20], [255, 255, 255, 255, 255, 255, 255, 255])
+        XCTAssertEqual(ReolinkPacket.checksum(Array("123456789".utf8)), 0x2dfd_2d88)
+        var damaged = packets[0].bytes
+        damaged[25] ^= 1
+        XCTAssertNil(ReolinkPacket(damaged))
+    }
+
+    func testReadsTags() {
+        let xml = Tags("<?xml?><body><A version=\"1.1\"><id>1</id><n>a &amp;lt; b</n></A><Ab/><A><id> 2 </id></A><A/></body>")
+        XCTAssertEqual(xml.all("A").map { $0.int("id") }, [1, 2])
+        XCTAssertEqual(xml["n"]?.value, "a &lt; b")
+        XCTAssertNil(xml["Ab"])
+        XCTAssertNil(xml["missing"])
+    }
+
+    func testTidiesUIDs() {
+        XCTAssertEqual(ReolinkLogin.uid(from: " 9527 0000-fake0001\n"), "95270000FAKE0001")
+        XCTAssertNil(ReolinkLogin.uid(from: "192.168.1.50"))
+        XCTAssertNil(ReolinkLogin.uid(from: "admin"))
+    }
+
+    // MARK: The way to a recorder
+
+    private let server = NetAddress(host: "s", port: 9999), registrar = NetAddress(host: "g", port: 1)
+    private let relay = NetAddress(host: "r", port: 2), house = NetAddress(host: "h", port: 3)
+
+    private func sent(_ events: [ReolinkRoute.Event]) -> [(NetAddress, ReolinkPacket)] {
+        events.compactMap { if case .send(let b, let to) = $0 { ReolinkPacket(b).map { (to, $0) } } else { nil } }
+    }
+
+    private func hello(_ xml: String, tid: UInt32 = 1) -> [UInt8] { ReolinkPacket.hello(tid: tid, xml: "<P2P>\(xml)</P2P>").bytes }
+
+    /// A route that's been introduced to a recorder, and its connection's id.
+    private func introduced(ways: String) throws -> (ReolinkRoute, Int32) {
+        var route = ReolinkRoute(uid: "U", own: NetAddress(host: "1.1.1.1", port: 5), servers: [[server]])
+        XCTAssertEqual(sent(route.start(now: 0)).map(\.0), [server])
+        let asked = sent(route.receive(hello("<M2C_Q_R><reg><ip>g</ip><port>1</port></reg><relay><ip>r</ip><port>2</port></relay></M2C_Q_R>"), from: server, now: 0.1))
+        guard case .hello(let tid, let xml)? = asked.first?.1 else { throw XCTSkip("nothing asked") }
+        XCTAssertEqual(asked.first?.0, registrar)
+        let cid = try XCTUnwrap(Tags(xml).int("cid"))
+        _ = route.receive(hello("<R2C_C_R><rsp>0</rsp><sid>8</sid>\(ways)</R2C_C_R>", tid: tid), from: registrar, now: 0.2)
+        return (route, Int32(cid))
+    }
+
+    func testWaitsBeforeUsingTheRelay() throws {
+        var (route, cid) = try introduced(ways: "<dev><ip>h</ip><port>3</port></dev><relay><ip>r</ip><port>2</port></relay>")
+        XCTAssertEqual(sent(route.tick(now: 0.8)).map(\.0), [house])
+        XCTAssertEqual(Set(sent(route.tick(now: 1.4)).map(\.0)), [house, relay])
+        // Someone else's confirmation doesn't count
+        XCTAssertTrue(route.receive(hello("<D2C_CFM><sid>9</sid><conn>relay</conn><cid>\(cid)</cid><did>4</did></D2C_CFM>"), from: relay, now: 1.5).isEmpty)
+        XCTAssertEqual(route.receive(hello("<D2C_CFM><sid>8</sid><conn>relay</conn><cid>\(cid)</cid><did>4</did></D2C_CFM>"), from: relay, now: 1.5).first, .open)
+        XCTAssertEqual(route.way, .relay)
+    }
+
+    func testAnswersRecordersThatCallBack() throws {
+        var (route, cid) = try introduced(ways: "<dmap><ip>h</ip><port>9</port></dmap>")
+        let offer = hello("<D2C_T><sid>8</sid><conn>map</conn><cid>\(cid)</cid><did>4</did></D2C_T>", tid: 77)
+        let answer = sent(route.receive(offer, from: house, now: 0.3))
+        guard case .hello(77, let xml)? = answer.first?.1 else { return XCTFail("\(answer)") }
+        XCTAssertNotNil(Tags(xml)["C2D_A"])
+        XCTAssertEqual(answer.first?.0, house)
+        XCTAssertEqual(route.receive(hello("<D2C_CFM><sid>8</sid><conn>map</conn><cid>\(cid)</cid><did>4</did></D2C_CFM>", tid: 77), from: house, now: 0.4).first, .open)
+    }
+
+    func testKeepsBytesInOrder() throws {
+        var (route, cid) = try introduced(ways: "<dev><ip>h</ip><port>3</port></dev>")
+        _ = route.receive(hello("<D2C_CFM><sid>8</sid><cid>\(cid)</cid><did>4</did></D2C_CFM>"), from: house, now: 0.3)
+        func arrive(_ id: UInt32, _ body: [UInt8]) -> [ReolinkRoute.Event] {
+            route.receive(ReolinkPacket.data(connection: cid, id: id, body).bytes, from: house, now: 0.4)
+        }
+        func ack(_ now: Double) -> ReolinkPacket? { sent(route.tick(now: now)).map(\.1).first { if case .ack = $0 { true } else { false } } }
+        XCTAssertEqual(ack(0.45), .ack(connection: 4, upTo: ReolinkPacket.nothingYet, more: []))
+        XCTAssertEqual(arrive(0, [1]), [.bytes([1])])
+        XCTAssertEqual(arrive(2, [3]), [])
+        XCTAssertEqual(arrive(4, [5]), [])
+        XCTAssertEqual(ack(0.5), .ack(connection: 4, upTo: 0, more: [0, 1, 0, 1]))
+        XCTAssertEqual(arrive(1, [2]), [.bytes([2, 3])])
+        XCTAssertEqual(arrive(1, [2]), [], "once is enough")
+
+        // Ours are sent again until they're acknowledged
+        let packets = sent(route.write([UInt8](repeating: 7, count: 3000), now: 1)).map(\.1)
+        XCTAssertEqual(packets.count, 3)
+        _ = route.receive(ReolinkPacket.ack(connection: cid, upTo: 0, more: [0, 1]).bytes, from: house, now: 1.1)
+        let again = sent(route.tick(now: 1.6)).map(\.1).filter { if case .data = $0 { true } else { false } }
+        XCTAssertEqual(again, [packets[1]])
+
+        // Nothing after a missing packet for too long, or silence, is the end
+        _ = arrive(9, [9])
+        _ = route.receive(ReolinkPacket.ack(connection: cid, upTo: 9, more: []).bytes, from: house, now: 6)
+        XCTAssertEqual(route.tick(now: 6.6).last, .failed(.lost))
+    }
+
+    func testSaysHowFarItGot() {
+        var route = ReolinkRoute(uid: "U", own: NetAddress(host: "1.1.1.1", port: 5), servers: [[server]])
+        _ = route.start(now: 0)
+        XCTAssertEqual(route.tick(now: 13), [.failed(.noServers)])
+        route = ReolinkRoute(uid: "U", own: NetAddress(host: "1.1.1.1", port: 5), servers: [[server]])
+        _ = route.start(now: 0)
+        _ = route.receive(hello("<M2C_Q_R><rsp>-1</rsp></M2C_Q_R>"), from: server, now: 1)
+        XCTAssertEqual(route.tick(now: 13), [.failed(.unknownRecorder)])
+        XCTAssertTrue(route.tick(now: 14).isEmpty)
+    }
+
+    // MARK: Video
+
+    private func item(_ magic: UInt32, _ body: [UInt8], h265: Bool = false, extra: [UInt8] = [], time: UInt32) -> [UInt8] {
+        magic.littleEndianBytes + Array((h265 ? "H265" : "H264").utf8) + UInt32(body.count).littleEndianBytes + UInt32(extra.count).littleEndianBytes
+            + time.littleEndianBytes + [0, 0, 0, 0] + extra + body + [UInt8](repeating: 0, count: (8 - body.count % 8) % 8)
+    }
+
+    func testUnpacksVideoHoweverItArrives() {
+        let key: [UInt8] = [0, 0, 0, 1, 0x67, 1, 2, 0, 0, 1, 0x68, 3, 0, 0, 1, 0x65, 9, 9, 9]
+        let about = UInt32(0x3130_3031).littleEndianBytes + UInt32(32).littleEndianBytes + [UInt8](repeating: 0, count: 24)
+        let sound = UInt32(0x6277_3530).littleEndianBytes + [3, 0, 3, 0, 1, 2, 3, 0, 0, 0, 0, 0]
+        let stream = about + item(0x6364_3132, [0, 0, 0, 1, 0x41, 1], time: 0) // before any keyframe
+            + item(0x6364_3032, key, extra: [1, 2, 3, 4], time: 0xffff_ff00) + sound
+            + [UInt8](repeating: 0xab, count: 528) // something unknown
+            + item(0x6364_3132, [0, 0, 0, 1, 0x41, 7, 7], time: 0x0000_8f00)
+        var results: [[Frame]] = []
+        for size in [1, 7, 100, stream.count] {
+            var video = ReolinkVideo()
+            results.append(stride(from: 0, to: stream.count, by: size).flatMap { video.add(Array(stream[$0..<min($0 + size, stream.count)])) })
+        }
+        for result in results { XCTAssertEqual(result, results[0]) }
+        XCTAssertEqual(results[0].map(\.isKeyframe), [true, false])
+        XCTAssertEqual(results[0].first?.data, Data([0, 0, 0, 4, 0x65, 9, 9, 9]))
+        XCTAssertEqual(results[0].first?.format.sps, [0x67, 1, 2])
+        let ticks = results[0][1].time &- results[0][0].time
+        XCTAssertEqual(Double(ticks), Double(0x9000) * 0.09, accuracy: 1, "the clock wrapped round")
+    }
+
+    func testReadsMessagesOfEveryKind() throws {
+        var reader = ReolinkMessage.Reader()
+        let a = ReolinkMessage(command: 3, channel: 2, stream: 1, number: 9, code: 200, header: [1, 2], body: [3])
+        let b = ReolinkMessage(command: 1, code: 0xdc12, kind: ReolinkMessage.greeting)
+        for byte in a.bytes + b.bytes + a.bytes { reader.append([byte]) }
+        XCTAssertEqual(try reader.next(), a)
+        XCTAssertEqual(try reader.next(), b)
+        XCTAssertEqual(try reader.next(), a)
+        XCTAssertNil(try reader.next())
+        reader.append([UInt8](repeating: 1, count: 30))
+        XCTAssertThrowsError(try reader.next())
+    }
+
+    // MARK: All of it together, against fakenvr
+
+    private func hub(_ digit: Int, password: String = "p@ss/w#rd:1") throws -> ReolinkHub {
+        guard let target = ProcessInfo.processInfo.environment["REOLINK_TEST"] else { throw XCTSkip("REOLINK_TEST isn't set") }
+        let parts = target.split(separator: ":")
+        return ReolinkHub(login: ReolinkLogin(uid: "95270000FAKE000\(digit)", user: "admin", password: password),
+                          servers: [[NetAddress(host: String(parts[0]), port: UInt16(parts[1])!)]])
+    }
+
+    private final class Watcher: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _frames: [Frame] = [], _failure: StreamFailure?
+        var feed: VideoFeed?
+        var frames: [Frame] { lock.withLock { _frames } }
+        var failure: StreamFailure? { lock.withLock { _failure } }
+        func add(_ frame: Frame) { lock.withLock { _frames.append(frame) } }
+        func fail(_ failure: StreamFailure) { lock.withLock { _failure = failure } }
+
+        init(_ hub: ReolinkHub, _ channel: Int, _ quality: Quality) {
+            feed = hub.feed(channel: channel, quality: quality, queue: DispatchQueue(label: "watch"),
+                            onEvent: { [weak self] in if case .frame(let frame) = $0 { self?.add(frame) } },
+                            onEnd: { [weak self] in self?.fail($0) })
+            feed?.start()
+        }
+    }
+
+    private func until(_ seconds: Double = 15, _ condition: () -> Bool) async throws {
+        let end = Date.now + seconds
+        while !condition(), Date.now < end { try await Task.sleep(nanoseconds: 20_000_000) }
+    }
+
+    func testPlaysEveryCameraOverEachWay() async throws {
+        for digit in 1...3 {
+            let hub = try hub(digit)
+            let cameras = try await hub.findCameras()
+            XCTAssertEqual(cameras.map(\.name), ["Porch & path", "Drive", "Back garden"])
+            XCTAssertTrue(hub.trace.contains(["(local)", "(map)", "(relay)"][digit - 1]), hub.trace)
+
+            let watchers = [Watcher(hub, 0, .small), Watcher(hub, 0, .full), Watcher(hub, 1, .small), Watcher(hub, 2, .full), Watcher(hub, 2, .small)]
+            try await until { watchers[..<4].allSatisfy { $0.frames.count >= 60 } }
+            for (watcher, codec) in zip(watchers, [Codec.h264, .h264, .h265, .h265]) {
+                let frames = watcher.frames
+                XCTAssertGreaterThanOrEqual(frames.count, 60)
+                XCTAssertNil(watcher.failure)
+                XCTAssertEqual(frames.first?.isKeyframe, true)
+                XCTAssertEqual(frames.first?.format.codec, codec)
+                // Every single one, in order, despite the losses
+                for (a, b) in zip(frames, frames.dropFirst()) { XCTAssertEqual(Double(b.time &- a.time), 3600, accuracy: 1) }
+                if digit == 1, let folder = ProcessInfo.processInfo.environment["DUMP"], let i = watchers.firstIndex(where: { $0 === watcher }) {
+                    try annexB(frames).write(to: URL(fileURLWithPath: "\(folder)/reolink\(i).\(codec)"))
+                }
+            }
+            XCTAssertEqual(watchers[4].failure, .noSuchStream)
+
+            // Stopping one leaves the rest alone
+            watchers[0].feed?.stop()
+            try await Task.sleep(nanoseconds: 200_000_000)
+            let (stopped, going) = (watchers[0].frames.count, watchers[1].frames.count)
+            try await Task.sleep(nanoseconds: 500_000_000)
+            XCTAssertEqual(watchers[0].frames.count, stopped)
+            XCTAssertGreaterThan(watchers[1].frames.count, going + 5)
+            watchers.forEach { $0.feed?.stop() }
+            hub.close()
+        }
+    }
+
+    func testComesBackAfterClosing() async throws {
+        let hub = try hub(1)
+        for _ in 0..<2 {
+            let watcher = Watcher(hub, 1, .full)
+            try await until { watcher.frames.count > 5 }
+            XCTAssertGreaterThan(watcher.frames.count, 5)
+            watcher.feed?.stop()
+            hub.close()
+        }
+    }
+
+    func testStaysConnected() async throws {
+        let hub = try hub(3), watcher = Watcher(hub, 1, .small)
+        try await until { watcher.frames.count > 5 }
+        let before = watcher.frames.count
+        try await Task.sleep(nanoseconds: 9_000_000_000) // longer than it takes to be hung up on
+        XCTAssertNil(watcher.failure)
+        XCTAssertGreaterThan(watcher.frames.count, before + 200)
+        watcher.feed?.stop()
+        hub.close()
+    }
+
+    func testCountsTheCamerasOfARecorderThatWontSay() async throws {
+        let cameras = try await hub(5).findCameras()
+        XCTAssertEqual(cameras, [Camera(channel: 0, name: "Camera 1")])
+    }
+
+    func testReportsWhatWentWrong() async throws {
+        for (digit, password, expected) in [(1, "wrong", StreamFailure.badLogin), (9, "x", .unknownRecorder), (4, "x", .recorderSilent)] {
+            let hub = try hub(digit, password: password)
+            for _ in 0..<(expected == .badLogin ? 2 : 1) {
+                do {
+                    _ = try await hub.findCameras()
+                    XCTFail("connected")
+                } catch { XCTAssertEqual(error as? StreamFailure, expected) }
+            }
+            XCTAssertFalse(hub.trace.contains("FAKE"), "nothing private in here: \(hub.trace)")
+            XCTAssertFalse(hub.trace.contains("127.0"), hub.trace)
+        }
+    }
+}
+
+func annexB(_ frames: [Frame]) -> Data {
+    var out = Data()
+    for frame in frames {
+        if frame.isKeyframe { for set in frame.format.parameterSets { out += [0, 0, 0, 1] + set } }
+        var i = frame.data.startIndex
+        while i < frame.data.endIndex {
+            let size = frame.data[i..<(i + 4)].reduce(0) { $0 << 8 | Int($1) }
+            out += [0, 0, 0, 1] + frame.data[(i + 4)..<(i + 4 + size)]
+            i += 4 + size
+        }
+    }
+    return out
+}

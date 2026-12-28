@@ -26,8 +26,8 @@ let log = Logger(subsystem: "app.cameras.viewer", category: "stream")
     private final class Attempt: @unchecked Sendable {
         let queue = DispatchQueue(label: "stream", qos: .userInteractive)
         let decoder = Decoder()
-        var connection: StreamConnection?
-        func stop() { queue.async { self.connection?.stop() } }
+        var feed: VideoFeed?
+        func stop() { queue.async { self.feed?.stop() } }
     }
 
     private(set) var state = State.idle
@@ -35,11 +35,12 @@ let log = Logger(subsystem: "app.cameras.viewer", category: "stream")
     @ObservationIgnored var onStateChange: () -> Void = {}
     @ObservationIgnored var onFailure: (StreamFailure) -> Void = { _ in }
 
-    let channel: Int
+    /// Which camera on the wall this is.
+    let id: Int
     let tape = Tape()
+    private let channel: Int
     private(set) var quality: Quality
-    private let login: NVRLogin
-    private let web: NVRWeb
+    private let source: VideoSource
     @ObservationIgnored private var attempt: Attempt?
     @ObservationIgnored private var failures = 0
     @ObservationIgnored private var startedAt = Date.now
@@ -47,10 +48,10 @@ let log = Logger(subsystem: "app.cameras.viewer", category: "stream")
     @ObservationIgnored private var watchdog: Timer?
     @ObservationIgnored private let views = NSHashTable<AnyObject>.weakObjects()
 
-    private static let stallAfter = 3.0, reconnectAfter = 8.0, firstPictureWithin = 12.0
+    private static let stallAfter = 3.0, reconnectAfter = 8.0
 
-    init(channel: Int, quality: Quality, login: NVRLogin, web: NVRWeb) {
-        (self.channel, self.quality, self.login, self.web) = (channel, quality, login, web)
+    init(id: Int, channel: Int, quality: Quality, source: VideoSource) {
+        (self.id, self.channel, self.quality, self.source) = (id, channel, quality, source)
     }
 
     func start() {
@@ -98,8 +99,8 @@ let log = Logger(subsystem: "app.cameras.viewer", category: "stream")
                 action(self)
             }
         }
-        let connection = StreamConnection(
-            login: login, url: login.address.rtspURL(channel: channel, quality), queue: attempt.queue,
+        let feed = source.feed(
+            channel: channel, quality: quality, queue: attempt.queue,
             onEvent: { [decoder = attempt.decoder, tape] event in
                 switch event {
                 case .playing: onMain { $0.askForKeyframe() }
@@ -108,16 +109,15 @@ let log = Logger(subsystem: "app.cameras.viewer", category: "stream")
                         tape.add(frame)
                         onMain { $0.arrived(picture) }
                     }
-                case .found, .send: break
                 }
             },
             onEnd: { failure in onMain { $0.failed(failure) } })
-        attempt.connection = connection
-        attempt.queue.async { connection.start() }
+        attempt.feed = feed
+        attempt.queue.async { feed.start() }
     }
 
     private func askForKeyframe() {
-        Task { await web.requestKeyframe(channel: channel, quality: quality) }
+        Task { await source.requestKeyframe(channel: channel, quality: quality) }
     }
 
     private func arrived(_ picture: CVPixelBuffer) {
@@ -126,7 +126,7 @@ let log = Logger(subsystem: "app.cameras.viewer", category: "stream")
         for case let view as PictureView in views.allObjects { view.show(picture) }
         if state != .live {
             if state == .connecting {
-                log.notice("channel \(self.channel) quality \(self.quality.rawValue): first picture after \(Int(Date.now.timeIntervalSince(self.startedAt) * 1000)) ms")
+                log.notice("camera \(self.id) quality \(self.quality.rawValue): first picture after \(Int(Date.now.timeIntervalSince(self.startedAt) * 1000)) ms")
             }
             failures = 0
             set(.live)
@@ -137,13 +137,14 @@ let log = Logger(subsystem: "app.cameras.viewer", category: "stream")
         let quiet = Date.now.timeIntervalSince(lastPictureAt)
         switch state {
         case .live where quiet > Self.stallAfter: set(.stalled)
-        case .stalled where quiet > Self.reconnectAfter, .connecting where quiet > Self.firstPictureWithin: failed(.lost)
+        case .stalled where quiet > Self.reconnectAfter, .connecting where quiet > source.patience,
+             .waiting where attempt != nil && quiet > source.patience: failed(.lost)
         default: break
         }
     }
 
     private func failed(_ failure: StreamFailure) {
-        log.notice("channel \(self.channel) quality \(self.quality.rawValue): \(String(describing: failure))")
+        log.notice("camera \(self.id) quality \(self.quality.rawValue): \(String(describing: failure))")
         attempt?.stop()
         attempt = nil
         if failure == .noSuchStream, quality == .small {

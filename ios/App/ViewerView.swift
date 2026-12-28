@@ -16,14 +16,15 @@ struct ViewerView: View {
     @Environment(\.scenePhase) private var phase
 
     private var current: CameraModel? { store.models.first { $0.id == selection } }
+    private var site: Site? { current.flatMap(store.site) }
 
     var body: some View {
         ZStack {
             theme.background.ignoresSafeArea()
             TabView(selection: $selection) {
                 ForEach(store.models) { model in
-                    ZoomableCamera(model: model, full: full?.channel == model.id ? full : nil,
-                                   playback: playback?.channel == model.id ? playback : nil,
+                    ZoomableCamera(model: model, full: full?.id == model.id ? full : nil,
+                                   playback: playback?.id == model.id ? playback : nil,
                                    isCurrent: model.id == selection,
                                    onTap: { withAnimation(.easeOut(duration: 0.15)) { showsBar.toggle() } },
                                    onClose: onClose)
@@ -41,16 +42,21 @@ struct ViewerView: View {
                 if let startedAt = store.recorder.startedAt { RecordingTime(startedAt: startedAt).padding(.top, 8) }
                 Spacer()
                 RecorderMessage(recorder: store.recorder).padding(.bottom, 12)
-                if showsBar, let playback {
+                if showsBar {
                     if height != .compact, store.models.count > 1 {
                         // Live pictures don't belong next to old ones.
+                        let isLookingBack = playback?.isActive == true
                         CameraStrip(models: store.models, selection: $selection)
-                            .opacity(playback.isActive ? 0 : 1)
-                            .allowsHitTesting(!playback.isActive)
-                            .accessibilityHidden(playback.isActive)
+                            .opacity(isLookingBack ? 0 : 1)
+                            .allowsHitTesting(!isLookingBack)
+                            .accessibilityHidden(isLookingBack)
                     }
-                    ControlBar(playback: playback, recorder: store.recorder, canCapture: canCapture,
-                               onMove: moved, onLive: goLive, onPhoto: takePhoto, onRecord: record)
+                    if let playback {
+                        ControlBar(playback: playback, recorder: store.recorder, canCapture: canCapture,
+                                   onMove: moved, onLive: goLive, onPhoto: takePhoto, onRecord: record)
+                    } else {
+                        LiveBar(recorder: store.recorder, canCapture: canCapture, onPhoto: takePhoto, onRecord: record)
+                    }
                 }
             }
         }
@@ -106,12 +112,12 @@ struct ViewerView: View {
         playback?.stop()
         full?.stop()
         full = nil
-        playback = current.flatMap(store.playback)
+        playback = current.flatMap { site?.playback(for: $0) }
         playback?.onCaughtUp = goLive
-        guard !store.loginRejected else { return }
+        guard site?.loginRejected == false else { return }
         if let playback { Task { await playback.prepare() } }
-        if let time {
-            playback?.play(from: time)
+        if let time, let playback {
+            playback.play(from: time)
         } else {
             sharpen()
         }
@@ -119,8 +125,8 @@ struct ViewerView: View {
 
     private func sharpen() {
         full?.stop()
-        full = current.flatMap(store.fullStream)
-        if !store.loginRejected { full?.start() }
+        full = current.flatMap { site?.fullStream(for: $0) }
+        if site?.loginRejected == false { full?.start() }
     }
 
     /// The time being shown is about to change, which ends any recording.
@@ -290,6 +296,57 @@ struct RecorderMessage: View {
     }
 }
 
+private struct BarButton: View {
+    let symbol: String
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { Image(systemName: symbol).font(.title2).frame(width: 48, height: 44) }
+            .accessibilityLabel(label)
+    }
+}
+
+private struct RecordButton: View {
+    let isRecording: Bool
+    let canCapture: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Circle().strokeBorder(.white, lineWidth: 2.5).frame(width: 34, height: 34)
+                RoundedRectangle(cornerRadius: isRecording ? 3 : 12)
+                    .fill(.red)
+                    .frame(width: isRecording ? 14 : 24, height: isRecording ? 14 : 24)
+            }
+            .frame(width: 48, height: 44)
+            .opacity(canCapture || isRecording ? 1 : 0.35)
+        }
+        .disabled(!canCapture && !isRecording)
+        .accessibilityLabel(isRecording ? "Stop recording" : "Record")
+    }
+}
+
+/// For a camera that can't be looked back through.
+private struct LiveBar: View {
+    let recorder: Recorder
+    let canCapture: Bool
+    let onPhoto: () -> Void
+    let onRecord: () -> Void
+
+    var body: some View {
+        HStack {
+            BarButton(symbol: "camera", label: "Take photo", action: onPhoto).disabled(!canCapture)
+            Spacer()
+            RecordButton(isRecording: recorder.isRecording, canCapture: canCapture, action: onRecord)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(Shade(from: .bottom))
+    }
+}
+
 /// Photo, playback and record buttons over the timeline, with the day and a way
 /// back to live.
 private struct ControlBar: View {
@@ -342,38 +399,22 @@ private struct ControlBar: View {
     }
 
     @ViewBuilder private var buttons: some View {
-        button("camera", "Take photo", action: onPhoto).disabled(!canCapture)
+        BarButton(symbol: "camera", label: "Take photo", action: onPhoto).disabled(!canCapture)
         if height != .compact { Spacer() }
         if playback.isActive {
             let isPaused = ![.loading, .playing].contains(playback.state)
-            button("gobackward.10", "Back 10 seconds") { go(to: playback.position - 10) }
-            button(isPaused ? "play.fill" : "pause.fill", isPaused ? "Play" : "Pause") {
+            BarButton(symbol: "gobackward.10", label: "Back 10 seconds") { go(to: playback.position - 10) }
+            BarButton(symbol: isPaused ? "play.fill" : "pause.fill", label: isPaused ? "Play" : "Pause") {
                 if isPaused { return playback.resume() }
                 recorder.stop()
                 playback.pause()
             }
-            button("goforward.10", "Forward 10 seconds") { go(to: playback.position + 10) }
+            BarButton(symbol: "goforward.10", label: "Forward 10 seconds") { go(to: playback.position + 10) }
         } else {
-            button("gobackward.30", "Replay the last 30 seconds") { go(to: playback.now - 30) }
+            BarButton(symbol: "gobackward.30", label: "Replay the last 30 seconds") { go(to: playback.now - 30) }
         }
         if height != .compact { Spacer() }
-        Button(action: onRecord) {
-            ZStack {
-                Circle().strokeBorder(.white, lineWidth: 2.5).frame(width: 34, height: 34)
-                RoundedRectangle(cornerRadius: recorder.isRecording ? 3 : 12)
-                    .fill(.red)
-                    .frame(width: recorder.isRecording ? 14 : 24, height: recorder.isRecording ? 14 : 24)
-            }
-            .frame(width: 48, height: 44)
-            .opacity(canCapture || recorder.isRecording ? 1 : 0.35)
-        }
-        .disabled(!canCapture && !recorder.isRecording)
-        .accessibilityLabel(recorder.isRecording ? "Stop recording" : "Record")
-    }
-
-    private func button(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: symbol).font(.title2).frame(width: 48, height: 44) }
-            .accessibilityLabel(label)
+        RecordButton(isRecording: recorder.isRecording, canCapture: canCapture, action: onRecord)
     }
 
     private var day: some View {

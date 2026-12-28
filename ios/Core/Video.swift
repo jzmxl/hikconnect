@@ -3,14 +3,14 @@ import Foundation
 enum Codec: Equatable {
     case h264, h265
 
-    func type(of nal: [UInt8]) -> Int {
+    func type<C: Collection>(of nal: C) -> Int where C.Element == UInt8 {
         guard let first = nal.first else { return -1 }
         return self == .h264 ? Int(first & 0x1f) : Int(first >> 1 & 0x3f)
     }
 
     enum Kind { case keyframe, picture, vps, sps, pps, other }
 
-    func kind(of nal: [UInt8]) -> Kind {
+    func kind<C: Collection>(of nal: C) -> Kind where C.Element == UInt8 {
         switch (self, type(of: nal)) {
         case (.h264, 5), (.h265, 16...21): .keyframe
         case (.h264, 1...4), (.h265, 0...9): .picture
@@ -44,14 +44,14 @@ struct Frame: Equatable {
 
 /// Rebuilds pictures from RTP packets (RFC 6184 for H.264, RFC 7798 for H.265).
 struct FrameAssembler {
-    private(set) var format: VideoFormat
+    private var builder: FrameBuilder
     private var nals: [[UInt8]] = []
     private var fragment: [UInt8]?
     private var timestamp: UInt32?
     private var lastSequence: UInt16?
-    private var started = false // a decoder can only begin at a keyframe
+    var format: VideoFormat { builder.format }
 
-    init(format: VideoFormat) { self.format = format }
+    init(format: VideoFormat) { builder = FrameBuilder(format: format) }
 
     /// Usually returns nothing or one frame. Returns two when a packet both
     /// reveals that the last picture ended and completes one itself.
@@ -120,22 +120,35 @@ struct FrameAssembler {
 
     private mutating func finish() -> [Frame] {
         defer { nals = [] }
+        return builder.build(nals, time: timestamp ?? 0).map { [$0] } ?? []
+    }
+}
+
+/// Makes frames of a picture's parts, keeping the decoder's settings up to date.
+struct FrameBuilder {
+    private(set) var format: VideoFormat
+    private var started = false // a decoder can only begin at a keyframe
+
+    init(format: VideoFormat) { self.format = format }
+
+    mutating func build<S: Sequence>(_ nals: S, time: UInt32) -> Frame? where S.Element: RandomAccessCollection, S.Element.Element == UInt8, S.Element.Index == Int {
         var data = Data()
         var isKeyframe = false
         for nal in nals {
-            switch format.codec.kind(of: nal) {
-            case .vps: format.vps = nal
-            case .sps: format.sps = nal
-            case .pps: format.pps = nal
+            let kind = format.codec.kind(of: nal)
+            switch kind {
+            case .vps: format.vps = Array(nal)
+            case .sps: format.sps = Array(nal)
+            case .pps: format.pps = Array(nal)
             case .other: break
             case .keyframe, .picture:
-                if format.codec.kind(of: nal) == .keyframe { isKeyframe = true }
+                if kind == .keyframe { isKeyframe = true }
                 withUnsafeBytes(of: UInt32(nal.count).bigEndian) { data.append(contentsOf: $0) }
                 data.append(contentsOf: nal)
             }
         }
-        guard !data.isEmpty, format.isComplete, started || isKeyframe else { return [] }
+        guard !data.isEmpty, format.isComplete, started || isKeyframe else { return nil }
         started = true
-        return [Frame(format: format, isKeyframe: isKeyframe, data: data, time: timestamp ?? 0)]
+        return Frame(format: format, isKeyframe: isKeyframe, data: data, time: time)
     }
 }

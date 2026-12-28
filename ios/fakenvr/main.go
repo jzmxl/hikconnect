@@ -131,6 +131,12 @@ func (s *stream) run() {
 	}
 }
 
+func (s *stream) isFrozen() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.frozen
+}
+
 // ---- RTSP
 
 func h(s string) string { sum := md5.Sum([]byte(s)); return hex.EncodeToString(sum[:]) }
@@ -497,7 +503,10 @@ func main() {
 	http.HandleFunc("/test/stats", func(w http.ResponseWriter, _ *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
-		fmt.Fprintf(w, `{"wrong":%d,"accepted":%d,"keyframes":%d,"played":"%s","face":%t,"clock":"%s"}`, wrong, accepted, keyframe, played, face, clock().Format(compact))
+		reolinkMu.Lock()
+		defer reolinkMu.Unlock()
+		fmt.Fprintf(w, `{"wrong":%d,"accepted":%d,"keyframes":%d,"played":"%s","face":%t,"clock":"%s","reolink":{"wrong":%d,"logins":%d,"live":%d}}`,
+			wrong, accepted, keyframe, played, face, clock().Format(compact), reolinkWrong, reolinkLogins, reolinkLive)
 	})
 	http.HandleFunc("/test/unlock", func(http.ResponseWriter, *http.Request) {
 		mu.Lock()
@@ -505,6 +514,7 @@ func main() {
 		mu.Unlock()
 	})
 	go func() { log.Fatal(http.ListenAndServe(*web, nil)) }()
+	serveReolink(streams)
 
 	ln, err := net.Listen("tcp", *rtsp)
 	if err != nil {

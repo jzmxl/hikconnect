@@ -223,3 +223,25 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(pacer.elapsed, 0.16, accuracy: 0.001)
     }
 }
+
+final class SavedSitesTests: XCTestCase {
+    func testReadsWhatTheFirstVersionsSaved() throws {
+        let old = Data(#"{"address":{"host":"10.0.0.2","rtspPort":554,"httpPort":80},"user":"admin","cameras":[{"channel":2,"name":"Garden","aspect":1.5},{"channel":1,"name":"Drive"}],"loginRejected":true}"#.utf8)
+        let sites = SavedSite.read(nil, orOld: old)
+        XCTAssertEqual(sites.count, 1)
+        XCTAssertEqual(sites[0].id, 0)
+        XCTAssertEqual(sites[0].address, NVRAddress("10.0.0.2"))
+        XCTAssertEqual(sites[0].cameras.map(\.name), ["Garden", "Drive"])
+        XCTAssertTrue(sites[0].loginRejected)
+        var both = sites
+        both.append(SavedSite(id: 1, name: "Parents", uid: "ABC", user: "admin", cameras: []))
+        XCTAssertEqual(SavedSite.read(try JSONEncoder().encode(both), orOld: old), both)
+        XCTAssertEqual(SavedSite.read(nil, orOld: nil), [])
+    }
+
+    func testKeepsNamesAndOrder() {
+        let old = [Camera(channel: 3, name: "Mine", aspect: 2), Camera(channel: 1, name: "Gone")]
+        let merged = merge([Camera(channel: 0, name: "New"), Camera(channel: 3, name: "CH4")], into: old)
+        XCTAssertEqual(merged, [Camera(channel: 3, name: "Mine", aspect: 2), Camera(channel: 0, name: "New")])
+    }
+}

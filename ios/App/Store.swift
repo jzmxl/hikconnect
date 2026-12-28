@@ -14,11 +14,14 @@ import UIKit
     var aspect: Double { camera.aspect ?? 16 / 9 }
     var isLive: Bool { stream.state == .live }
 
-    init(_ camera: Camera, login: NVRLogin, web: NVRWeb) {
-        id = camera.channel
+    /// Set for recorders whose small pictures are the camera's true shape.
+    @ObservationIgnored var onShape: (() -> Void)?
+
+    init(id: Int, _ camera: Camera, source: VideoSource) {
+        self.id = id
         self.camera = camera
-        stream = CameraStream(channel: camera.channel, quality: .small, login: login, web: web)
-        (still, stillTakenAt) = Stills.load(channel: camera.channel)
+        stream = CameraStream(id: id, channel: camera.channel, quality: .small, source: source)
+        (still, stillTakenAt) = Stills.load(id)
         stream.onStateChange = { [weak self] in self?.streamChanged() }
     }
 
@@ -29,12 +32,20 @@ import UIKit
         return "Connecting"
     }
 
+    func learnShape(from picture: CVPixelBuffer) {
+        camera.aspect = Double(CVPixelBufferGetWidth(picture)) / Double(CVPixelBufferGetHeight(picture))
+    }
+
     /// When live video ends, its last picture becomes the still.
     private func streamChanged() {
+        if isLive, camera.aspect == nil, let onShape, let picture = stream.picture {
+            learnShape(from: picture)
+            onShape()
+        }
         if wasLive, !isLive, let picture = stream.picture, let image = Stills.image(from: picture) {
             still = image
             stillTakenAt = .now
-            Stills.save(image, channel: id)
+            Stills.save(image, id)
         }
         wasLive = isLive
     }
@@ -55,11 +66,11 @@ enum Stills {
     private static let folder = URL.cachesDirectory.appending(path: "stills")
     private static let context = CIContext()
 
-    private static func file(_ channel: Int) -> URL { folder.appending(path: "\(channel).jpg") }
+    private static func file(_ id: Int) -> URL { folder.appending(path: "\(id).jpg") }
 
-    static func load(channel: Int) -> (UIImage?, Date?) {
-        guard let image = UIImage(contentsOfFile: file(channel).path(percentEncoded: false)) else { return (nil, nil) }
-        let attributes = try? FileManager.default.attributesOfItem(atPath: file(channel).path(percentEncoded: false))
+    static func load(_ id: Int) -> (UIImage?, Date?) {
+        guard let image = UIImage(contentsOfFile: file(id).path(percentEncoded: false)) else { return (nil, nil) }
+        let attributes = try? FileManager.default.attributesOfItem(atPath: file(id).path(percentEncoded: false))
         return (image, attributes?[.modificationDate] as? Date)
     }
 
@@ -68,43 +79,187 @@ enum Stills {
         return context.createCGImage(image, from: image.extent).map { UIImage(cgImage: $0) }
     }
 
-    static func save(_ image: UIImage, channel: Int) {
+    static func save(_ image: UIImage, _ id: Int) {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try? image.jpegData(compressionQuality: 0.8)?.write(to: file(channel), options: .atomic)
+        try? image.jpegData(compressionQuality: 0.8)?.write(to: file(id), options: .atomic)
     }
 
-    static func removeAll() { try? FileManager.default.removeItem(at: folder) }
+    static func remove(_ id: Int) { try? FileManager.default.removeItem(at: file(id)) }
 }
 
-/// Holds the NVR's details and the running cameras.
-@MainActor @Observable final class Store {
-    private struct Saved: Codable {
-        var address: NVRAddress
-        var user: String
-        var cameras: [Camera]
-        var loginRejected = false
+/// One recorder: its login and its running cameras.
+@MainActor @Observable final class Site: Identifiable {
+    enum Login: Equatable {
+        case hikvision(NVRLogin), reolink(ReolinkLogin)
+
+        var user: String {
+            switch self {
+            case .hikvision(let login): login.user
+            case .reolink(let login): login.user
+            }
+        }
+
+        var password: String {
+            switch self {
+            case .hikvision(let login): login.password
+            case .reolink(let login): login.password
+            }
+        }
+
+        func isSameRecorder(as other: Login) -> Bool {
+            switch (self, other) {
+            case (.hikvision(let a), .hikvision(let b)): a.address == b.address
+            case (.reolink(let a), .reolink(let b)): a.uid == b.uid
+            default: false
+            }
+        }
     }
 
-    private(set) var login: NVRLogin?
-    private(set) var models: [CameraModel] = []
-    /// The NVR turned our login down. Nothing connects until it's re-entered,
-    /// because repeated wrong logins make the NVR lock the phone out.
-    private(set) var loginRejected = false
+    let id: Int
+    var name: String
+    let login: Login
+    fileprivate(set) var models: [CameraModel] = []
+    /// It turned our login down. Nothing connects until it's re-entered, because
+    /// repeated wrong logins make recorders lock the phone out.
+    fileprivate(set) var loginRejected: Bool
+    @ObservationIgnored fileprivate var onChange: () -> Void = {}
+    @ObservationIgnored private let source: VideoSource
+    @ObservationIgnored private let web: NVRWeb?
+
+    /// Why nothing at all is showing, if that's settled.
+    var problem: StreamFailure? {
+        guard !loginRejected, case .waiting(let failure)? = models.first?.stream.state,
+              models.allSatisfy({ if case .waiting = $0.stream.state { true } else { false } }) else { return nil }
+        return failure
+    }
+
+    /// What happened while connecting, for working out what went wrong.
+    var connectionDetails: String? { (source as? ReolinkHub)?.trace }
+
+    fileprivate init(id: Int, name: String, login: Login, cameras: [Camera], loginRejected: Bool = false, hub: ReolinkHub? = nil) {
+        (self.id, self.name, self.login, self.loginRejected) = (id, name, login, loginRejected)
+        switch login {
+        case .hikvision(let login):
+            let web = NVRWeb(login: login)
+            (self.web, source) = (web, HikvisionSource(login: login, web: web))
+        case .reolink(let login):
+            (web, source) = (nil, hub ?? Site.hub(login))
+        }
+        models = cameras.map { camera in
+            // Unique among all the recorders' cameras
+            let model = CameraModel(id: id * 1000 + camera.channel, camera, source: source)
+            model.stream.onFailure = { [weak self] in self?.failed($0) }
+            if web == nil { model.onShape = { [weak self] in self?.onChange() } }
+            return model
+        }
+    }
+
+    /// Tests have servers of their own.
+    fileprivate static func hub(_ login: ReolinkLogin) -> ReolinkHub {
+        let server = ProcessInfo.processInfo.environment["REOLINK_SERVER"].map { [[NetAddress(host: $0, port: 9999)]] }
+        return ReolinkHub(login: login, servers: server)
+    }
+
+    func fullStream(for model: CameraModel) -> CameraStream {
+        let stream = CameraStream(id: model.id, channel: model.camera.channel, quality: .full, source: source)
+        stream.onStateChange = { [weak self, weak model, weak stream] in
+            guard let self, let model, let picture = stream?.picture, model.camera.aspect == nil else { return }
+            model.learnShape(from: picture)
+            self.onChange()
+        }
+        stream.onFailure = { [weak self] in self?.failed($0) }
+        return stream
+    }
+
+    /// Only Hikvision recorders can be looked back through, for now.
+    func playback(for model: CameraModel) -> Playback? {
+        guard case .hikvision(let login) = login, let web else { return nil }
+        let playback = Playback(id: model.id, channel: model.camera.channel, login: login, web: web)
+        playback.onFailure = { [weak self] in self?.failed($0) }
+        return playback
+    }
+
+    func start() {
+        guard !loginRejected else { return }
+        for model in models { model.stream.start() }
+    }
+
+    func stop() {
+        for model in models { model.stream.stop() }
+        source.close()
+    }
+
+    /// Stops for good.
+    fileprivate func end() {
+        stop()
+        web?.close()
+    }
+
+    private func failed(_ failure: StreamFailure) {
+        guard failure == .badLogin, !loginRejected else { return }
+        loginRejected = true
+        stop()
+        onChange()
+    }
+}
+
+/// Holds every recorder.
+@MainActor @Observable final class Store {
+    private(set) var sites: [Site] = []
+    var models: [CameraModel] { sites.flatMap(\.models) }
     let recorder = Recorder()
-    @ObservationIgnored private var web: NVRWeb?
     @ObservationIgnored private var isActive = false
-    private static let key = "nvr"
+    /// What happened during the last attempt to add a recorder, if it failed.
+    @ObservationIgnored private(set) var failureDetails: String?
+    private static let key = "sites", oldKey = "nvr"
 
     init() {
-        guard let data = UserDefaults.standard.data(forKey: Self.key),
-              let saved = try? JSONDecoder().decode(Saved.self, from: data),
-              let password = Keychain.password else { return }
-        loginRejected = saved.loginRejected
-        open(NVRLogin(address: saved.address, user: saved.user, password: password), cameras: saved.cameras)
+        let defaults = UserDefaults.standard
+        for saved in SavedSite.read(defaults.data(forKey: Self.key), orOld: defaults.data(forKey: Self.oldKey)) {
+            // Passwords stay behind when a phone is replaced.
+            let password = Keychain.password(for: saved.id)
+            let login: Site.Login
+            if let address = saved.address {
+                login = .hikvision(NVRLogin(address: address, user: saved.user, password: password ?? ""))
+            } else if let uid = saved.uid {
+                login = .reolink(ReolinkLogin(uid: uid, user: saved.user, password: password ?? ""))
+            } else { continue }
+            sites.append(watched(Site(id: saved.id, name: saved.name, login: login, cameras: saved.cameras,
+                                      loginRejected: saved.loginRejected || password == nil)))
+        }
     }
 
-    /// Checks the login, then finds the cameras.
-    func connect(_ login: NVRLogin) async throws {
+    func site(of model: CameraModel) -> Site? { sites.first { $0.models.contains { $0 === model } } }
+
+    /// Checks the login, then finds the cameras. Replaces `old`, or whatever
+    /// had the same recorder.
+    func connect(_ login: Site.Login, name: String, replacing old: Site? = nil) async throws {
+        let found: [Camera]
+        var hub: ReolinkHub?
+        failureDetails = nil
+        switch login {
+        case .hikvision(let login): found = try await cameras(login)
+        case .reolink(let login):
+            let new = Site.hub(login)
+            do { found = try await new.findCameras() } catch {
+                failureDetails = new.trace
+                throw error
+            }
+            hub = new
+        }
+        let old = old ?? sites.first { $0.login.isSameRecorder(as: login) }
+        let id = old?.id ?? (sites.map(\.id).max() ?? -1) + 1
+        // Keep the names and order from before if it's the same recorder.
+        let before = old.map { $0.login.isSameRecorder(as: login) ? $0.models.map(\.camera) : [] } ?? []
+        old?.end()
+        let site = watched(Site(id: id, name: name, login: login, cameras: merge(found, into: before), hub: hub))
+        if let i = sites.firstIndex(where: { $0.id == id }) { sites[i] = site } else { sites.append(site) }
+        Keychain.set(login.password, for: id)
+        save()
+        if isActive { site.start() }
+    }
+
+    private func cameras(_ login: NVRLogin) async throws -> [Camera] {
         var found: [Int: Camera] = [:]
         // One attempt first, so a wrong password counts once with the NVR.
         do {
@@ -127,42 +282,25 @@ enum Stills {
         // Without a list of names, channel 1 may still be a guess worth keeping.
         if !listed.isEmpty { found = found.filter { id, _ in listed.contains { $0.channel == id } } }
         guard !found.isEmpty else { throw StreamFailure.noSuchStream }
+        return Array(found.values)
+    }
 
-        // Keep the names and order from before if it's the same NVR.
-        let old = self.login?.address.host == login.address.host ? models.map(\.camera) : []
-        var cameras = old.compactMap { before -> Camera? in
-            guard let now = found.removeValue(forKey: before.channel) else { return nil }
-            return Camera(channel: before.channel, name: before.name, aspect: now.aspect ?? before.aspect)
-        }
-        cameras += found.values.sorted { $0.channel < $1.channel }
+    private func watched(_ site: Site) -> Site {
+        site.onChange = { [weak self] in self?.save() }
+        return site
+    }
 
-        Keychain.password = login.password
-        loginRejected = false
-        open(login, cameras: cameras)
+    func forget(_ site: Site) {
+        site.end()
+        for model in site.models { Stills.remove(model.id) }
+        Keychain.set(nil, for: site.id)
+        sites.removeAll { $0 === site }
         save()
-        if isActive { start() }
     }
 
-    private func open(_ login: NVRLogin, cameras: [Camera]) {
-        stop()
-        web?.close()
-        let web = NVRWeb(login: login)
-        self.web = web
-        self.login = login
-        models = cameras.map { camera in
-            let model = CameraModel(camera, login: login, web: web)
-            model.stream.onFailure = { [weak self] in self?.failed($0) }
-            return model
-        }
-    }
-
-    func forget() {
-        stop()
-        web?.close()
-        (login, models, web, loginRejected) = (nil, [], nil, false)
-        Keychain.password = nil
-        UserDefaults.standard.removeObject(forKey: Self.key)
-        Stills.removeAll()
+    func rename(_ site: Site, to name: String) {
+        site.name = name
+        save()
     }
 
     func rename(_ model: CameraModel, to name: String) {
@@ -170,82 +308,61 @@ enum Stills {
         save()
     }
 
-    func move(from: IndexSet, to: Int) {
-        models.move(fromOffsets: from, toOffset: to)
+    func move(in site: Site, from: IndexSet, to: Int) {
+        site.models.move(fromOffsets: from, toOffset: to)
         save()
     }
 
-    func remove(at offsets: IndexSet) {
-        for i in offsets { models[i].stream.stop() }
-        models.remove(atOffsets: offsets)
+    func remove(in site: Site, at offsets: IndexSet) {
+        for i in offsets { site.models[i].stream.stop() }
+        site.models.remove(atOffsets: offsets)
         save()
-    }
-
-    func fullStream(for model: CameraModel) -> CameraStream? {
-        guard let login, let web else { return nil }
-        let stream = CameraStream(channel: model.id, quality: .full, login: login, web: web)
-        stream.onStateChange = { [weak self, weak model, weak stream] in
-            guard let self, let model, let picture = stream?.picture, model.camera.aspect == nil else { return }
-            model.camera.aspect = Double(CVPixelBufferGetWidth(picture)) / Double(CVPixelBufferGetHeight(picture))
-            self.save()
-        }
-        stream.onFailure = { [weak self] in self?.failed($0) }
-        return stream
-    }
-
-    func playback(for model: CameraModel) -> Playback? {
-        guard let login, let web else { return nil }
-        let playback = Playback(channel: model.id, login: login, web: web)
-        playback.onFailure = { [weak self] in self?.failed($0) }
-        return playback
     }
 
     func start() {
         isActive = true
-        guard !loginRejected else { return }
-        for model in models { model.stream.start() }
+        for site in sites { site.start() }
     }
-
-    func stop() { for model in models { model.stream.stop() } }
 
     func pause() {
         isActive = false
-        stop()
-    }
-
-    private func failed(_ failure: StreamFailure) {
-        guard failure == .badLogin, !loginRejected else { return }
-        loginRejected = true
-        stop()
-        save()
+        for site in sites { site.stop() }
     }
 
     private func save() {
-        guard let login else { return }
-        let saved = Saved(address: login.address, user: login.user, cameras: models.map(\.camera), loginRejected: loginRejected)
+        let saved = sites.map { site in
+            var saved = SavedSite(id: site.id, name: site.name, user: site.login.user, cameras: site.models.map(\.camera), loginRejected: site.loginRejected)
+            switch site.login {
+            case .hikvision(let login): saved.address = login.address
+            case .reolink(let login): saved.uid = login.uid
+            }
+            return saved
+        }
         UserDefaults.standard.set(try? JSONEncoder().encode(saved), forKey: Self.key)
+        UserDefaults.standard.removeObject(forKey: Self.oldKey)
     }
 }
 
+/// Each recorder's password.
 enum Keychain {
-    private static let item: [CFString: Any] = [
-        kSecClass: kSecClassGenericPassword, kSecAttrService: "nvr", kSecAttrAccount: "password",
-    ]
+    private static func item(_ site: Int) -> [CFString: Any] {
+        // The first recorder's is where it was when there was only one.
+        [kSecClass: kSecClassGenericPassword, kSecAttrService: "nvr", kSecAttrAccount: site == 0 ? "password" : "password-\(site)"]
+    }
 
-    static var password: String? {
-        get {
-            var result: CFTypeRef?
-            let query = item.merging([kSecReturnData: true]) { $1 }
-            guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
-            return String(data: data, encoding: .utf8)
-        }
-        set {
-            SecItemDelete(item as CFDictionary)
-            guard let newValue else { return }
-            let new = item.merging([
-                kSecValueData: Data(newValue.utf8), kSecAttrAccessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-            ]) { $1 }
-            SecItemAdd(new as CFDictionary, nil)
-        }
+    static func password(for site: Int) -> String? {
+        var result: CFTypeRef?
+        let query = item(site).merging([kSecReturnData: true]) { $1 }
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func set(_ password: String?, for site: Int) {
+        SecItemDelete(item(site) as CFDictionary)
+        guard let password else { return }
+        let new = item(site).merging([
+            kSecValueData: Data(password.utf8), kSecAttrAccessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+        ]) { $1 }
+        SecItemAdd(new as CFDictionary, nil)
     }
 }

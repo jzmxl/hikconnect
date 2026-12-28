@@ -82,6 +82,7 @@ final class CamerasUITests: XCTestCase {
 
     private func signIn() {
         _ = nvr("unlock")
+        app.launchEnvironment["REOLINK_SERVER"] = "127.0.0.1"
         app.launch()
         if app.textFields["address"].waitForExistence(timeout: 3) {
             type("127.0.0.1", into: app.textFields["address"])
@@ -239,6 +240,77 @@ final class CamerasUITests: XCTestCase {
         if ok.waitForExistence(timeout: 3) { ok.tap() }
         app.buttons["Done"].tap()
         waitFor(camera(1), label: "Drive, Live")
+    }
+
+    /// Someone else's Reolink recorder goes underneath, and can be taken away.
+    func testReolink() {
+        signIn()
+        app.buttons["Settings"].tap()
+        let add = app.buttons["Add a recorder"]
+        for _ in 0..<6 where !add.isHittable { app.swipeUp() }
+        add.tap()
+        XCTAssert(app.textFields["uid"].waitForExistence(timeout: 5))
+        type("Parents", into: app.textFields["site-name"])
+        type("9527 0000 FAKE 0009", into: app.textFields["uid"]) // nobody's
+        type("p@ss/w#rd:1", into: app.secureTextFields["password"])
+        shot("za add a recorder")
+        let connect = app.buttons["Connect"]
+        connect.tap()
+        XCTAssert(app.buttons["Copy connection details"].waitForExistence(timeout: 40))
+        shot("zb unknown uid")
+        type("95270000FAKE0001", into: app.textFields["uid"])
+        connect.tap()
+        let notNow = app.buttons["Not Now"]
+        if notNow.waitForExistence(timeout: 8) { notNow.tap() }
+
+        let porch = camera(1000), drive = camera(1001), garden = camera(1002)
+        XCTAssert(app.staticTexts["Parents"].waitForExistence(timeout: 30))
+        waitFor(app.staticTexts["headline"], label: "All 7 live", 30)
+        app.buttons["Smaller pictures"].tap()
+        sleep(1)
+        shot("zc two houses")
+        for _ in 0..<4 where !garden.isHittable { app.swipeUp() }
+        waitFor(porch, label: "Porch & path, Live")
+        waitFor(drive, label: "Drive, Live") // H.265
+        waitFor(garden, label: "Back garden, Live") // has no small stream
+
+        porch.tap()
+        XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 15))
+        XCTAssert(isColourful(colours()), "no live picture: \(colours())")
+        XCTAssertFalse(app.descendants(matching: .any)["timeline"].exists)
+        app.buttons["Take photo"].tap()
+        allow()
+        XCTAssert(app.staticTexts["Photo saved to Photos"].waitForExistence(timeout: 10))
+        app.buttons["Record"].tap()
+        sleep(4)
+        shot("zd reolink full screen")
+        app.buttons["Stop recording"].tap()
+        XCTAssert(app.staticTexts["Video saved to Photos"].waitForExistence(timeout: 10))
+        app.buttons["Show Back garden"].tap()
+        waitFor(app.staticTexts["viewer-name"], label: "Back garden")
+        XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 15))
+        app.buttons["Back to all cameras"].tap()
+
+        // Leaving and coming back, then opening afresh
+        XCUIDevice.shared.press(.home)
+        sleep(3)
+        app.activate()
+        waitFor(porch, label: "Porch & path, Live", 20)
+        app.terminate()
+        app.launch()
+        waitFor(app.staticTexts["headline"], label: "All 7 live", 30)
+        app.buttons["Larger pictures"].tap()
+
+        app.buttons["Settings"].tap()
+        XCTAssert(app.staticTexts["Settings"].waitForExistence(timeout: 5))
+        for _ in 0..<6 where !add.isHittable { app.swipeUp() }
+        shot("ze both in settings")
+        app.buttons.matching(identifier: "Remove NVR from this phone").allElementsBoundByIndex.last!.tap()
+        app.buttons["Remove NVR"].tap()
+        app.buttons["Done"].tap()
+        waitFor(app.staticTexts["headline"], label: "All 4 live")
+        XCTAssertFalse(porch.exists)
+        XCTAssert(nvr("stats").contains("\"reolink\":{\"wrong\":0"), nvr("stats"))
     }
 
     // Last, because it locks the app.

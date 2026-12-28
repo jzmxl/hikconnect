@@ -1,0 +1,230 @@
+import Foundation
+
+/// The conversation with a recorder once it can be reached: logging in, listing
+/// its cameras and playing any number of them at once.
+struct ReolinkSession {
+    enum Event {
+        case send([UInt8])
+        case loggedIn
+        case cameras([Camera])
+        case playing(UInt16)
+        case frame(UInt16, Frame)
+        /// The recorder won't play this one.
+        case refused(UInt16, StreamFailure)
+    }
+
+    /// Details that differ between recorders. The first suits nearly all.
+    struct Manner {
+        var channel = ReolinkMessage.wholeRecorder
+        var encryption: UInt16 = 0xdc12
+    }
+
+    private struct Playing {
+        let channel: UInt8
+        let quality: Quality
+        var isPlaying = false
+        var isEncryptedWhole = false
+        var video = ReolinkVideo()
+    }
+
+    private enum Stage { case greeting, loggingIn, ready }
+
+    private let user: String, password: String
+    private let manner: Manner
+    private var stage = Stage.greeting
+    private var cipher = ReolinkCipher.pattern
+    private var reader = ReolinkMessage.Reader()
+    private var lastNumber: UInt16 = 0
+    private var began = 0.0, readyAt = 0.0, pingedAt = 0.0
+    private var ping: UInt16?
+    private var channelCount = 0
+    private var isListed = false, hasAsked = false
+    private var playing: [UInt16: Playing] = [:]
+    private(set) var notes: [String] = []
+
+    var isLoggedIn: Bool { stage == .ready }
+
+    init(user: String, password: String, manner: Manner = Manner()) {
+        (self.user, self.password, self.manner) = (user, password, manner)
+    }
+
+    mutating func start(now: Double) -> [Event] {
+        began = now
+        return [.send(ReolinkMessage(command: 1, channel: manner.channel, number: number(), code: manner.encryption, kind: ReolinkMessage.greeting).bytes)]
+    }
+
+    /// Asks for a stream. The number that comes back identifies it from then on.
+    mutating func play(channel: Int, quality: Quality) -> (UInt16, [Event]) {
+        let id = number(), channel = UInt8(clamping: channel)
+        playing[id] = Playing(channel: channel, quality: quality)
+        let message = preview(3, id, channel, quality, "<streamType>\(quality == .full ? "mainStream" : "subStream")</streamType>\n")
+        return (id, [.send(message)])
+    }
+
+    mutating func stop(_ id: UInt16) -> [Event] {
+        guard let old = playing.removeValue(forKey: id) else { return [] }
+        return [.send(preview(4, id, old.channel, old.quality, ""))]
+    }
+
+    func goodbye() -> [Event] {
+        guard isLoggedIn else { return [] }
+        return [.send(message(2, channel: manner.channel, body: "<body>\n<Logout version=\"1.1\">\n</Logout>\n</body>"))]
+    }
+
+    /// Call every now and then.
+    mutating func tick(now: Double) throws -> [Event] {
+        guard isLoggedIn else {
+            if now - began > 10 { throw StreamFailure.noLogin }
+            return []
+        }
+        if readyAt == 0 { (readyAt, pingedAt) = (now, now) }
+        var events: [Event] = []
+        if !isListed {
+            // It should say without being asked. Failing that, count them.
+            if now - readyAt > 5 {
+                isListed = true
+                notes.append("no camera list, \(channelCount) channels")
+                events.append(.cameras((0..<min(max(channelCount, 1), 64)).map { Camera(channel: $0, name: "Camera \($0 + 1)") }))
+            } else if now - readyAt > 2, !hasAsked {
+                hasAsked = true
+                events.append(.send(message(145, channel: manner.channel, number: number(), body: "<body>\n</body>")))
+            }
+        }
+        if now - pingedAt > 2.5 {
+            pingedAt = now
+            ping = number()
+            events.append(.send(ReolinkMessage(command: 234, channel: 0, number: ping!).bytes))
+        }
+        return events
+    }
+
+    mutating func receive(_ bytes: [UInt8]) throws -> [Event] {
+        reader.append(bytes)
+        var events: [Event] = []
+        while let message = try reader.next() { events += try handle(message) }
+        return events
+    }
+
+    // MARK: Messages in
+
+    private mutating func handle(_ m: ReolinkMessage) throws -> [Event] {
+        switch (stage, m.command) {
+        case (.greeting, 1):
+            guard m.code >> 8 == 0xdd, let nonce = cipher.text(m.header + m.body, channel: m.channel)?["nonce"]?.value else {
+                notes.append("odd greeting \(String(m.code, radix: 16))")
+                throw StreamFailure.noLogin
+            }
+            notes.append("encryption \(m.code & 255)")
+            let login = cipherForLogin(m.code)
+            cipher = m.code & 255 == 0 ? .plain : m.code & 255 == 1 ? .pattern : .aes(ReolinkCipher.key(nonce: nonce, password: password))
+            stage = .loggingIn
+            func hash(_ text: String) -> String { String(md5Hex(text + nonce).uppercased().prefix(31)) }
+            let body = """
+            <body>
+            <LoginUser version="1.1">
+            <userName>\(hash(user))</userName>
+            <password>\(hash(password))</password>
+            <userVer>1</userVer>
+            </LoginUser>
+            <LoginNet version="1.1">
+            <type>LAN</type>
+            <udpPort>0</udpPort>
+            </LoginNet>
+            </body>
+            """
+            return [.send(message(1, channel: manner.channel, number: number(), body: body, cipher: login))]
+        case (.loggingIn, 1):
+            guard m.code == 200 else {
+                notes.append("login refused (\(m.code))")
+                switch m.code {
+                case 400, 401: throw StreamFailure.badLogin
+                case 406: throw StreamFailure.accountLogin
+                // It greets us again when it only takes logins through an account.
+                default: throw m.code >> 8 == 0xdd ? StreamFailure.accountLogin : StreamFailure.noLogin
+                }
+            }
+            stage = .ready
+            let about = cipher.text(m.body, channel: m.channel)?["DeviceInfo"]
+            channelCount = about?.int("channelNum") ?? 0
+            notes.append("logged in, \(about?["typeInfo"]?.value ?? "unknown type"), \(channelCount) channels")
+            return [.loggedIn]
+        case (_, 145):
+            guard !isListed, let list = cipher.text(m.header.isEmpty ? m.body : m.body.isEmpty ? m.header : m.body, channel: m.channel) else { return [] }
+            let cameras = list.all("ChannelInfo").compactMap { info -> Camera? in
+                guard let channel = info.int("channelId"), (0..<250).contains(channel) else { return nil }
+                let name = info["devName"]?.value ?? "", state = info["state"]?.value.lowercased()
+                // Every unused socket is listed too.
+                if state == "none", name.isEmpty, (info["uid"]?.value ?? "").isEmpty { return nil }
+                return Camera(channel: channel, name: name.isEmpty ? "Camera \(channel + 1)" : name)
+            }
+            guard !cameras.isEmpty else { return [] }
+            isListed = true
+            notes.append("\(cameras.count) cameras listed")
+            return [.cameras(cameras.sorted { $0.channel < $1.channel })]
+        case (.ready, 234):
+            // Answered, or it hangs up. But an answer to ours needs none.
+            if m.number == ping { return [] }
+            return [.send(ReolinkMessage(command: 234, channel: m.channel, stream: m.stream, number: m.number, code: 200, kind: m.kind).bytes)]
+        case (.ready, 3): return video(m)
+        default: return []
+        }
+    }
+
+    private mutating func video(_ m: ReolinkMessage) -> [Event] {
+        guard var stream = playing[m.number] else { return [] }
+        if m.body.isEmpty || (!stream.isPlaying && m.code >= 400) {
+            if m.code == 200 || m.code == 0 { return [] }
+            guard !stream.isPlaying else { return [] }
+            playing[m.number] = nil
+            notes.append("camera \(m.channel) \(stream.quality) refused (\(m.code))")
+            return [.refused(m.number, m.code == 400 ? .noSuchStream : .refused)]
+        }
+        playing[m.number] = nil // so that what follows changes it in place
+        defer { playing[m.number] = stream }
+
+        let data: [UInt8]
+        if let length = m.header.isEmpty ? nil : cipher.text(m.header, channel: m.channel)?.int("encryptLen"), length > 0 {
+            data = cipher.decrypt(m.body.prefix(length), channel: m.channel) + m.body.dropFirst(length)
+            stream.isEncryptedWhole = false
+        } else if case .aes = cipher, !ReolinkVideo.startsItem(m.body) {
+            // Without saying so, some encrypt all of a message or none of it.
+            let plain = cipher.decrypt(m.body[...], channel: m.channel)
+            let starts = ReolinkVideo.startsItem(plain)
+            if starts { stream.isEncryptedWhole = true }
+            data = starts || (stream.video.isMidway && stream.isEncryptedWhole) ? plain : m.body
+        } else {
+            data = m.body
+            stream.isEncryptedWhole = false
+        }
+        guard !data.starts(with: Array("<?xml".utf8)) else { return [] }
+        var events = stream.video.add(data).map { Event.frame(m.number, $0) }
+        if !stream.isPlaying, !events.isEmpty {
+            stream.isPlaying = true
+            events.insert(.playing(m.number), at: 0)
+        }
+        return events
+    }
+
+    // MARK: Messages out
+
+    private mutating func number() -> UInt16 {
+        repeat { lastNumber = lastNumber == .max ? 1 : lastNumber + 1 } while playing[lastNumber] != nil
+        return lastNumber
+    }
+
+    private func cipherForLogin(_ code: UInt16) -> ReolinkCipher { code & 255 == 0 ? .plain : .pattern }
+
+    private func preview(_ command: UInt32, _ id: UInt16, _ channel: UInt8, _ quality: Quality, _ type: String) -> [UInt8] {
+        message(command, channel: channel, stream: quality == .full ? 0 : 1, number: id,
+                header: "<Extension version=\"1.1\">\n<channelId>\(channel)</channelId>\n</Extension>",
+                body: "<body>\n<Preview version=\"1.0\">\n<channelId>\(channel)</channelId>\n<handle>\(quality == .full ? 0 : 256)</handle>\n\(type)</Preview>\n</body>")
+    }
+
+    private func message(_ command: UInt32, channel: UInt8, stream: UInt8 = 0, number: UInt16 = 0,
+                         header: String = "", body: String, cipher: ReolinkCipher? = nil) -> [UInt8] {
+        func encode(_ xml: String) -> [UInt8] {
+            xml.isEmpty ? [] : (cipher ?? self.cipher).encrypt(Array(("<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n" + xml).utf8), channel: channel)
+        }
+        return ReolinkMessage(command: command, channel: channel, stream: stream, number: number, header: encode(header), body: encode(body)).bytes
+    }
+}
