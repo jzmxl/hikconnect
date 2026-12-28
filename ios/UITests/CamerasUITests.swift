@@ -4,7 +4,8 @@ import XCTest
 final class CamerasUITests: XCTestCase {
     private let app = XCUIApplication()
 
-    override func setUp() { continueAfterFailure = false }
+    // One run reports everything that's wrong: runs are slow.
+    override func setUp() { continueAfterFailure = true }
 
     private func nvr(_ path: String) -> String {
         let done = expectation(description: path)

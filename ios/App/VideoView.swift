@@ -121,7 +121,11 @@ final class ZoomView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDel
     func viewForZooming(in _: UIScrollView) -> UIView? { content }
     func scrollViewDidZoom(_: UIScrollView) { panGestureRecognizer.isEnabled = zoomScale > 1.01 }
 
-    func gestureRecognizer(_: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer) -> Bool { true }
+    /// Only the swipe down shares. This view is also its own pan's delegate, and
+    /// sharing that would change camera while moving around a zoomed picture.
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer) -> Bool {
+        gesture is UISwipeGestureRecognizer
+    }
 
     @objc private func tapped() { onTap() }
     @objc private func swipedDown() { if zoomScale <= 1.01 { onClose() } }
