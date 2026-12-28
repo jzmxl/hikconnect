@@ -105,7 +105,7 @@ final class CamerasUITests: XCTestCase {
         // A camera that freezes mustn't go on claiming to be live
         _ = nvr("freeze?id=102&on=1")
         waitFor(camera(1), label: "Drive, \\d+s ago", 8)
-        waitFor(camera(4), label: "Street, Live", 1)
+        waitFor(camera(4), label: "Street, Live", 5) // XCTest looks about once a second
         shot("7 frozen")
         _ = nvr("freeze?id=102&on=0")
         waitFor(camera(1), label: "Drive, Live", 20)
