@@ -478,9 +478,10 @@ final class CamerasUITests: XCTestCase {
         first([home.buttons["Done"]])?.tap()
         sleep(12)
         shot("wg on the home screen")
-        let drive = first([home.buttons["Drive"], home.staticTexts["Drive"], home.links["Drive"]])
-        XCTAssertNotNil(drive, home.debugDescription)
-        drive?.tap()
+        // A widget's own parts count as covered, so tap where it is.
+        let drive = home.icons.containing(.staticText, identifier: "Drive").staticTexts["Drive"].firstMatch
+        XCTAssert(drive.waitForExistence(timeout: 10), home.debugDescription)
+        drive.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         waitFor(app.staticTexts["viewer-name"], label: "Drive")
         XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 15))
     }
