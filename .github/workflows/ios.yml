@@ -23,7 +23,7 @@ jobs:
         run: |
           (cd fakenvr && go build -buildvcs=false -o /tmp/fakenvr .)
           /tmp/fakenvr -rtsp 127.0.0.1:8554 -http 127.0.0.1:8080 &
-          RTSP_TEST=127.0.0.1:8554 REOLINK_TEST=127.0.0.1:9999 swift test
+          RTSP_TEST=127.0.0.1:8554 REOLINK_TEST=127.0.0.1:9999 WEB_TEST=127.0.0.1:8080 swift test
 
   # Separate from the tests, and on an Intel Mac, because GitHub often has no others free.
   ipa:

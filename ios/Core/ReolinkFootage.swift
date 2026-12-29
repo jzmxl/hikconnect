@@ -309,6 +309,8 @@ final class ReolinkReplay: ReplayFeed, @unchecked Sendable {
 
     init(_ footage: ReolinkFootage, channel: Int, span: Footage, quality: Quality, speed: Double = 1, queue: DispatchQueue,
          onEvent: @escaping (ReplayEvent) -> Void, onEnd: @escaping (StreamFailure) -> Void) {
+        // Going faster, some leave pictures out.
+        let speed = speed == .infinity ? 1 : speed
         (self.footage, self.channel, self.span, self.quality, self.speed, self.queue) = (footage, channel, span, quality, speed, queue)
         (self.onEvent, self.onEnd) = (onEvent, onEnd)
         place = Place(from: span.start, bounds: span, reached: span.start)

@@ -75,6 +75,8 @@ struct ReolinkSession {
     /// Files being played go by a handle of ours, and spans by their request's
     /// number. These are the numbers, or the handles plus `handles`.
     private var recorded: [Int: Recorded] = [:]
+    /// The number that all of what's said to a camera goes by.
+    private var talking: [UInt8: UInt16] = [:]
     private var lastHandle: UInt8 = 100
     private static let handles = 0x10000
     /// Each camera's own UID, which searching its recordings needs.
@@ -142,6 +144,15 @@ struct ReolinkSession {
     mutating func stop(recording id: Int) -> (UInt16, [Event])? {
         guard let stop = recorded.removeValue(forKey: id)?.stop else { return nil }
         return ask(stop.command, channel: stop.channel, header: stop.header, body: stop.body)
+    }
+
+    /// Sends a moment of what someone says to a camera that's ready for it.
+    mutating func talk(_ block: [UInt8], channel: Int) -> [Event] {
+        let channel = UInt8(clamping: channel)
+        let id = talking[channel] ?? number()
+        talking[channel] = id
+        let header = "<Extension version=\"1.1\">\n<binaryData>1</binaryData>\n<channelId>\(channel)</channelId>\n</Extension>"
+        return [.send(message(202, channel: channel, number: id, header: header, data: ReolinkMessage.adpcm(block)))]
     }
 
     /// For requests about a camera's recordings.
@@ -351,7 +362,7 @@ struct ReolinkSession {
     private func about(_ channel: UInt8) -> String { "<Extension version=\"1.1\">\n<channelId>\(channel)</channelId>\n</Extension>" }
 
     private mutating func number() -> UInt16 {
-        repeat { lastNumber = lastNumber == .max ? 1 : lastNumber + 1 } while playing[lastNumber] != nil || nameAsked[lastNumber] != nil || asked[lastNumber] != nil || recorded[Int(lastNumber)] != nil
+        repeat { lastNumber = lastNumber == .max ? 1 : lastNumber + 1 } while playing[lastNumber] != nil || nameAsked[lastNumber] != nil || asked[lastNumber] != nil || recorded[Int(lastNumber)] != nil || talking.values.contains(lastNumber)
         return lastNumber
     }
 
@@ -365,10 +376,10 @@ struct ReolinkSession {
     }
 
     private func message(_ command: UInt32, channel: UInt8, stream: UInt8 = 0, number: UInt16 = 0,
-                         header: String = "", body: String, cipher: ReolinkCipher? = nil) -> [UInt8] {
+                         header: String = "", body: String = "", data: [UInt8]? = nil, cipher: ReolinkCipher? = nil) -> [UInt8] {
         func encode(_ xml: String) -> [UInt8] {
             xml.isEmpty ? [] : (cipher ?? self.cipher).encrypt(Array(("<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n" + xml).utf8), channel: channel)
         }
-        return ReolinkMessage(command: command, channel: channel, stream: stream, number: number, header: encode(header), body: encode(body)).bytes
+        return ReolinkMessage(command: command, channel: channel, stream: stream, number: number, header: encode(header), body: data ?? encode(body)).bytes
     }
 }

@@ -193,6 +193,8 @@ type reolinkSession struct {
 	looking  *looking // at a recording
 	seekTo   time.Time
 	searches map[int]*finding
+	line     *reolinkLine // someone's talking
+	isStuck  bool         // the line was left open once, and must be closed first
 }
 
 type preview struct {
@@ -268,6 +270,7 @@ func (s *reolinkSession) close() {
 		close(s.looking.stop)
 		s.looking = nil
 	}
+	s.hangUp()
 	reolinkMu.Lock()
 	reolinkLive--
 	reolinkMu.Unlock()
@@ -466,6 +469,11 @@ func (s *reolinkSession) message(head, body []byte) {
 	split := int(binary.LittleEndian.Uint32(head[20:]))
 	ext, xml := string(s.crypt(body[:split], false)), string(s.crypt(body[split:], false))
 	switch command {
+	case 10, 11, 201, 202:
+		if command == 202 {
+			xml = string(body[split:]) // sound isn't encrypted
+		}
+		s.talk(command, channel, kind, number, ext, xml)
 	case 234:
 		s.reply(234, channel, kind, number, 200, nil, nil, false)
 	case 3:

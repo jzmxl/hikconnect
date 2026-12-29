@@ -310,6 +310,9 @@ final class ReolinkHub: VideoSource, @unchecked Sendable {
         }
     }
 
+    /// Sends a moment of what someone says. See ReolinkTalk.
+    func talk(_ block: [UInt8], channel: Int) { queue.async { self.links[self.key(channel)]?.talk(block, channel: channel) } }
+
     /// Whether a camera's own UID is known.
     func hasUID(_ channel: Int) async -> Bool {
         await withCheckedContinuation { continuation in
@@ -489,6 +492,8 @@ fileprivate final class Link: @unchecked Sendable {
         onClear = []
         for then in old { then() }
     }
+
+    func talk(_ block: [UInt8], channel: Int) { if session.isLoggedIn { handle(session.talk(block, channel: channel)) } }
 
     func play(channel: Int, quality: Quality) -> UInt16 {
         let (id, events) = session.play(channel: channel, quality: quality)

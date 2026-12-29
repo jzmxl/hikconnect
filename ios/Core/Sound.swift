@@ -141,29 +141,16 @@ enum ReolinkSound {
         return sounds
     }
 
-    private static let steps = [
-        7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118, 130, 143,
-        157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552,
-        1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487,
-        12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
-    ]
-    private static let turns = [-1, -1, -1, -1, 2, 4, 6, 8]
-
     /// Older cameras send IMA ADPCM, a step up or down for each sample. Every
     /// block says where it starts from.
     static func adpcm(_ data: ArraySlice<UInt8>) -> [Sound] {
         guard data.count > 8, data.u16(0) == 0x0100 else { return [] }
-        var value = Int(Int16(bitPattern: data.u16(4))), index = min(88, Int(data[data.startIndex + 6]))
+        var adpcm = ADPCM(value: Int(Int16(bitPattern: data.u16(4))), index: min(88, Int(data[data.startIndex + 6])))
         var samples: [Int16] = []
         samples.reserveCapacity(data.count * 2)
         for byte in data.dropFirst(8) {
-            for code in [Int(byte & 15), Int(byte >> 4)] {
-                let step = steps[index]
-                let change = step >> 3 + (code & 4 != 0 ? step : 0) + (code & 2 != 0 ? step >> 1 : 0) + (code & 1 != 0 ? step >> 2 : 0)
-                value = max(-32768, min(32767, code & 8 != 0 ? value - change : value + change))
-                index = max(0, min(88, index + turns[code & 7]))
-                samples.append(Int16(value))
-            }
+            samples.append(adpcm.read(Int(byte & 15)))
+            samples.append(adpcm.read(Int(byte >> 4)))
         }
         return [Sound(samples: samples, rate: 8000)]
     }

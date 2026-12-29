@@ -76,6 +76,15 @@ final class LiveTests: XCTestCase {
     }
 
     /// Whatever a recorder makes of being asked to go faster, it plays.
+    /// All of it, and sooner than it took.
+    func testCopiesRecordings() throws {
+        let from = Date.now + 7200 - 86400
+        let outcome = try watch("/Streaming/tracks/101/?starttime=\(NVRTime.short(from))&endtime=\(NVRTime.short(from + 20))", frames: 501, speed: .infinity)
+        XCTAssertNil(outcome.error)
+        XCTAssertEqual(outcome.frames.count, 500, accuracy: 2)
+        XCTAssertLessThan(outcome.took, 8)
+    }
+
     func testPlaysFaster() throws {
         // How long 100 pictures take, and how far apart their timestamps are
         for (track, took, apart) in [(1, 1.0, 0.01), (2, 1.0, 0.04), (3, 0.0, 0.04), (4, 4.0, 0.04)] {

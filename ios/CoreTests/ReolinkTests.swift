@@ -454,6 +454,23 @@ final class ReolinkTests: XCTestCase {
         hub.close()
     }
 
+    /// A connection plays only one at a time, so each camera has its own.
+    func testPlaysTwoCamerasRecordingsTogether() async throws {
+        guard let target = ProcessInfo.processInfo.environment["REOLINK_TEST"] else { throw XCTSkip("REOLINK_TEST isn't set") }
+        let parts = target.split(separator: ":")
+        let hub = ReolinkHub(login: ReolinkLogin(uid: "95270000FAKE0001", user: "admin", password: "p@ss/w#rd:1"), isApart: true,
+                             servers: [[NetAddress(host: String(parts[0]), port: UInt16(parts[1])!)]])
+        let footage = ReolinkFootage(hub: hub), from = recorderNow - 86400
+        let players = [0, 1].map { Player(footage, Footage(start: from, end: from + 600), .small, channel: $0) }
+        try await until(20) { players.allSatisfy { $0.frames.count > 250 } }
+        for player in players {
+            XCTAssertNil(player.failure)
+            XCTAssertGreaterThan(player.frames.count, 250, hub.trace)
+            player.feed?.stop()
+        }
+        hub.close()
+    }
+
     /// The last second of a file has no whole picture in it.
     func testBeginsAtTheVeryEndOfAFile() async throws {
         let (hub, footage) = try footage(1)

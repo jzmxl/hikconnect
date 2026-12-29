@@ -42,7 +42,8 @@ struct RTSPClient {
     private var videoChannel: UInt8 = 0
     private var assembler: FrameAssembler?
     private let wantsSound: Bool
-    /// How many times faster than it happened to ask for a recording.
+    /// How many times faster than it happened to ask for a recording. Infinite
+    /// is as fast as it can come, with nothing left out.
     private var speed: Double
     private var sound: SDPSound?
     private var soundChannel: UInt8?
@@ -153,7 +154,11 @@ struct RTSPClient {
 
     private mutating func play() -> Event {
         var headers = [("Range", "npt=0.000-")]
-        if speed != 1 { headers.append(("Scale", String(format: "%.3f", speed))) }
+        if speed == .infinity {
+            headers.append(("Rate-Control", "no"))
+        } else if speed != 1 {
+            headers.append(("Scale", String(format: "%.3f", speed)))
+        }
         return .send(encode(Request(method: "PLAY", uri: base, headers: headers)))
     }
 

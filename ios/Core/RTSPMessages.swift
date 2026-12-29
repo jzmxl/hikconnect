@@ -22,10 +22,14 @@ struct RTSPParser {
         case packet(channel: UInt8, [UInt8])
     }
 
+    /// How replies begin. HTTP's are the same but for that.
+    private let scheme: String
     private var buffer: [UInt8] = []
     private var at = 0
     private static let maxHeader = 64 * 1024
     private static let blankLine: [UInt8] = [13, 10, 13, 10]
+
+    init(scheme: String = "RTSP/") { self.scheme = scheme }
 
     mutating func append(_ data: some Sequence<UInt8>) {
         if at > 0 {
@@ -53,7 +57,7 @@ struct RTSPParser {
         }
         let lines = String(decoding: buffer[at..<headerEnd], as: UTF8.self).components(separatedBy: "\r\n")
         let first = lines[0].split(separator: " ", maxSplits: 2)
-        guard first.count >= 2, first[0].hasPrefix("RTSP/"), let status = Int(first[1]) else {
+        guard first.count >= 2, first[0].hasPrefix(scheme), let status = Int(first[1]) else {
             throw RTSPError.confused
         }
         let headers = lines.dropFirst().compactMap { line -> (name: String, value: String)? in

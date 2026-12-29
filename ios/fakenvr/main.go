@@ -47,6 +47,7 @@ var (
 	accepted int    // connections that logged in
 	keyframe int    // keyframes asked for
 	played   string // where the last playback began
+	copies   int    // playbacks asked for without pacing
 	face     bool
 	shoot    bool
 )
@@ -377,6 +378,9 @@ func serve(conn net.Conn, streams map[string]*stream) {
 				reply("200 OK", answer, "")
 				mu.Lock()
 				played = playing.from.Format(compact)
+				if header.Get("Rate-Control") == "no" {
+					copies++
+				}
 				mu.Unlock()
 				go func(count int) {
 					all := make(chan [][]byte)
@@ -551,6 +555,10 @@ func main() {
 			mu.Unlock()
 			return
 		}
+		if strings.HasPrefix(r.URL.Path, "/ISAPI/System/TwoWayAudio/channels") {
+			talk(w, r)
+			return
+		}
 		switch r.URL.Path {
 		case "/ISAPI/ContentMgmt/search":
 			search(w, r)
@@ -600,8 +608,15 @@ func main() {
 		defer reolinkMu.Unlock()
 		frigateMu.Lock()
 		defer frigateMu.Unlock()
-		fmt.Fprintf(w, `{"wrong":%d,"accepted":%d,"keyframes":%d,"played":"%s","face":%t,"shoot":%t,"clock":"%s","frigate":{"wrong":%d,"logins":%d},"reolink":{"wrong":%d,"logins":%d,"live":%d}}`,
-			wrong, accepted, keyframe, played, face, shoot, clock().Format(compact), frigateWrong, frigateLogins, reolinkWrong, reolinkLogins, reolinkLive)
+		talkMu.Lock()
+		defer talkMu.Unlock()
+		fmt.Fprintf(w, `{"talk":{"seconds":%.2f,"tone":%.0f,"open":%d},"copies":%d,"wrong":%d,"accepted":%d,"keyframes":%d,"played":"%s","face":%t,"shoot":%t,"clock":"%s","frigate":{"wrong":%d,"logins":%d},"reolink":{"wrong":%d,"logins":%d,"live":%d}}`,
+			spoken.seconds(), spoken.tone(), talking, copies, wrong, accepted, keyframe, played, face, shoot, clock().Format(compact), frigateWrong, frigateLogins, reolinkWrong, reolinkLogins, reolinkLive)
+	})
+	http.HandleFunc("/test/hush", func(http.ResponseWriter, *http.Request) {
+		talkMu.Lock()
+		spoken = heardVoice{}
+		talkMu.Unlock()
 	})
 	http.HandleFunc("/test/unlock", func(http.ResponseWriter, *http.Request) {
 		mu.Lock()
