@@ -219,6 +219,14 @@ final class PlaybackTests: XCTestCase {
         let all = [motion(500, 520, [.vehicle]), motion(100, 110, [.other]), motion(115, 130, [.person])].joined()
         XCTAssertEqual(all, [motion(100, 130, [.other, .person]), motion(500, 520, [.vehicle])])
         XCTAssertEqual(all[0].known, [.person])
+        // A car goes by, someone crosses a line in the middle of it, and later another car
+        let busy = [motion(100, 200, [.vehicle]), motion(150, 160, [.person]), motion(152, 153, [.crossing]), motion(170, 175, [.person]), motion(900, 910, [.vehicle])]
+        XCTAssertEqual(busy.shown(only: []), busy.joined())
+        XCTAssertEqual(busy.shown(only: [.crossing]), [motion(152, 153, [.vehicle, .person, .crossing])])
+        XCTAssertEqual(busy.shown(only: [.person]), [motion(150, 175, [.vehicle, .person, .crossing])])
+        XCTAssertEqual(busy.shown(only: [.crossing, .vehicle]).map(\.span.start), [day + 100, day + 900])
+        XCTAssertEqual(busy.shown(only: [.taken]), [])
+        XCTAssertEqual([Motion]().shown(only: [.person]), [])
         XCTAssertEqual(motion(0, 1, [.other]).known, [.other])
         XCTAssertEqual(all.next(after: day + 100)?.span.start, day + 500)
         XCTAssertNil(all.next(after: day + 498))

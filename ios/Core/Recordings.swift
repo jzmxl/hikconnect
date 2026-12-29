@@ -73,7 +73,11 @@ extension Array where Element == Footage {
 /// Something that moved, or someone who came by.
 struct Motion: Hashable {
     enum Kind: Int, CaseIterable, Comparable {
-        case visitor, person, vehicle, animal, package, other
+        case visitor, person, vehicle, animal, package
+        /// Rules a camera can be given: a line that's crossed, a zone that's
+        /// entered or stayed in, and things left behind or taken away.
+        case crossing, zone, loitering, left, taken
+        case other
         static func < (a: Kind, b: Kind) -> Bool { a.rawValue < b.rawValue }
     }
 
@@ -99,6 +103,28 @@ extension Array where Element == Motion {
             }
         }
         return result
+    }
+
+    /// What to show of everything that was reported: as one where it's close
+    /// together, and only these kinds, if any are chosen. Those are joined
+    /// without the rest, so they begin when that kind did. What else it was
+    /// meanwhile is still said.
+    func shown(only chosen: Set<Motion.Kind>) -> [Motion] {
+        let wanted = chosen.isEmpty ? self : filter { !$0.kinds.isDisjoint(with: chosen) }
+        // Someone Frigate saw stays apart from the others.
+        var result = wanted.filter { $0.seen == nil }.joined()
+        if !chosen.isEmpty {
+            let all = filter { $0.seen == nil }.sorted { $0.span.start < $1.span.start }
+            var first = 0
+            for i in result.indices {
+                while first < all.count, all[first].span.end < result[i].span.start { first += 1 }
+                for other in all[first...] {
+                    if other.span.start > result[i].span.end { break }
+                    if other.span.end >= result[i].span.start { result[i].kinds.formUnion(other.kinds) }
+                }
+            }
+        }
+        return (result + wanted.filter { $0.seen != nil }).sorted { $0.span.start < $1.span.start }
     }
 
     /// The first to begin after a time, and not just there already.

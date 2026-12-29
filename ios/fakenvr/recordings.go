@@ -76,6 +76,9 @@ func event(f span) (what string, during span, ok bool) {
 	return []string{"md", "people", "vehicle", "dog_cat"}[n/3%4], span{f.from.Add(time.Minute), f.from.Add(100 * time.Second)}, true
 }
 
+// A camera with rules reports those apart, a little into what set them off.
+var rules = map[string][]string{"md": {"loss"}, "people": {"crossline"}, "vehicle": {"intrude", "loitering"}, "dog_cat": {"legacy"}}
+
 // recordings is called with the lock held.
 func (s *reolinkSession) recordings(command uint32, channel, kind byte, number uint16, ext, xml string) {
 	answer := func(code uint16, body string) {
@@ -130,12 +133,25 @@ func (s *reolinkSession) recordings(command uint32, channel, kind byte, number u
 		for _, f := range files(from, to) {
 			what, during, isEvent := event(f)
 			if command == 14 {
+				if isEvent && camera == 0 {
+					what = strings.Replace(strings.Join(append([]string{what}, rules[what]...), ", "), "intrude", "intrusion", 1)
+				}
 				name := fmt.Sprintf("%02d%s", camera+1, f.from.Format("20060102150405"))
 				found.found = append(found.found, fmt.Sprintf(`<FileInfo><channelId>%d</channelId><name>%s</name><Id>%s</Id><fileSize>1000000</fileSize><streamType>%s</streamType><recordType>%s</recordType>%s%s</FileInfo>`,
 					camera, name, fileID(camera, isSmall, f), tag(xml, "streamType"), what, xmlTime("startTime", f.from), xmlTime("endTime", f.to)))
 			} else if isEvent && during.to.Before(clock()) {
-				found.found = append(found.found, fmt.Sprintf(`<alarmVideo><fileName>x</fileName><bEncrypted>0</bEncrypted><alarmType>%s</alarmType><fileId/>%s%s</alarmVideo>`,
-					what, xmlTime("startTime", during.from), xmlTime("endTime", during.to)))
+				add := func(what string, during span) {
+					if strings.Contains(", "+tag(xml, "alarmType")+",", ", "+what+",") {
+						found.found = append(found.found, fmt.Sprintf(`<alarmVideo><fileName>x</fileName><bEncrypted>0</bEncrypted><alarmType>%s</alarmType><fileId/>%s%s</alarmVideo>`,
+							what, xmlTime("startTime", during.from), xmlTime("endTime", during.to)))
+					}
+				}
+				add(what, during)
+				if camera == 0 {
+					for _, rule := range rules[what] {
+						add(rule, span{during.from.Add(20 * time.Second), during.from.Add(30 * time.Second)})
+					}
+				}
 			}
 		}
 		if command == 14 {

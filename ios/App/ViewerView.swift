@@ -781,9 +781,11 @@ private struct ControlBar: View {
             .accessibilityIdentifier("day")
             Button { showsMotion = true } label: {
                 // Sideways, there's only room for its picture.
-                let label = Label(hasEvents ? "Events" : "Motion", systemImage: hasEvents ? "person.crop.rectangle.stack" : "figure.walk.motion").frame(minWidth: 30, minHeight: 44)
+                let symbol = !playback.chosen.isEmpty ? "line.3.horizontal.decrease.circle.fill" : hasEvents ? "person.crop.rectangle.stack" : "figure.walk.motion"
+                let label = Label(hasEvents ? "Events" : "Motion", systemImage: symbol).frame(minWidth: 30, minHeight: 44)
                 if height == .compact { label.labelStyle(.iconOnly) } else { label }
             }
+            .accessibilityValue(playback.chosen.isEmpty ? "" : "Only some kinds")
         }
         .font(.subheadline)
         .lineLimit(1)

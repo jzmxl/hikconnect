@@ -92,8 +92,11 @@ more or less time, or tap the day to jump further. The buttons beside play go to
 and after. **Go live** returns to now, and from live, the **30** button replays the last half
 minute. Swiping to another camera shows the same moment there.
 
-**Motion** lists everything that moved in a day. Reolink NVRs also say whether it was a person,
-vehicle or animal, and you can show only those.
+**Motion** lists everything that moved in a day. For Reolink cameras you can show only some kinds: any motion,
+people, vehicles and animals, and for cameras that can tell, line crossing, zone intrusion, zone loitering,
+forgotten objects and object removal. Choose as many as you like. The timeline's marks, the buttons to the motion
+before and after, and **Skip to motion** then go by the same kinds, until you leave the camera. The last five only
+happen if their lines and zones have been set up in Reolink's app.
 
 The **1×** button beside **Go live** plays at half, twice or four times the speed. Some NVRs won't send
 recordings any faster, and then the app says how fast it's really going. **Skip to motion**, in the same

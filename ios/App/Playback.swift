@@ -153,7 +153,14 @@ import UIKit
     private(set) var position = Date.distantPast
     private(set) var hasPicture = false
     private(set) var footage: [Footage] = []
+    /// What's to be shown of what moved.
     private(set) var motion: [Motion] = []
+    /// Everything that was reported.
+    private var reported: [Motion] = []
+    /// The kinds the camera can tell apart.
+    private(set) var kinds: Set<Motion.Kind> = []
+    /// The kinds to show, on the timeline too, or none for everything.
+    var chosen: Set<Motion.Kind> = [] { didSet { if chosen != oldValue { motion = reported.shown(only: chosen) } } }
     private(set) var isScrubbing = false
     @ObservationIgnored var onFailure: (StreamFailure) -> Void = { _ in }
     /// Playback has reached the present.
@@ -316,11 +323,12 @@ import UIKit
         Task {
             if await seen.value { return }
             while state == .loading || isScrubbing { try? await Task.sleep(for: .seconds(0.5)) }
-            guard let moved = await source.motion(channel: channel, day: day)?.joined(),
-                  moved.map(\.span).length < found.length * 0.95 else { return }
+            guard let moved = await source.motion(channel: channel, day: day),
+                  moved.joined().map(\.span).length < found.length * 0.95 else { return }
             // It may have been asked about again meanwhile, and have answered.
-            guard !motion(on: day).contains(where: { $0.seen != nil }) else { return }
+            guard !reported.contains(where: { $0.seen != nil && NVRTime.startOfDay($0.span.start) == day }) else { return }
             replaceMotion(of: day, with: moved)
+            if watcher == nil, kinds.isEmpty { kinds = await source.kinds(channel: channel) }
         }
     }
 
@@ -337,7 +345,8 @@ import UIKit
         looked.insert(day)
         // One that began before midnight comes with the day before.
         let today = day..<day + 86400
-        motion = (motion.filter { !today.contains($0.span.start) } + new.filter { today.contains($0.span.start) }).sorted { $0.span.start < $1.span.start }
+        reported = reported.filter { !today.contains($0.span.start) } + new.filter { today.contains($0.span.start) }
+        motion = reported.shown(only: chosen)
     }
 
     /// Someone may have come since the day was listed.
@@ -461,6 +470,11 @@ import UIKit
 
     func motion(on day: Date) -> [Motion] {
         motion.filter { NVRTime.startOfDay($0.span.start) == NVRTime.startOfDay(day) }
+    }
+
+    /// The kinds there are to choose from on a day.
+    func choices(on day: Date) -> Set<Motion.Kind> {
+        reported.filter { NVRTime.startOfDay($0.span.start) == NVRTime.startOfDay(day) }.reduce(into: kinds.union(chosen)) { $0.formUnion($1.kinds) }
     }
 
     /// Makes sure a day's footage and motion are on their way.

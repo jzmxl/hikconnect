@@ -1099,6 +1099,21 @@ final class CamerasUITests: XCTestCase {
         app.buttons["Person"].firstMatch.tap()
         sleep(1)
         shot("nb people only")
+        XCTAssert(motion.firstMatch.label.contains("Person"), motion.firstMatch.label)
+        // Two kinds together, then only one, from the far end of the row
+        app.buttons["Vehicle"].firstMatch.tap()
+        waitFor(motion.element(boundBy: 0), label: ".*(Person|Vehicle).*")
+        app.buttons["Person"].firstMatch.tap()
+        app.buttons["Vehicle"].firstMatch.tap()
+        let row = app.scrollViews["kinds"], removal = row.buttons["Object removal"], crossing = row.buttons["Line crossing"]
+        for _ in 0..<5 where !removal.isHittable { row.swipeLeft() }
+        XCTAssert(removal.isHittable)
+        shot("nba more kinds")
+        for _ in 0..<5 where !crossing.isHittable { row.swipeRight() }
+        crossing.tap()
+        sleep(1)
+        shot("nbb line crossing")
+        XCTAssert(motion.firstMatch.label.contains("Line crossing"), motion.firstMatch.label)
         motion.firstMatch.tap()
         let time = app.staticTexts["recorded-time"], pause = app.buttons["Pause"]
         XCTAssert(time.waitForExistence(timeout: 5))

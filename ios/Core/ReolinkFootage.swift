@@ -46,6 +46,11 @@ extension Motion.Kind {
         case "dog_cat": self = .animal
         case "visitor": self = .visitor
         case "package": self = .package
+        case "crossline": self = .crossing
+        case "intrude", "intrusion": self = .zone
+        case "loitering": self = .loitering
+        case "legacy": self = .left
+        case "loss": self = .taken
         case "sched", "manual", "timing", "none": return nil
         default: self = .other
         }
@@ -111,6 +116,8 @@ final class ReolinkFootage: FootageSource, @unchecked Sendable {
     /// Days that were over when they were listed, so nothing can be added.
     private var final: Set<Day> = []
     private var offset: TimeInterval?
+    /// The rules each camera can be given, once asked.
+    private var rules: [Int: Int]?
     private var _way = Way.files
     /// Seeking stays in force, and not every recorder can.
     private var _canSeek = true
@@ -203,20 +210,44 @@ final class ReolinkFootage: FootageSource, @unchecked Sendable {
 
     func motion(channel: Int, day: Date) async -> [Motion]? {
         let span = Footage(start: NVRTime.startOfDay(day), end: NVRTime.startOfDay(day) + 86399)
-        if let found = await visiting(channel, { await moments(channel, span) }) ?? nil { return found.joined() }
+        if let found = await visiting(channel, { await moments(channel, span) }) ?? nil { return found }
         // Roughly, then, from why each file was recorded.
         return await files(channel, day, .full)?.compactMap { file in
             let kinds = Set(file.reasons.compactMap(Motion.Kind.init))
             return kinds.isEmpty ? nil : Motion(span: Footage(start: file.start, end: file.end), kinds: kinds)
-        }.joined()
+        }
     }
+
+    /// Every camera is listed at once, with a bit for each rule it can be given.
+    func kinds(channel: Int) async -> Set<Motion.Kind> {
+        let basic: Set<Motion.Kind> = [.other, .person, .vehicle, .animal]
+        let known = lock.withLock { rules }
+        var all = known
+        if all == nil {
+            guard let reply = await visiting(channel, { await self.hub.ask(199, about: channel) { _ in (nil, "", "") } }) ?? nil,
+                  reply.code < 300, let text = reply.text else { return basic }
+            all = Dictionary(text.all("item").compactMap { item in item.int("chnID").map { ($0, item.int("smartAI") ?? 0) } }, uniquingKeysWith: { first, _ in first })
+            lock.withLock { rules = all }
+        }
+        let bits = all?[channel] ?? 0
+        return basic.union([Motion.Kind.crossing, .zone, .loitering, .left, .taken].enumerated().filter { bits >> ($0.offset + 1) & 1 == 1 }.map(\.element))
+    }
+
+    /// What Reolink's app asks for, then what older recorders were seen to take.
+    private static let alarms = ["md, pir, other, package, io, people, face, vehicle, dog_cat, visitor, cry, crossline, intrude, loitering, legacy, loss, answer",
+                                 "md, pir, io, people, face, vehicle, dog_cat, visitor, other, package, cry, crossline, intrusion, loitering, legacy, loss"]
 
     private func moments(_ channel: Int, _ span: Footage) async -> [Motion]? {
         let header = "<Extension version=\"1.1\">\n<channelId>\(channel)</channelId>\n</Extension>", to = UInt8(clamping: channel + 1)
         @Sendable func body(_ inside: String) -> String { "<body>\n<findAlarmVideo version=\"1.1\">\n<channelId>\(channel)</channelId>\(inside)\n</findAlarmVideo>\n</body>" }
-        guard let opened = await hub.ask(272, about: channel, patience: 15, {
-            (to, header, body("\($0.uid(channel))\n<logicChnBitmap>255</logicChnBitmap>\n<streamType>0</streamType>\n<notSearchVideo>0</notSearchVideo>\n\(NVRTime.tags(span))\n<alarmType>md, pir, io, people, face, vehicle, dog_cat, visitor, other, package, cry, crossline, intrusion, loitering, legacy, loss</alarmType>"))
-        }), opened.code < 300, let handle = opened.text?.int("fileHandle") else { return nil }
+        var opened: Int?
+        for alarms in Self.alarms where opened == nil {
+            guard let reply = await hub.ask(272, about: channel, patience: 15, {
+                (to, header, body("\($0.uid(channel))\n<logicChnBitmap>255</logicChnBitmap>\n<streamType>0</streamType>\n<notSearchVideo>0</notSearchVideo>\n\(NVRTime.tags(span))\n<alarmType>\(alarms)</alarmType>"))
+            }) else { return nil }
+            if reply.code < 300 { opened = reply.text?.int("fileHandle") }
+        }
+        guard let handle = opened else { return nil }
         let page = body("\n<fileHandle>\(handle)</fileHandle>")
         var found: [Motion] = []
         for _ in 0..<200 {

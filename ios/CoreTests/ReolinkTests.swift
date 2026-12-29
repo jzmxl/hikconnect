@@ -399,7 +399,13 @@ final class ReolinkTests: XCTestCase {
             XCTAssertGreaterThan(found?.length ?? 0, 20 * 3600)
             let motion = await footage.motion(channel: 0, day: day) ?? []
             XCTAssertGreaterThan(motion.count, 60)
-            XCTAssertEqual(Set(motion.flatMap(\.known)), [.person, .vehicle, .animal, .other])
+            let rules: Set<Motion.Kind> = [.crossing, .zone, .loitering, .left, .taken], basic: Set<Motion.Kind> = [.person, .vehicle, .animal, .other]
+            XCTAssertEqual(Set(motion.flatMap(\.kinds)), rules.union(basic))
+            // What each camera can tell apart
+            let kinds = [await footage.kinds(channel: 0), await footage.kinds(channel: 1), await footage.kinds(channel: 2)]
+            XCTAssertEqual(kinds, [rules.union(basic), basic.union([.crossing]), basic])
+            // A rule's moment, rather than all of what set it off
+            if digit == 1 { XCTAssertEqual(motion.shown(only: [.crossing]).first.map { $0.span.end.timeIntervalSince($0.span.start) }, 10) }
             XCTAssertLessThan(motion.first.map { $0.span.end.timeIntervalSince($0.span.start) } ?? 0, digit == 1 ? 60 : 301)
             hub.close()
         }

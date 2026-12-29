@@ -115,10 +115,17 @@ protocol FootageSource: AnyObject, Sendable {
     func clockOffset() async -> TimeInterval?
     /// What was recorded in a day, or nil if the recorder won't say.
     func footage(channel: Int, day: Date) async -> [Footage]?
+    /// Everything reported, which may overlap.
     func motion(channel: Int, day: Date) async -> [Motion]?
+    /// The kinds of motion a camera can tell apart.
+    func kinds(channel: Int) async -> Set<Motion.Kind>
     /// `speed` is how many times faster than it happened it's wanted, at least 1.
     /// Not every recorder can. Infinite is to copy it: as fast as it can come,
     /// with nothing left out.
     func replay(channel: Int, span: Footage, quality: Quality, speed: Double, queue: DispatchQueue,
                 onEvent: @escaping (ReplayEvent) -> Void, onEnd: @escaping (StreamFailure) -> Void) -> ReplayFeed
+}
+
+extension FootageSource {
+    func kinds(channel _: Int) async -> Set<Motion.Kind> { [.other] }
 }

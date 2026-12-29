@@ -8,17 +8,13 @@ struct MotionList: View {
     let camera: String
     @State var day: Date
     let onPick: (Date) -> Void
-    @State private var only: Motion.Kind?
     @State private var isLooking = true
     @State private var clip: Clip?
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
 
-    private var all: [Motion] { playback.motion(on: day) }
-    private var kinds: [Motion.Kind] { Motion.Kind.allCases.filter { kind in all.contains { $0.known.contains(kind) } } }
-    private var shown: [Motion] { all.reversed().filter { only == nil || $0.known.contains(only!) } }
-
     var body: some View {
+        let shown = Array(playback.motion(on: day).reversed()), choices = playback.choices(on: day)
         NavigationStack {
             List(shown, id: \.self) { motion in
                 HStack(spacing: 6) {
@@ -35,11 +31,11 @@ struct MotionList: View {
             .scrollContentBackground(.hidden)
             .background(theme.background)
             .overlay {
-                if all.isEmpty {
-                    if isLooking { ProgressView() } else { Text(frigate == nil ? "No motion found on this day" : "No events on this day").foregroundStyle(Color.quiet) }
+                if shown.isEmpty {
+                    if isLooking { ProgressView() } else { Text(nothing).foregroundStyle(Color.quiet) }
                 }
             }
-            .safeAreaInset(edge: .top) { if kinds.count > 1 { filter } }
+            .safeAreaInset(edge: .top) { if choices.count > 1 { filter(choices) } }
             .navigationTitle(TimeText.day(day, now: playback.now))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -57,7 +53,7 @@ struct MotionList: View {
         .presentationDetents([.medium, .large])
         .preferredColorScheme(.dark)
         .task(id: day) {
-            (only, isLooking) = (nil, true)
+            isLooking = true
             await playback.look(at: day)
             // The motion comes a little after the footage.
             try? await Task.sleep(for: .seconds(6))
@@ -90,21 +86,39 @@ struct MotionList: View {
         }
     }
 
-    private var filter: some View {
-        ScrollView(.horizontal) {
+    private var nothing: String {
+        if !playback.chosen.isEmpty { return "Nothing of that kind on this day" }
+        return frigate == nil ? "No motion found on this day" : "No events on this day"
+    }
+
+    /// Any number of them together. The timeline shows the same.
+    private func filter(_ choices: Set<Motion.Kind>) -> some View {
+        // Plain motion goes first, and the rest in order.
+        let kinds: [Motion.Kind] = choices.sorted { ($0 == .other ? -1 : $0.rawValue) < ($1 == .other ? -1 : $1.rawValue) }
+        return ScrollView(.horizontal) {
             HStack(spacing: 8) {
-                chip("All", isOn: only == nil) { only = nil }
-                ForEach(kinds, id: \.self) { kind in chip(kind.name, isOn: only == kind) { only = kind } }
+                chip("All", isOn: playback.chosen.isEmpty) { playback.chosen = [] }
+                ForEach(kinds, id: \.self) { kind in
+                    chip(kind == .other ? "Any motion" : kind.name, symbol: kind.symbol, isOn: playback.chosen.contains(kind)) {
+                        playback.chosen.formSymmetricDifference([kind])
+                    }
+                }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
         }
         .scrollIndicators(.hidden)
+        .accessibilityIdentifier("kinds")
         .background(theme.background)
     }
 
-    private func chip(_ text: String, isOn: Bool, action: @escaping () -> Void) -> some View {
-        Button(text, action: action)
+    private func chip(_ text: String, symbol: String? = nil, isOn: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if let symbol { Image(systemName: symbol).imageScale(.small).accessibilityHidden(true) }
+                Text(text)
+            }
+        }
             .font(.subheadline.weight(isOn ? .semibold : .regular))
             .foregroundStyle(isOn ? Color.black : .white)
             .padding(.horizontal, 14)
@@ -122,6 +136,11 @@ extension Motion.Kind {
         case .vehicle: "Vehicle"
         case .animal: "Animal"
         case .package: "Package"
+        case .crossing: "Line crossing"
+        case .zone: "Zone intrusion"
+        case .loitering: "Zone loitering"
+        case .left: "Forgotten object"
+        case .taken: "Object removal"
         case .other: "Motion"
         }
     }
@@ -133,6 +152,11 @@ extension Motion.Kind {
         case .vehicle: "car.fill"
         case .animal: "pawprint.fill"
         case .package: "shippingbox.fill"
+        case .crossing: "figure.walk.departure"
+        case .zone: "square.dashed"
+        case .loitering: "figure.stand"
+        case .left: "bag.fill"
+        case .taken: "bag.badge.minus"
         case .other: "figure.walk.motion"
         }
     }
