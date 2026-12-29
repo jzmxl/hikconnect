@@ -3,6 +3,7 @@ import SwiftUI
 /// Everything that moved in a day, latest first, to play from.
 struct MotionList: View {
     let playback: Playback
+    let frigate: Frigate?
     @State var day: Date
     let onPick: (Date) -> Void
     @State private var only: Motion.Kind?
@@ -16,7 +17,7 @@ struct MotionList: View {
 
     var body: some View {
         NavigationStack {
-            List(shown, id: \.span.start) { motion in
+            List(shown, id: \.self) { motion in
                 Button { onPick(motion.span.start - 3) } label: { row(motion) }
                     .listRowBackground(theme.surface)
                     .accessibilityIdentifier("motion")
@@ -25,7 +26,7 @@ struct MotionList: View {
             .background(theme.background)
             .overlay {
                 if all.isEmpty {
-                    if isLooking { ProgressView() } else { Text("No motion found on this day").foregroundStyle(Color.quiet) }
+                    if isLooking { ProgressView() } else { Text(frigate == nil ? "No motion found on this day" : "No events on this day").foregroundStyle(Color.quiet) }
                 }
             }
             .safeAreaInset(edge: .top) { if kinds.count > 1 { filter } }
@@ -55,12 +56,27 @@ struct MotionList: View {
 
     private func row(_ motion: Motion) -> some View {
         HStack(spacing: 14) {
-            Image(systemName: motion.known.first?.symbol ?? "figure.walk.motion").foregroundStyle(theme.accent).frame(width: 28)
-            Text(motion.known.map(\.name).formatted(.list(type: .and))).foregroundStyle(.white)
+            if let seen = motion.seen, let frigate {
+                SeenPicture(seen: seen, frigate: frigate).frame(width: 64, height: 64)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(seen.name).foregroundStyle(.white)
+                    Text(seen.detail).font(.footnote).foregroundStyle(Color.quiet).lineLimit(2)
+                }
+            } else {
+                plain(motion)
+            }
             Spacer()
             Text(TimeText.time(motion.span.start)).monospacedDigit().foregroundStyle(Color.quiet)
         }
         .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func plain(_ motion: Motion) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: motion.known.first?.symbol ?? "figure.walk.motion").foregroundStyle(theme.accent).frame(width: 28)
+            Text(motion.known.map(\.name).formatted(.list(type: .and))).foregroundStyle(.white)
+        }
     }
 
     private var filter: some View {

@@ -10,6 +10,8 @@ struct SettingsView: View {
     @AppStorage("matchesIcon") private var matchesIcon = false
 
     private var theme: Theme { .named(themeID) }
+    /// The camera that Frigate watches too.
+    private var watched: String? { store.models.first { $0.id == store.frigate?.saved.model }?.camera.name }
 
     var body: some View {
         NavigationStack {
@@ -31,6 +33,14 @@ struct SettingsView: View {
                 }
                 .listRowBackground(theme.surface)
                 ForEach(store.sites) { site in recorder(site) }
+                Section {
+                    NavigationLink { FrigateSetup(store: store).environment(\.theme, theme) } label: {
+                        LabeledContent("Frigate", value: watched ?? "Off")
+                    }
+                } footer: {
+                    Text("Shows who and what Frigate saw on one of your cameras.")
+                }
+                .listRowBackground(theme.surface)
                 Section {
                     NavigationLink("Add a recorder") { setup(nil, title: "Add a recorder") }
                 } footer: {

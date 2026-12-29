@@ -116,7 +116,7 @@ struct GridView: View {
     }
 
     private func tile(_ model: CameraModel, isAlone: Bool) -> some View {
-        Tile(model: model, isAlone: isAlone, house: store.isMixed ? store.site(of: model)?.name : nil)
+        Tile(model: model, isAlone: isAlone, frigate: store.frigate(for: model.id), house: store.isMixed ? store.site(of: model)?.name : nil)
     }
 
     private func move(_ model: CameraModel, in models: [CameraModel], by step: Int) {
@@ -244,6 +244,7 @@ private struct TileStyle: ButtonStyle {
 private struct Tile: View {
     let model: CameraModel
     let isAlone: Bool
+    let frigate: Frigate?
     /// Whose it is, when that isn't plain from where it is.
     var house: String?
     @Environment(\.theme) private var theme
@@ -276,6 +277,9 @@ private struct Tile: View {
                 .padding(.bottom, isAlone ? 12 : 8)
                 .padding(.top, 28)
                 .background(LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom))
+            }
+            .overlay(alignment: .topLeading) {
+                if let seen = frigate?.latest { SeenBadge(seen: seen).padding(isAlone ? 12 : 8) }
             }
             .clipShape(.rect(cornerRadius: look.corner, style: .continuous))
             .overlay {

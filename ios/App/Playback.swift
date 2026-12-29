@@ -170,6 +170,8 @@ import UIKit
     var isActive: Bool { state != .off }
 
     private let source: FootageSource
+    /// Knows better what moved, if the camera has one.
+    private let watcher: SightingSource?
     private let times: PlaybackTimes
     @ObservationIgnored private var usual: TimeInterval?
     /// The motion last skipped to. It isn't left until it has been shown.
@@ -197,8 +199,8 @@ import UIKit
     @ObservationIgnored private var watchdog: Timer?
     @ObservationIgnored private let views = NSHashTable<AnyObject>.weakObjects()
 
-    init(id: Int, channel: Int, source: FootageSource, times: PlaybackTimes) {
-        (self.id, self.channel, self.source, self.times) = (id, channel, source, times)
+    init(id: Int, channel: Int, source: FootageSource, watcher: SightingSource? = nil, times: PlaybackTimes) {
+        (self.id, self.channel, self.source, self.watcher, self.times) = (id, channel, source, watcher, times)
         // The next camera is asked for the same moment before the clock is asked again.
         if let offset = source.knownClockOffset { clockOffset = offset }
     }
@@ -236,6 +238,8 @@ import UIKit
 
     private func fetch(_ day: Date) async {
         let began = Date.now
+        // Someone else is asked, so it needn't wait for the recorder.
+        let seen = Task { await seek(day) }
         let found = await source.footage(channel: channel, day: day)
         times.add("camera \(channel) list: \(found.map { "\($0.count) stretches" } ?? "none") after \(Self.seconds(since: began))")
         guard let found else { return }
@@ -244,14 +248,34 @@ import UIKit
         // Extra, so it never holds up playing. An NVR that can't tell motion
         // apart may answer with everything, which says nothing.
         Task {
+            if await seen.value { return }
             while state == .loading || isScrubbing { try? await Task.sleep(for: .seconds(0.5)) }
             guard let moved = await source.motion(channel: channel, day: day)?.joined(),
                   moved.map(\.span).length < found.length * 0.95 else { return }
-            looked.insert(day)
-            // Asking again gives the same again, or more.
-            motion = (motion.filter { !(day..<day + 86400).contains($0.span.start) } + moved).sorted { $0.span.start < $1.span.start }
+            // It may have been asked about again meanwhile, and have answered.
+            guard !motion(on: day).contains(where: { $0.seen != nil }) else { return }
+            replaceMotion(of: day, with: moved)
         }
     }
+
+    /// Fills in a day from who and what was recognised. If that's nothing, or
+    /// there's no telling, it's left to what the recorder says moved.
+    private func seek(_ day: Date) async -> Bool {
+        guard let watcher, let found = await watcher.sightings(from: day - clockOffset, to: day + 86400 - clockOffset), !found.isEmpty else { return false }
+        replaceMotion(of: day, with: found.motion(clockOffset: clockOffset, now: now))
+        return true
+    }
+
+    /// Asking again gives the same again, or more.
+    private func replaceMotion(of day: Date, with new: [Motion]) {
+        looked.insert(day)
+        // One that began before midnight comes with the day before.
+        let today = day..<day + 86400
+        motion = (motion.filter { !today.contains($0.span.start) } + new.filter { today.contains($0.span.start) }).sorted { $0.span.start < $1.span.start }
+    }
+
+    /// Someone may have come since the day was listed.
+    func lookAgain() async { _ = await seek(NVRTime.startOfDay(now)) }
 
     /// Where to begin for a chosen time, or nil if nothing was recorded from
     /// then on. Anything uncertain is worth trying.
@@ -374,7 +398,11 @@ import UIKit
     }
 
     /// Makes sure a day's footage and motion are on their way.
-    func look(at day: Date) async { await list(dayOf: day) }
+    func look(at day: Date) async {
+        let day = NVRTime.startOfDay(day), isListed = listing[day] != nil
+        await list(dayOf: day)
+        if isListed { _ = await seek(day) }
+    }
 
     /// Now that the day's footage is known, moves on if there was none at the
     /// place chosen.
@@ -612,10 +640,15 @@ enum TimeText {
         return formatter
     }
 
-    private static let seconds = formatter("jmmss"), minutes = formatter("jmm"), days = formatter("EEEdMMM")
+    private static let seconds = formatter("jmmss"), minutes = formatter("jmm"), days = formatter("EEEdMMM"), weekdays = formatter("EEE")
 
     static func time(_ date: Date) -> String { seconds.string(from: date) }
     static func short(_ date: Date) -> String { minutes.string(from: date) }
+
+    /// Without the seconds, and with the day if it isn't today.
+    static func brief(_ date: Date, now: Date) -> String {
+        NVRTime.calendar.isDate(date, inSameDayAs: now) ? short(date) : weekdays.string(from: date) + " " + short(date)
+    }
 
     static func day(_ date: Date, now: Date) -> String {
         if NVRTime.calendar.isDate(date, inSameDayAs: now) { return "Today" }

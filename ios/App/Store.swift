@@ -197,8 +197,8 @@ func age(_ seconds: TimeInterval) -> String {
         return stream
     }
 
-    func playback(for model: CameraModel) -> Playback {
-        let playback = Playback(id: model.id, channel: model.camera.channel, source: footage, times: times)
+    func playback(for model: CameraModel, watcher: SightingSource?) -> Playback {
+        let playback = Playback(id: model.id, channel: model.camera.channel, source: footage, watcher: watcher, times: times)
         playback.onFailure = { [weak self] in self?.failed($0) }
         return playback
     }
@@ -254,10 +254,12 @@ func age(_ seconds: TimeInterval) -> String {
     private var order = UserDefaults.standard.array(forKey: "order") as? [Int] ?? []
     let recorder = Recorder()
     let floating = FloatingPicture()
+    /// Watches one of the cameras too, if the person has it.
+    private(set) var frigate: Frigate?
     @ObservationIgnored private var isActive = false
     /// What happened during the last attempt to add a recorder, if it failed.
     @ObservationIgnored private(set) var failureDetails: String?
-    private static let key = "sites", oldKey = "nvr"
+    private static let key = "sites", oldKey = "nvr", frigateKey = "frigate"
 
     init() {
         floating.onEnd = { [weak self] in
@@ -278,6 +280,20 @@ func age(_ seconds: TimeInterval) -> String {
             sites.append(watched(Site(id: saved.id, name: saved.name, login: login, cameras: saved.cameras,
                                       loginRejected: saved.loginRejected || password == nil, isApart: saved.isApart ?? false)))
         }
+        frigate = defaults.data(forKey: Self.frigateKey).flatMap { try? JSONDecoder().decode(SavedFrigate.self, from: $0) }
+            .map { Frigate($0, password: Keychain.password(for: Frigate.keychainID) ?? "") }
+    }
+
+    /// Whoever else watches a camera.
+    func frigate(for id: Int?) -> Frigate? { frigate?.saved.model == id ? frigate : nil }
+
+    /// Changes which Frigate there is, or that there is one.
+    func watch(_ new: SavedFrigate?, password: String = "") {
+        frigate?.end()
+        frigate = new.map { Frigate($0, password: password) }
+        UserDefaults.standard.set(new.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.frigateKey)
+        Keychain.set(password.isEmpty ? nil : password, for: Frigate.keychainID)
+        if isActive { frigate?.start() }
     }
 
     func site(of model: CameraModel) -> Site? { sites.first { $0.models.contains { $0 === model } } }
@@ -352,7 +368,9 @@ func age(_ seconds: TimeInterval) -> String {
         Keychain.set(nil, for: site.id)
         Keychain.set(nil, for: site.id, isShared: true)
         sites.removeAll { $0 === site }
-        order.removeAll { $0 / 1000 == site.id } // the next one may get its number
+        // The next one may get its number.
+        order.removeAll { $0 / 1000 == site.id }
+        if let frigate, frigate.saved.model / 1000 == site.id { watch(nil) }
         keepOrder()
     }
 
@@ -405,10 +423,12 @@ func age(_ seconds: TimeInterval) -> String {
         isActive = true
         share()
         for site in sites { site.start() }
+        frigate?.start()
     }
 
     func pause() {
         isActive = false
+        frigate?.stop()
         for site in sites { site.stop() }
         // The widgets get the pictures just taken.
         let models = models, task = UIApplication.shared.beginBackgroundTask()

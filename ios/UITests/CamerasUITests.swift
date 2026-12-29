@@ -397,6 +397,106 @@ final class CamerasUITests: XCTestCase {
         waitFor(app.staticTexts["headline"], label: "All 4 live")
     }
 
+    /// Who and what Frigate saw, on the one camera it's set up for.
+    func testFrigate() {
+        signIn()
+        func openSetup() {
+            app.buttons["Settings"].tap()
+            let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Frigate'")).firstMatch
+            for _ in 0..<6 where !(row.exists && row.isHittable) { app.swipeUp() }
+            row.tap()
+            XCTAssert(app.textFields["frigate-address"].waitForExistence(timeout: 5))
+        }
+        openSetup()
+        type("127.0.0.1:5051", into: app.textFields["frigate-address"])
+        app.buttons["Connect"].tap()
+        XCTAssert(app.staticTexts["This Frigate asks for a login. Enter its username and password."].waitForExistence(timeout: 10))
+        type("viewer", into: app.textFields["frigate-user"])
+        type("wrong", into: app.secureTextFields["frigate-password"])
+        app.buttons["Connect"].tap()
+        XCTAssert(app.staticTexts["Frigate didn’t accept that username and password."].waitForExistence(timeout: 10))
+        type("frigate pass", into: app.secureTextFields["frigate-password"])
+        app.buttons["Connect"].tap()
+        let mine = app.buttons["frigate-model"]
+        XCTAssert(mine.waitForExistence(timeout: 10))
+        mine.tap()
+        XCTAssert(app.buttons["Garden"].waitForExistence(timeout: 3))
+        app.buttons["Garden"].tap()
+        // Its other half is found by name
+        XCTAssert(app.staticTexts["This camera now shows Frigate’s events instead of plain motion. The others stay as they are."].waitForExistence(timeout: 5))
+        shot("fa setting up Frigate")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssert(app.buttons["Frigate, Garden"].waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        let notNow = app.buttons["Not Now"]
+        if notNow.waitForExistence(timeout: 3) { notNow.tap() }
+
+        waitFor(camera(2), label: "Garden, Live.*Dog at .*|.*Dog at .*Garden, Live")
+        _ = nvr("visit?on=1")
+        waitFor(camera(2), label: ".*Person there now.*", 25)
+        shot("fb someone's there")
+        _ = nvr("visit?on=0")
+        waitFor(camera(2), label: ".*Person at .*", 25)
+        XCTAssertEqual(camera(1).label, "Drive, Live")
+
+        camera(2).tap()
+        XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
+        let seen = app.buttons.matching(identifier: "seen")
+        XCTAssert(seen.firstMatch.waitForExistence(timeout: 10))
+        sleep(2)
+        shot("fc who came")
+        XCTAssert(seen.element(boundBy: 0).label.hasPrefix("Person at "), seen.element(boundBy: 0).label)
+        let dog = seen.element(boundBy: 1)
+        XCTAssert(dog.label.hasPrefix("Dog at "), dog.label)
+        let came = dog.label.split { !$0.isNumber }.compactMap { Int($0) }.suffix(2).reduce(0) { $0 * 60 + $1 } * 60
+        dog.tap()
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 5))
+        sleep(2)
+        shot("fd the dog, played back")
+        XCTAssert(isGrey(colours()), "not the recording: \(colours())")
+        // The label has no seconds, and playing began just before
+        XCTAssertEqual(Double(shownTime() - came), 30, accuracy: 45)
+
+        XCTAssertFalse(app.buttons["Motion"].exists)
+        app.buttons["Events"].tap()
+        let rows = app.buttons.matching(identifier: "motion")
+        XCTAssert(rows.firstMatch.waitForExistence(timeout: 5))
+        sleep(2)
+        shot("fe the day's list")
+        XCTAssert(rows.element(boundBy: 0).label.contains("Front doorstep"), rows.element(boundBy: 0).label)
+        app.buttons["Vehicle"].tap()
+        sleep(1)
+        XCTAssertEqual(rows.count, 1)
+        XCTAssert(rows.firstMatch.label.contains("Garden gate, Front doorstep, 4 minutes"), rows.firstMatch.label)
+        rows.firstMatch.tap()
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 5))
+        sleep(2)
+        let car = shownTime()
+        app.buttons["Next event"].tap()
+        sleep(3)
+        // From 70 minutes before the tests to 25
+        XCTAssertEqual(Double(shownTime() - car), 2700, accuracy: 15)
+        app.buttons["Back to all cameras"].tap()
+
+        openFirstCamera()
+        sleep(3)
+        XCTAssertFalse(seen.firstMatch.exists, "on a camera that Frigate doesn't watch")
+        XCTAssert(app.buttons["Motion"].exists)
+        XCTAssertFalse(app.buttons["Events"].exists)
+        app.buttons["Back to all cameras"].tap()
+
+        // It's remembered, and goes when told to
+        app.terminate()
+        app.launch()
+        waitFor(camera(2), label: ".*Person at .*", 25)
+        openSetup()
+        app.buttons["Stop using Frigate"].tap()
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssert(app.buttons["Frigate, Off"].waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        waitFor(camera(2), label: "Garden, Live")
+    }
+
     func testShowingOneAfterAnother() {
         signIn()
         waitFor(app.staticTexts["headline"], label: "All 4 live")

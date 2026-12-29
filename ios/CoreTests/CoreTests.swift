@@ -273,6 +273,51 @@ final class PlaybackTests: XCTestCase {
         XCTAssertNil(motion.next(after: noon + 620))
     }
 
+    func testFrigateAddresses() {
+        XCTAssertEqual(FrigateAddress(" 192.168.1.60 ")?.text, "http://192.168.1.60:5000")
+        XCTAssertEqual(FrigateAddress("192.168.1.60:5050/review?x=1")?.text, "http://192.168.1.60:5050")
+        XCTAssertEqual(FrigateAddress("https://frigate.example.com/")?.text, "https://frigate.example.com")
+        for wrong in ["", "  ", "not an address", "ftp://a", "http://"] { XCTAssertNil(FrigateAddress(wrong), wrong) }
+        let at = Date(timeIntervalSince1970: 1_700_000_000.7)
+        XCTAssertEqual(FrigateAddress("a")?.events(camera: "front door&x", from: at, to: at + 60, limit: 1).absoluteString,
+                       "http://a:5000/api/events?cameras=front%20door%26x&after=1700000000&before=1700000060&limit=1&include_thumbnails=0")
+        XCTAssertEqual(FrigateAddress("a")?.thumbnail("1700000000.7-abc").absoluteString, "http://a:5000/api/events/1700000000.7-abc/thumbnail.jpg")
+    }
+
+    /// Shaped like version 0.17's.
+    func testReadsWhatFrigateSaw() throws {
+        let seen = try XCTUnwrap(FrigateReply.sightings(Data("""
+        [{"id":"3-c","camera":"front","label":"person","zones":["front_doorstep"],"start_time":1700000300.5,"end_time":null,"has_clip":true,
+          "sub_label":null,"top_score":null,"box":null,"data":{"box":[0.4,0.3],"path_data":[[[0.7,0.9],1700000301.1]]}},
+         {"id":"2-b","camera":"front","label":"person","zones":[],"start_time":1700000200,"end_time":1700000239.5,"sub_label":"sam"},
+         {"id":"1-a","label":"car","zones":["garden_gate","front_doorstep"],"start_time":1700000100,"end_time":1700000110,"sub_label":["blue car",0.9]},
+         {"id":"0-x","label":"person"}, 7]
+        """.utf8)))
+        XCTAssertEqual(seen.map(\.id), ["1-a", "2-b", "3-c"])
+        XCTAssertEqual(seen.map(\.name), ["Blue car", "Sam", "Person"])
+        XCTAssertEqual(seen.map(\.kind), [.vehicle, .person, .person])
+        XCTAssertEqual(seen[0].places, ["Garden gate", "Front doorstep"])
+        XCTAssertNil(seen[2].end)
+        XCTAssertNil(FrigateReply.sightings(Data("<html>".utf8)))
+        XCTAssertEqual(FrigateReply.cameras(Data(#"{"cameras":{"garden":{"a":[1]},"front":{}},"mqtt":{}}"#.utf8)), ["front", "garden"])
+        XCTAssertNil(FrigateReply.cameras(Data(#"{"hello":1}"#.utf8)))
+
+        // On the recorder's clock, each by itself however close together
+        let now = Date(timeIntervalSince1970: 1_700_000_400)
+        let motion = seen.motion(clockOffset: 3600, now: now + 3600)
+        XCTAssertEqual(motion.map(\.span.start), seen.map { $0.start + 3600 })
+        XCTAssertEqual(motion[1].span.end.timeIntervalSince(motion[1].span.start), 39.5, accuracy: 0.01)
+        XCTAssertEqual(motion[2].span.end, now + 3600)
+    }
+
+    func testMatchesCamerasByName() {
+        let frigate = ["doorbell", "front", "garden", "street_right"]
+        XCTAssertEqual(likelyMatch(for: "FRONT DOOR", among: frigate), "front")
+        XCTAssertEqual(likelyMatch(for: "Street Right", among: frigate), "street_right")
+        XCTAssertNil(likelyMatch(for: "Camera 2", among: frigate))
+        XCTAssertNil(likelyMatch(for: "Side", among: ["side_left", "side_right"]))
+    }
+
     func testLinks() throws {
         func link(_ text: String) -> CameraLink? { URL(string: text).flatMap(CameraLink.init) }
         let cameras = [(1, "Drive"), (1001, "Front door"), (2, "1001")]

@@ -520,6 +520,8 @@ func (s *stream) sendStamped(conn io.Writer, out *sync.Mutex, frames <-chan [][]
 func main() {
 	rtsp := flag.String("rtsp", "127.0.0.1:8554", "")
 	web := flag.String("http", "127.0.0.1:8080", "")
+	open := flag.String("frigate", "127.0.0.1:5050", "")
+	locked := flag.String("frigate-locked", "127.0.0.1:5051", "")
 	flag.Parse()
 	streams := map[string]*stream{
 		"101": load("wide.h264"), "102": load("small.h264"),
@@ -596,8 +598,10 @@ func main() {
 		defer mu.Unlock()
 		reolinkMu.Lock()
 		defer reolinkMu.Unlock()
-		fmt.Fprintf(w, `{"wrong":%d,"accepted":%d,"keyframes":%d,"played":"%s","face":%t,"shoot":%t,"clock":"%s","reolink":{"wrong":%d,"logins":%d,"live":%d}}`,
-			wrong, accepted, keyframe, played, face, shoot, clock().Format(compact), reolinkWrong, reolinkLogins, reolinkLive)
+		frigateMu.Lock()
+		defer frigateMu.Unlock()
+		fmt.Fprintf(w, `{"wrong":%d,"accepted":%d,"keyframes":%d,"played":"%s","face":%t,"shoot":%t,"clock":"%s","frigate":{"wrong":%d,"logins":%d},"reolink":{"wrong":%d,"logins":%d,"live":%d}}`,
+			wrong, accepted, keyframe, played, face, shoot, clock().Format(compact), frigateWrong, frigateLogins, reolinkWrong, reolinkLogins, reolinkLive)
 	})
 	http.HandleFunc("/test/unlock", func(http.ResponseWriter, *http.Request) {
 		mu.Lock()
@@ -606,6 +610,7 @@ func main() {
 	})
 	go func() { log.Fatal(http.ListenAndServe(*web, nil)) }()
 	serveReolink(streams)
+	serveFrigate(*open, *locked)
 
 	ln, err := net.Listen("tcp", *rtsp)
 	if err != nil {

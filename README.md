@@ -79,6 +79,21 @@ connection is too slow.
 The button with a small picture in it, in full screen, floats the camera over your other apps. Drag it
 about, pinch it larger, or tap its corner to come back. It turns grey if the picture stops being live.
 
+## Frigate
+
+If [Frigate](https://frigate.video) watches one of your cameras too, open **Settings → Frigate**, type the address
+you open it with at home, such as `192.168.1.60:5000`, and choose the camera. That camera then shows who and what
+Frigate recognised, instead of plain motion:
+
+- its picture on the main screen says when someone last came, or that they're there now
+- in full screen, a row of faces goes above the timeline; tap one to play what happened
+- the **Motion** button says **Events** instead, and its list has their pictures, where they went and how long they stayed
+- the timeline's marks, the buttons to the event before and after, and **Skip to events** all go by it
+
+The video still comes from your NVR. If Frigate can't be reached, or has nothing for a day, the NVR's own motion is
+shown. Your other cameras aren't affected. A Frigate that asks for a login works too, except over `https` with a
+certificate it made itself. Away from home it's reached through your VPN, like the NVR.
+
 ## Alerts
 
 If Home Assistant can tell that someone's there, say through Frigate or a camera's own person sensor,

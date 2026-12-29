@@ -63,7 +63,7 @@ struct ViewerView: View {
                             .accessibilityHidden(isLookingBack)
                     }
                     if let playback {
-                        ControlBar(playback: playback, recorder: store.recorder, canCapture: canCapture,
+                        ControlBar(playback: playback, frigate: store.frigate(for: selection), recorder: store.recorder, canCapture: canCapture,
                                    onMove: moved, onLive: goLive, onPhoto: takePhoto, onRecord: record, onFloat: float)
                     }
                 }
@@ -76,6 +76,7 @@ struct ViewerView: View {
         .onChange(of: selection, initial: true) { cameraChanged() }
         .onChange(of: Wanted.shared.visit) { if let visit = Wanted.shared.take(selection) { go(to: visit) } }
         .onChange(of: playback?.isActive) { makeRoom() }
+        .onChange(of: store.frigate(for: selection)?.latest) { if let playback { Task { await playback.lookAgain() } } }
         .onChange(of: phase) {
             if phase == .background {
                 full?.stop()
@@ -175,7 +176,7 @@ struct ViewerView: View {
         old?.stop()
         full?.stop()
         full = nil
-        playback = current.flatMap { site?.playback(for: $0) }
+        playback = current.flatMap { site?.playback(for: $0, watcher: store.frigate(for: selection)) }
         playback?.onCaughtUp = goLive
         playback?.onHeldBack = { real in
             let real = real.formatted(.number.precision(.fractionLength(0...1)))
@@ -458,6 +459,7 @@ private struct RecordButton: View {
 /// back to live.
 private struct ControlBar: View {
     let playback: Playback
+    let frigate: Frigate?
     let recorder: Recorder
     let canCapture: Bool
     let onMove: () -> Void
@@ -470,8 +472,12 @@ private struct ControlBar: View {
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.theme) private var theme
 
+    /// Frigate says what happened, where a recorder only knows that something moved.
+    private var hasEvents: Bool { frigate != nil }
+
     var body: some View {
         VStack(spacing: 2) {
+            if let frigate, height != .compact { SeenStrip(playback: playback, frigate: frigate, onPick: go) }
             if height == .compact {
                 HStack(spacing: playback.isActive ? 12 : 28) {
                     day.frame(maxWidth: .infinity, alignment: .leading)
@@ -504,7 +510,7 @@ private struct ControlBar: View {
             }
         }
         .sheet(isPresented: $showsMotion) {
-            MotionList(playback: playback, day: playback.isActive ? playback.position : playback.now) { time in
+            MotionList(playback: playback, frigate: frigate, day: playback.isActive ? playback.position : playback.now) { time in
                 showsMotion = false
                 go(to: time)
             }
@@ -516,7 +522,7 @@ private struct ControlBar: View {
         if height != .compact { Spacer() }
         if playback.isActive {
             let isPaused = ![.loading, .playing].contains(playback.state)
-            skip("backward.end.fill", "Previous motion", isNext: false)
+            skip("backward.end.fill", hasEvents ? "Previous event" : "Previous motion", isNext: false)
             BarButton(symbol: "gobackward.10", label: "Back 10 seconds") { go(to: playback.position - 10) }
             BarButton(symbol: isPaused ? "play.fill" : "pause.fill", label: isPaused ? "Play" : "Pause") {
                 if isPaused { return playback.resume() }
@@ -524,7 +530,7 @@ private struct ControlBar: View {
                 playback.pause()
             }
             BarButton(symbol: "goforward.10", label: "Forward 10 seconds") { go(to: playback.position + 10) }
-            skip("forward.end.fill", "Next motion", isNext: true)
+            skip("forward.end.fill", hasEvents ? "Next event" : "Next motion", isNext: true)
         } else {
             BarButton(symbol: "gobackward.30", label: "Replay the last 30 seconds") { go(to: playback.now - 30) }
             if FloatingPicture.isPossible {
@@ -552,7 +558,7 @@ private struct ControlBar: View {
             .accessibilityIdentifier("day")
             Button { showsMotion = true } label: {
                 // Sideways, there's only room for its picture.
-                let label = Label("Motion", systemImage: "figure.walk.motion").frame(minWidth: 30, minHeight: 44)
+                let label = Label(hasEvents ? "Events" : "Motion", systemImage: hasEvents ? "person.crop.rectangle.stack" : "figure.walk.motion").frame(minWidth: 30, minHeight: 44)
                 if height == .compact { label.labelStyle(.iconOnly) } else { label }
             }
         }
@@ -583,7 +589,7 @@ private struct ControlBar: View {
                 ForEach(Playback.speeds, id: \.self) { Text(Self.name(ofSpeed: $0)).tag($0) }
             }
             .pickerStyle(.inline)
-            Toggle("Skip to motion", systemImage: "forward.end", isOn: Binding { playback.skipsQuiet } set: { playback.skipsQuiet = $0 })
+            Toggle(hasEvents ? "Skip to events" : "Skip to motion", systemImage: "forward.end", isOn: Binding { playback.skipsQuiet } set: { playback.skipsQuiet = $0 })
                 .disabled(playback.motion.isEmpty)
         } label: {
             HStack(spacing: 3) {
@@ -598,7 +604,7 @@ private struct ControlBar: View {
             .frame(minHeight: 44)
         }
         .accessibilityLabel("Speed")
-        .accessibilityValue(Self.name(ofSpeed: playback.speed) + (playback.skipsQuiet ? ", skipping to motion" : ""))
+        .accessibilityValue(Self.name(ofSpeed: playback.speed) + (!playback.skipsQuiet ? "" : hasEvents ? ", skipping to events" : ", skipping to motion"))
     }
 
     private static func name(ofSpeed speed: Double) -> String { speed == 0.5 ? "½×" : "\(Int(speed))×" }

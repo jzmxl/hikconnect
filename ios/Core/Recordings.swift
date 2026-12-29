@@ -45,7 +45,7 @@ enum NVRTime {
 }
 
 /// A stretch of recorded footage.
-struct Footage: Equatable {
+struct Footage: Hashable {
     var start: Date
     var end: Date
 }
@@ -71,7 +71,7 @@ extension Array where Element == Footage {
 }
 
 /// Something that moved, or someone who came by.
-struct Motion: Equatable {
+struct Motion: Hashable {
     enum Kind: Int, CaseIterable, Comparable {
         case visitor, person, vehicle, animal, package, other
         static func < (a: Kind, b: Kind) -> Bool { a.rawValue < b.rawValue }
@@ -79,6 +79,8 @@ struct Motion: Equatable {
 
     var span: Footage
     var kinds: Set<Kind> = [.other]
+    /// Who or what it was, where Frigate watches too.
+    var seen: Sighting?
 
     /// Nothing better than "something moved" is only worth saying alone.
     var known: [Kind] { kinds.count > 1 ? kinds.subtracting([.other]).sorted() : Array(kinds) }
