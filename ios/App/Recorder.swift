@@ -57,8 +57,8 @@ final class Tape: @unchecked Sendable {
     }
 }
 
-/// An MP4 being written. Used only on a tape's queue.
-private final class VideoFile {
+/// An MP4 being written. Used on one queue only.
+final class VideoFile {
     let format: VideoFormat
     private let writer: AVAssetWriter
     private let input: AVAssetWriterInput
@@ -104,6 +104,11 @@ private final class VideoFile {
         }
     }
 
+    func cancel() {
+        writer.cancelWriting()
+        try? FileManager.default.removeItem(at: writer.outputURL)
+    }
+
     private func time(_ seconds: Double) -> CMTime { CMTime(seconds: seconds, preferredTimescale: 90000) }
 }
 
@@ -124,6 +129,14 @@ enum Kept {
         return answer == .authorized || answer == .limited
     }
 
+    /// What to call a file, from its camera and when it was taken.
+    static func name(_ camera: String, _ takenAt: Date) -> String {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        return "\(camera.replacing("/", with: "-").replacing(":", with: "-")) \(format.string(from: takenAt))"
+    }
+
     static func keep(_ file: URL, as type: PHAssetResourceType, takenAt: Date, named name: String) async -> Place {
         if await askForPhotos() {
             do {
@@ -138,12 +151,7 @@ enum Kept {
                 log.error("Photos refused: \(error)")
             }
         }
-        let format = DateFormatter()
-        format.locale = Locale(identifier: "en_US_POSIX")
-        format.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        let time = format.string(from: takenAt)
-        let safeName = name.replacing("/", with: "-").replacing(":", with: "-")
-        let place = URL.documentsDirectory.appending(path: "\(safeName) \(time).\(file.pathExtension)")
+        let place = URL.documentsDirectory.appending(path: "\(Self.name(name, takenAt)).\(file.pathExtension)")
         do {
             try? FileManager.default.removeItem(at: place)
             try FileManager.default.moveItem(at: file, to: place)

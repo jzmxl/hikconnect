@@ -20,6 +20,14 @@ struct ViewerView: View {
     @State private var showsBar = true
     /// The recorder whose live pictures are off while looking back.
     @State private var quiet: Site?
+    /// Several cameras played back at once, instead of the one.
+    @State private var together: Together?
+    /// Where the next camera is to begin.
+    @State private var resumeAt: Date?
+    @State private var clip: Clip?
+    @State private var talker = Talker()
+    /// The way to this camera's speaker, once it's known to have one.
+    @State private var line: TalkLine?
     @Environment(\.theme) private var theme
     @Environment(\.look) private var look
     @Environment(\.verticalSizeClass) private var height
@@ -29,8 +37,67 @@ struct ViewerView: View {
     private var site: Site? { current.flatMap(store.site) }
 
     var body: some View {
+        screen
+            .onChange(of: selection, initial: true) { cameraChanged() }
+            .onChange(of: Wanted.shared.visit) { if let visit = Wanted.shared.take(selection) { go(to: visit) } }
+            .onChange(of: playback?.isActive) { makeRoom() }
+            .onChange(of: phase) { phaseChanged() }
+            .onChange(of: canListen && wantsSound && talker.state == .off) { _, isOn in speaker.isOn = isOn }
+            .onChange(of: talker.state) { if talker.state == .off { wantsSound = true } } // to hear the answer
+            .task(id: TourStop(camera: selection, isOn: isTour && canTour)) { await goOn() }
+            .task(id: selection) { await findSpeaker() }
+            .onAppear {
+                UIApplication.shared.isIdleTimerDisabled = true
+                talker.onSay = { store.recorder.say($0, symbol: "mic") }
+            }
+            .onDisappear(perform: leave)
+    }
+
+    private var screen: some View {
         ZStack {
             theme.background.ignoresSafeArea()
+            if let together {
+                TogetherView(store: store, together: together, onClose: closeTogether).transition(.opacity)
+            } else {
+                viewer.transition(.opacity)
+            }
+        }
+        .tint(.white)
+        .foregroundStyle(.white)
+        .statusBarHidden(!showsBar)
+        .persistentSystemOverlays(showsBar ? .automatic : .hidden)
+        .clip($clip, from: playback, frigate: store.watcher(of: selection))
+    }
+
+    private func phaseChanged() {
+        if phase == .background {
+            full?.stop()
+            playback?.pause()
+            together?.rest()
+            talker.letGo()
+        } else if phase == .active {
+            if together == nil { full?.start() }
+            Task { // everything has just started again
+                quiet?.quieten()
+                together?.quieten()
+            }
+        }
+    }
+
+    private func leave() {
+        store.recorder.stop()
+        talker.letGo()
+        endTogether()
+        full?.stop()
+        speaker.isOn = false
+        isTour = false
+        playback?.stop()
+        makeRoom()
+        UIApplication.shared.isIdleTimerDisabled = false
+    }
+
+    private var viewer: some View {
+        ZStack {
             if look == .glow { Glow { shown }.opacity(0.5).ignoresSafeArea() }
             TabView(selection: $selection) {
                 ForEach(store.models) { model in
@@ -53,49 +120,30 @@ struct ViewerView: View {
                 if let startedAt = store.recorder.startedAt { RecordingTime(startedAt: startedAt).padding(.top, 8) }
                 Spacer()
                 RecorderMessage(recorder: store.recorder).padding(.bottom, 12)
+                TalkStatus(talker: talker).padding(.bottom, 12)
                 if showsBar {
-                    if height != .compact, store.models.count > 1 {
+                    if height != .compact {
                         // Live pictures don't belong next to old ones.
                         let isLookingBack = playback?.isActive == true
-                        CameraStrip(models: store.models, selection: $selection)
-                            .opacity(isLookingBack ? 0 : 1)
-                            .allowsHitTesting(!isLookingBack)
-                            .accessibilityHidden(isLookingBack)
+                        ZStack {
+                            if store.models.count > 1 {
+                                CameraStrip(models: store.models, selection: $selection)
+                                    .opacity(isLookingBack ? 0 : 1)
+                                    .allowsHitTesting(!isLookingBack)
+                                    .accessibilityHidden(isLookingBack)
+                            }
+                            if isLookingBack, let playback {
+                                PastButtons(playback: playback, hasOthers: store.models.count > 1, onClip: copy, onTogether: openTogether)
+                            }
+                        }
                     }
                     if let playback {
                         ControlBar(playback: playback, frigate: store.watcher(of: selection), recorder: store.recorder, canCapture: canCapture,
-                                   onMove: moved, onLive: goLive, onPhoto: takePhoto, onRecord: record, onFloat: float)
+                                   camera: current?.camera.name ?? "", talker: line == nil ? nil : talker,
+                                   onMove: moved, onLive: goLive, onPhoto: takePhoto, onRecord: record, onFloat: float, onTalk: talk)
                     }
                 }
             }
-        }
-        .tint(.white)
-        .foregroundStyle(.white)
-        .statusBarHidden(!showsBar)
-        .persistentSystemOverlays(showsBar ? .automatic : .hidden)
-        .onChange(of: selection, initial: true) { cameraChanged() }
-        .onChange(of: Wanted.shared.visit) { if let visit = Wanted.shared.take(selection) { go(to: visit) } }
-        .onChange(of: playback?.isActive) { makeRoom() }
-        .onChange(of: phase) {
-            if phase == .background {
-                full?.stop()
-                playback?.pause()
-            } else if phase == .active {
-                full?.start()
-                Task { quiet?.quieten() } // everything has just started again
-            }
-        }
-        .onChange(of: canListen && wantsSound) { _, isOn in speaker.isOn = isOn }
-        .task(id: TourStop(camera: selection, isOn: isTour && canTour)) { await goOn() }
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
-        .onDisappear {
-            store.recorder.stop()
-            full?.stop()
-            speaker.isOn = false
-            isTour = false
-            playback?.stop()
-            makeRoom()
-            UIApplication.shared.isIdleTimerDisabled = false
         }
     }
 
@@ -107,6 +155,9 @@ struct ViewerView: View {
             .accessibilityLabel("Back to all cameras")
             Text(current.camera.name).font(.wide(.headline)).lineLimit(1).accessibilityIdentifier("viewer-name")
             Spacer()
+            if height == .compact, let playback, playback.isActive {
+                PastButtons(playback: playback, hasOthers: store.models.count > 1, isSmall: true, onClip: copy, onTogether: openTogether)
+            }
             Group {
                 if let playback, playback.isActive {
                     RecordedTime(playback: playback)
@@ -139,14 +190,64 @@ struct ViewerView: View {
 
     // MARK: Listening, and going from camera to camera
 
-    private var canListen: Bool { phase != .background && playback?.isActive != true }
+    private var canListen: Bool { phase != .background && playback?.isActive != true && together == nil }
+
+    /// Not for cameras only passed on the way to another.
+    private func findSpeaker() async {
+        line = nil
+        try? await Task.sleep(for: .seconds(1))
+        guard !Task.isCancelled, let current, let new = site?.talkLine(for: current), await new.check(), !Task.isCancelled else { return }
+        withAnimation(.snappy(duration: 0.2)) { line = new }
+    }
+
+    private func talk(_ isHeld: Bool) {
+        guard isHeld else { return talker.letGo() }
+        if let line { talker.hold(line) }
+    }
+
+    // MARK: Several cameras, and copies
+
+    private func openTogether() {
+        guard let playback, playback.isActive, together == nil else { return }
+        let moment = playback.takenAt
+        isTour = false
+        moved()
+        let new = Together(store, from: selection, at: moment)
+        withAnimation(.easeOut(duration: 0.2)) { together = new }
+        playback.stop()
+    }
+
+    private func endTogether() {
+        guard let together else { return }
+        together.end()
+        withAnimation(.easeOut(duration: 0.2)) { self.together = nil }
+        quiet = nil // its live pictures are back
+    }
+
+    /// Goes on with one camera, at the same moment.
+    private func closeTogether(_ id: Int?) {
+        guard let moment = together?.moment else { return }
+        endTogether()
+        if let id, id != selection {
+            resumeAt = moment
+            selection = id
+        } else {
+            go(to: moment)
+            if playback?.isActive != true { sharpen() }
+        }
+    }
+
+    private func copy(_ motion: Motion) {
+        store.recorder.stop()
+        clip = playback?.clip(of: motion, camera: current?.camera.name ?? "Camera")
+    }
 
     private struct TourStop: Equatable {
         let camera: Int
         let isOn: Bool
     }
 
-    private var canTour: Bool { phase == .active && playback?.isActive != true && !store.recorder.isRecording }
+    private var canTour: Bool { phase == .active && playback?.isActive != true && !store.recorder.isRecording && talker.state == .off }
 
     /// Waits a while, then shows the next camera with a picture.
     private func goOn() async {
@@ -169,7 +270,10 @@ struct ViewerView: View {
     /// The next camera shows the same moment when looking back.
     private func cameraChanged() {
         store.recorder.stop()
-        let visit = Wanted.shared.take(selection)
+        talker.letGo()
+        endTogether()
+        let visit = Wanted.shared.take(selection), moment = visit == nil ? resumeAt : visit?.moment
+        resumeAt = nil
         let old = playback
         let time = old?.isActive == true && visit == nil ? old?.position : nil
         old?.stop()
@@ -186,8 +290,8 @@ struct ViewerView: View {
         if let time, let old, let playback {
             playback.follow(old)
             playback.play(from: time)
-        } else if let visit, visit.moment != nil {
-            go(to: visit)
+        } else if let moment, moment < .now - 5 {
+            go(to: moment)
         } else {
             sharpen()
         }
@@ -197,6 +301,7 @@ struct ViewerView: View {
     /// Recordings come over the same connection as the live pictures, which are
     /// out of sight while looking back.
     private func makeRoom() {
+        guard together == nil else { return } // it does so itself
         let site = playback?.isActive == true ? site : nil
         guard quiet !== site else { return }
         quiet?.start()
@@ -221,10 +326,13 @@ struct ViewerView: View {
 
     /// Where a link leads: the moment something happened, or live.
     private func go(to visit: Wanted.Visit) {
-        guard let moment = visit.moment, moment < .now - 5, let playback else {
-            if playback?.isActive == true { goLive() }
-            return
-        }
+        let wasTogether = together != nil
+        endTogether()
+        if let moment = visit.moment, moment < .now - 5 { go(to: moment) } else if wasTogether || playback?.isActive == true { goLive() }
+    }
+
+    private func go(to moment: Date) {
+        guard moment < .now - 5, let playback else { return }
         moved()
         playback.settleDown()
         playback.play(at: moment)
@@ -284,7 +392,7 @@ private struct Shade: View {
 }
 
 /// What the controls at the top or bottom are on.
-private struct Bar: ViewModifier {
+struct Bar: ViewModifier {
     let edge: VerticalEdge
     @Environment(\.look) private var look
 
@@ -422,7 +530,7 @@ struct RecorderMessage: View {
     }
 }
 
-private struct BarButton: View {
+struct BarButton: View {
     let symbol: String
     let label: String
     let action: () -> Void
@@ -495,6 +603,43 @@ private struct SpeedMenu: View, Equatable {
     private static func name(ofSpeed speed: Double) -> String { speed == 0.5 ? "½×" : "\(Int(speed))×" }
 }
 
+/// What else can be done with the moment being played back.
+private struct PastButtons: View {
+    let playback: Playback
+    let hasOthers: Bool
+    var isSmall = false
+    let onClip: (Motion) -> Void
+    let onTogether: () -> Void
+
+    var body: some View {
+        HStack(spacing: isSmall ? 0 : 10) {
+            if let motion = playback.moving {
+                button("Save or send", "square.and.arrow.up") { onClip(motion) }.transition(.opacity)
+            }
+            if hasOthers { button("With other cameras", "rectangle.split.2x2", action: onTogether) }
+        }
+        .animation(.easeOut(duration: 0.2), value: playback.moving == nil)
+    }
+
+    @ViewBuilder private func button(_ text: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        if isSmall {
+            Button(action: action) { Image(systemName: symbol).font(.body).frame(width: 44, height: 44) }.accessibilityLabel(text)
+        } else {
+            Button(action: action) {
+                Label(text, systemImage: symbol)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .padding(.horizontal, 14)
+                    .frame(height: 40)
+                    .background(.black.opacity(0.6), in: .capsule)
+                    .overlay { Capsule().strokeBorder(.white.opacity(0.16)) }
+                    .contentShape(.capsule)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
 /// Photo, playback and record buttons over the timeline, with the day and a way
 /// back to live.
 private struct ControlBar: View {
@@ -502,11 +647,15 @@ private struct ControlBar: View {
     let frigate: Frigate?
     let recorder: Recorder
     let canCapture: Bool
+    let camera: String
+    /// Set if the camera can be talked through.
+    let talker: Talker?
     let onMove: () -> Void
     let onLive: () -> Void
     let onPhoto: () -> Void
     let onRecord: () -> Void
     let onFloat: () -> Void
+    let onTalk: (Bool) -> Void
     @State private var picksDay = false
     @State private var showsMotion = false
     @Environment(\.verticalSizeClass) private var height
@@ -559,7 +708,7 @@ private struct ControlBar: View {
             }
         }
         .sheet(isPresented: $showsMotion) {
-            MotionList(playback: playback, frigate: frigate, day: playback.isActive ? playback.position : playback.now) { time in
+            MotionList(playback: playback, frigate: frigate, camera: camera, day: playback.isActive ? playback.position : playback.now) { time in
                 showsMotion = false
                 go(to: time)
             }
@@ -585,6 +734,10 @@ private struct ControlBar: View {
             if FloatingPicture.isPossible {
                 if height != .compact { Spacer() }
                 BarButton(symbol: "pip.enter", label: "Floating picture", action: onFloat).disabled(!canCapture)
+            }
+            if let talker {
+                if height != .compact { Spacer() }
+                TalkButton(talker: talker, onHold: onTalk)
             }
         }
         if height != .compact { Spacer() }
@@ -644,7 +797,7 @@ private struct ControlBar: View {
 }
 
 /// Picks a day and time to jump to.
-private struct DayPicker: View {
+struct DayPicker: View {
     @State var day: Date
     let now: Date
     let onPick: (Date) -> Void

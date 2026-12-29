@@ -31,6 +31,29 @@ final class NVRWeb: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         if (response as? HTTPURLResponse)?.statusCode != 200 { keyframesWork = false }
     }
 
+    @MainActor private var speakers: [TalkChannel]?
+
+    /// The speaker that belongs to a camera, if it has one. A recorder's own
+    /// speaker belongs to none, unless there's no recorder but only the camera.
+    @MainActor func talkChannel(for channel: Int, isAlone: Bool) async -> TalkChannel? {
+        if speakers == nil {
+            guard let (data, response) = try? await session.data(from: login.address.web(login.address.talkPath())) else { return nil }
+            speakers = (response as? HTTPURLResponse)?.statusCode == 200 ? TalkChannel.read(data) : []
+        }
+        let all = speakers ?? []
+        if let own = all.first(where: { $0.cameras.contains(channel) }) { return own }
+        guard isAlone, all.count == 1, all[0].cameras.isEmpty, await cameras().isEmpty else { return nil }
+        return all[0]
+    }
+
+    /// What it answers, and how.
+    func put(_ path: String) async -> (Data, Int)? {
+        var request = URLRequest(url: login.address.web(path))
+        request.httpMethod = "PUT"
+        guard let (data, response) = try? await session.data(for: request), let response = response as? HTTPURLResponse else { return nil }
+        return (data, response.statusCode)
+    }
+
     /// As last asked.
     @MainActor private(set) var knownClockOffset: TimeInterval?
 

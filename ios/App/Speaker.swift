@@ -42,9 +42,10 @@ final class Player: @unchecked Sendable {
     func clear() { queue.async { self.output?.clear() } }
 }
 
-/// The phone's sound, which a floating picture needs too, though it's silent.
+/// The phone's sound, which a floating picture needs too, though it's silent,
+/// and talking needs both ways.
 final class SoundUse: @unchecked Sendable {
-    enum User { case speaker, floating }
+    enum User { case speaker, floating, talk }
 
     static let shared = SoundUse()
     private let lock = NSLock()
@@ -68,6 +69,9 @@ final class SoundUse: @unchecked Sendable {
 
     /// Heard even when the phone is on silent, since it was asked for.
     private func choose() throws {
+        if users.contains(.talk) {
+            return try AVAudioSession.sharedInstance().setCategory(.playAndRecord, options: [.defaultToSpeaker, .allowBluetooth, .duckOthers])
+        }
         try AVAudioSession.sharedInstance().setCategory(.playback, options: users.contains(.speaker) ? .duckOthers : .mixWithOthers)
     }
 }

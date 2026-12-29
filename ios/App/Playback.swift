@@ -170,6 +170,14 @@ import UIKit
     var isActive: Bool { state != .off }
 
     private let source: FootageSource
+    /// Played next to others (see Together): it stays at the moment it's given
+    /// rather than go on to the next footage, and small pictures will do.
+    private let isOneOfSeveral: Bool
+    /// The part of its speed it's going at, to stay with the others.
+    @ObservationIgnored private var nudged = 1.0
+    /// Where it's to wait for them.
+    @ObservationIgnored private var held: Date?
+    @ObservationIgnored private var resumesAfterClip = false
     /// Knows better what moved, if the camera has one.
     private let watcher: SightingSource?
     private let times: PlaybackTimes
@@ -181,7 +189,7 @@ import UIKit
     @ObservationIgnored private var isChecked = false
     /// The connection can't keep up with full quality.
     @ObservationIgnored private var isSlow = false
-    private var clockOffset = TimeInterval(TimeZone.current.secondsFromGMT())
+    private(set) var clockOffset = TimeInterval(TimeZone.current.secondsFromGMT())
     private var known: Set<Date> = [] // days whose footage has been listed
     @ObservationIgnored private var looked: Set<Date> = [] // and whose motion has
     @ObservationIgnored private var listing: [Date: Task<Void, Never>] = [:] // an NVR that refuses isn't asked again
@@ -199,8 +207,8 @@ import UIKit
     @ObservationIgnored private var watchdog: Timer?
     @ObservationIgnored private let views = NSHashTable<AnyObject>.weakObjects()
 
-    init(id: Int, channel: Int, source: FootageSource, watcher: SightingSource? = nil, times: PlaybackTimes) {
-        (self.id, self.channel, self.source, self.watcher, self.times) = (id, channel, source, watcher, times)
+    init(id: Int, channel: Int, source: FootageSource, watcher: SightingSource? = nil, times: PlaybackTimes, isOneOfSeveral: Bool = false) {
+        (self.id, self.channel, self.source, self.watcher, self.times, self.isOneOfSeveral) = (id, channel, source, watcher, times, isOneOfSeveral)
         // The next camera is asked for the same moment before the clock is asked again.
         if let offset = source.knownClockOffset { clockOffset = offset }
     }
@@ -211,6 +219,12 @@ import UIKit
     /// When the picture being shown was really taken, by the phone's clock.
     var takenAt: Date { position - clockOffset }
 
+    /// Its own time for a moment by the phone's clock, and the other way round.
+    func time(of moment: Date) -> Date { moment + clockOffset }
+    func moment(of time: Date) -> Date { time - clockOffset }
+
+    func learnClock() async { if let offset = await source.clockOffset() { clockOffset = offset } }
+
     func attach(_ view: PictureView) {
         guard !views.contains(view) else { return }
         views.add(view)
@@ -219,10 +233,62 @@ import UIKit
 
     func detach(_ view: PictureView) { views.remove(view) }
 
+    // MARK: Next to others
+
+    /// Shows the picture from a time, and waits there.
+    func hold(at time: Date) {
+        let isThere = isScrubbing && attemptHasPicture && attempt.map { abs($0.start.timeIntervalSince(time)) <= 1 } == true
+        held = time
+        guard !isThere else { return }
+        pause() // what it's showing isn't from there
+        scrub(to: time)
+    }
+
+    /// Whether it can go from there, or never will.
+    var isReady: Bool {
+        switch state {
+        case .nothing, .failed: return true
+        default: return attemptHasPicture && held.flatMap { held in attempt.map { abs($0.start.timeIntervalSince(held)) <= 1 } } == true
+        }
+    }
+
+    var isBusy: Bool { state == .loading || state == .playing }
+
+    /// As far as is known.
+    func hasFootage(at time: Date) -> Bool { playable(time).map { $0.start <= time + 1 } ?? false }
+
+    /// Lets the others catch up a little.
+    func nudge(_ part: Double) {
+        guard abs(part - nudged) > 0.03 else { return }
+        nudged = part
+        attempt?.set(speed: speed * part)
+    }
+
+    // MARK: Copying
+
+    /// A video of just this. Recorders play back little at once, so this stops
+    /// until `clipClosed`.
+    func clip(of motion: Motion, camera: String) -> Clip {
+        resumesAfterClip = isBusy
+        pause()
+        return Clip(of: motion, camera: camera, source: source, channel: channel, now: now, clockOffset: clockOffset)
+    }
+
+    func clipClosed() {
+        if resumesAfterClip, state == .paused { resume() }
+        resumesAfterClip = false
+    }
+
+    /// What was moving at the moment being shown.
+    var moving: Motion? {
+        guard isActive else { return nil }
+        return motion.last { ($0.span.start - 4...$0.span.end + 4).contains(position) }
+    }
+
     // MARK: What there is
 
     func prepare() async {
-        if let offset = await source.clockOffset() { clockOffset = offset }
+        await learnClock()
         await list(dayOf: now)
         await list(dayOf: now - 86400)
     }
@@ -419,7 +485,7 @@ import UIKit
 
     /// Looking for a place is quicker in small pictures.
     /// So is playing it very fast.
-    private var quality: Quality { source.hasSmall && (isScrubbing || isSlow || speed > 2) ? .small : .full }
+    private var quality: Quality { source.hasSmall && (isScrubbing || isOneOfSeveral || isSlow || speed > 2) ? .small : .full }
 
     private func fail(_ failure: StreamFailure) {
         state = failure == .noSuchStream ? .nothing : .failed(failure)
@@ -467,14 +533,14 @@ import UIKit
         close()
         // Trying a refused password again can lock the account.
         guard !loginRejected else { return state = .failed(.badLogin) }
-        guard let stretch = playable(time), !isScrubbing || stretch.start == time else {
+        guard let stretch = playable(time), !isScrubbing || stretch.start == time, !isOneOfSeveral || stretch.start <= time + 1 else {
             state = .nothing
             return
         }
         if !isScrubbing { position = stretch.start }
         state = .loading
         attemptHasPicture = false
-        lap = nil
+        (lap, nudged) = (nil, 1)
         lastPictureAt = .now
         lastOpenedAt = .now
         log.notice("channel \(self.channel) playback: opening \(NVRTime.short(stretch.start), privacy: .public)\(self.isScrubbing ? " to look" : "", privacy: .public)")
@@ -606,7 +672,7 @@ import UIKit
             return open(position)
         }
         // The list of footage may have arrived since.
-        if failure == .noSuchStream, let after = footage.covering(orAfter: position), after.start > position {
+        if failure == .noSuchStream, !isOneOfSeveral, let after = footage.covering(orAfter: position), after.start > position {
             return open(after.start)
         }
         if failure == .noSuchStream, unsure != nil {

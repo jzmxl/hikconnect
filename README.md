@@ -56,6 +56,17 @@ microphone and sends sound with its main stream. On a Hikvision NVR that's **Str
 in the camera's video settings, with the audio encoding set to G.711 or AAC. Sound is live only, and
 isn't in recordings.
 
+## Talk
+
+If a camera has a speaker the app can use, a microphone button appears beside the record button. Hold it while
+you talk. It says **Connecting** until the camera is ready, but nothing you say meanwhile is lost. When you
+let go, the camera's sound comes on so you can hear the answer.
+
+There's no button if the camera has no speaker, or the recorder doesn't offer it to other apps. A Hikvision NVR
+has to say which camera each speaker belongs to, because it may have one of its own. A Reolink camera joined to
+a Hikvision NVR usually can't be talked through there, but it can if you also add the camera itself as a
+Reolink recorder, with its own UID and password.
+
 ## Look back
 
 In full screen, drag the timeline at the bottom to the right to go back. Lighter stretches have
@@ -73,6 +84,23 @@ menu, goes from one motion straight to the next, so a day takes minutes.
 
 Reolink recordings play in full quality, and in small pictures while you drag the timeline or if the
 connection is too slow.
+
+### Save or send a visit
+
+While someone's visit plays back, **Save or send** gets a video of just that visit, in full quality and without
+sound. Send it with any app, such as WhatsApp, or save it to Photos. The same button is beside each one in the
+**Motion** list. The first ten minutes are kept if it was longer.
+
+### Several cameras at the same moment
+
+**With other cameras**, while looking back, plays up to four cameras in step, whichever recorders they're on, so
+you can follow someone from one to the next. Choose them at the bottom; the app remembers which you had with
+each camera. The timeline moves them all, and has everything that moved on any of them. A camera's edge lights
+up while something moves there. Tap a picture to go on with that camera alone.
+
+Recorders' clocks needn't agree: the app allows for how far each is out. Footage from before a clock was
+corrected will still be out by that much. Some recorders play only a few cameras at once, and those that don't
+fit say so.
 
 ## Keep watching
 

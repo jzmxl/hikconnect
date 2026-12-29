@@ -86,6 +86,7 @@ final class CamerasUITests: XCTestCase {
     private func signIn() {
         _ = nvr("unlock")
         app.launchEnvironment["REOLINK_SERVER"] = "127.0.0.1"
+        app.launchEnvironment["TALK_TONE"] = "1"
         app.launch()
         if app.textFields["address"].waitForExistence(timeout: 3) {
             type("127.0.0.1", into: app.textFields["address"])
@@ -499,6 +500,173 @@ final class CamerasUITests: XCTestCase {
         waitFor(camera(2), label: "Garden, Live")
     }
 
+    private func recorded(_ key: String) -> Any? {
+        (try! JSONSerialization.jsonObject(with: Data(nvr("stats").utf8)) as! [String: Any])[key]
+    }
+
+    /// One visit as a video of its own, from the list and while it's played back.
+    func testSavingAVisit() {
+        signIn()
+        openFirstCamera()
+        XCTAssertFalse(app.buttons["Save or send"].exists)
+        app.buttons["Motion"].tap()
+        let rows = app.buttons.matching(identifier: "motion")
+        XCTAssert(rows.element(boundBy: 1).waitForExistence(timeout: 15))
+        shot("ga the list")
+        rows.element(boundBy: 1).tap()
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 5))
+        let save = app.buttons["Save or send"]
+        XCTAssert(save.waitForExistence(timeout: 5))
+        sleep(3)
+        shot("gb a visit, played back")
+        XCTAssert(isGrey(colours()), "not the recording: \(colours())")
+        save.tap()
+        let keep = app.buttons["Save to Photos"]
+        XCTAssert(keep.waitForExistence(timeout: 60))
+        XCTAssert(app.buttons["Send"].exists)
+        sleep(2)
+        shot("gc the visit")
+        keep.tap()
+        allow()
+        XCTAssert(app.buttons["Saved"].waitForExistence(timeout: 15))
+        app.buttons["Send"].tap()
+        sleep(4)
+        shot("gd sending")
+        // However this version of iOS closes it
+        let close = app.buttons["header.closeButton"].exists ? app.buttons["header.closeButton"] : app.buttons["Close"]
+        if close.exists { close.tap() } else { app.swipeDown(velocity: .fast) }
+        sleep(1)
+        let done = app.buttons["clip-done"]
+        if done.waitForExistence(timeout: 3) { done.tap() }
+        // It goes on from where it was
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 10))
+        XCTAssertGreaterThan(recorded("copies") as? Int ?? 0, 0)
+
+        // From the list, given up on
+        app.buttons["Motion"].tap()
+        XCTAssert(rows.firstMatch.waitForExistence(timeout: 5))
+        sleep(1)
+        app.buttons.matching(identifier: "Save or send").allElementsBoundByIndex.first { $0.isHittable }?.tap()
+        XCTAssert(done.waitForExistence(timeout: 5))
+        done.tap()
+        XCTAssert(done.waitForNonExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 10))
+        app.buttons["Back to all cameras"].tap()
+    }
+
+    /// Several cameras at the same moment, then one of them alone.
+    func testPlayingSeveralTogether() {
+        signIn()
+        openFirstCamera()
+        XCTAssertFalse(app.buttons["With other cameras"].exists)
+        dragBack(300)
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 5))
+        sleep(2)
+        let before = shownTime()
+        app.buttons["With other cameras"].tap()
+        func tile(_ id: Int) -> XCUIElement { app.buttons["together-\(id)"] }
+        func waitForAll(_ ids: [Int], _ timeout: TimeInterval = 20) {
+            for id in ids {
+                let isPlaying = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'Playing'"), object: tile(id))
+                XCTAssertEqual(XCTWaiter.wait(for: [isPlaying], timeout: timeout), .completed, "camera \(id): \(tile(id).exists ? String(describing: tile(id).value) : "missing")")
+            }
+        }
+        waitForAll([1, 2, 3])
+        XCTAssertFalse(tile(4).exists)
+        sleep(3)
+        shot("ha three together")
+        XCTAssert(isGrey(colours()), "not the recordings: \(colours())")
+        app.buttons["with-4"].tap()
+        waitForAll([1, 2, 3, 4])
+        sleep(3)
+        shot("hb four together")
+        for id in 1...3 { XCTAssertFalse(tile(id).frame.intersects(tile(id + 1).frame), "\(id) is over the next") }
+
+        /// The time over all of them, in seconds.
+        func time() -> Int {
+            app.buttons["together-time"].label.split { !$0.isNumber }.compactMap { Int($0) }.suffix(3).reduce(0) { $0 * 60 + $1 }
+        }
+        XCTAssertEqual(Double(time() - before), 20, accuracy: 25)
+        let from = time()
+        sleep(5)
+        XCTAssertEqual(Double(time() - from), 5.5, accuracy: 2.5)
+        // Moving the timeline moves them all
+        dragBack(100)
+        waitForAll([1, 2, 3, 4])
+        XCTAssertLessThan(time(), from - 300)
+        app.buttons["Next on any camera"].tap()
+        waitForAll([1, 2, 3, 4])
+        sleep(4) // to when something moves
+        shot("hc something moves")
+        app.buttons["Pause"].tap()
+        XCTAssert(app.buttons["Play"].waitForExistence(timeout: 3))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(3)
+        shot("hd together, sideways")
+        XCUIDevice.shared.orientation = .portrait
+        app.buttons["Play"].tap()
+        waitForAll([1, 2, 3, 4])
+
+        // One of them alone, at the same moment, and back to live
+        let moment = time()
+        tile(3).tap()
+        waitFor(app.staticTexts["viewer-name"], label: "Side gate")
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 10))
+        sleep(2)
+        XCTAssertEqual(Double(shownTime() - moment), 5, accuracy: 10)
+        shot("he one alone")
+        // It remembers who was with it
+        app.buttons["With other cameras"].tap()
+        waitForAll([1, 2, 3, 4])
+        app.buttons["with-2"].tap()
+        XCTAssert(tile(2).waitForNonExistence(timeout: 3))
+        app.buttons["Back to one camera"].tap()
+        waitFor(app.staticTexts["viewer-name"], label: "Side gate")
+        app.buttons["Go live"].tap()
+        XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
+        app.buttons["Back to all cameras"].tap()
+        waitFor(app.staticTexts["headline"], label: "All 4 live")
+    }
+
+    /// The recorder says how long it was talked to and what it heard, which is a
+    /// note here: a simulated iPhone has nobody to listen to.
+    private func talk(for time: TimeInterval, _ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        let button = app.buttons["Hold to talk"]
+        XCTAssert(button.waitForExistence(timeout: 12), "no way to talk", file: file, line: line)
+        shot("\(name) can be talked through")
+        _ = nvr("hush")
+        button.press(forDuration: time)
+        sleep(2)
+        let heard = recorded("talk") as! [String: Any]
+        XCTAssertEqual(heard["seconds"] as! Double, time, accuracy: 0.8, file: file, line: line)
+        XCTAssertEqual(heard["tone"] as! Double, 440, accuracy: 20, file: file, line: line)
+        XCTAssertEqual(heard["open"] as! Int, 0, "it must be put down again", file: file, line: line)
+        // Then the camera is listened to, for the answer
+        let isOn = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'On'"), object: app.buttons["Sound"])
+        XCTAssertEqual(XCTWaiter.wait(for: [isOn], timeout: 15), .completed, file: file, line: line)
+    }
+
+    func testTalking() {
+        signIn()
+        openFirstCamera()
+        sleep(3)
+        XCTAssertFalse(app.buttons["Hold to talk"].exists, "this one has no speaker")
+        app.buttons["Show Garden"].tap()
+        waitFor(app.staticTexts["viewer-name"], label: "Garden")
+        XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
+        talk(for: 3, "ia Garden")
+        app.buttons["Show Street"].tap() // in another code
+        waitFor(app.staticTexts["viewer-name"], label: "Street")
+        XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
+        talk(for: 3, "ib Street")
+        app.buttons["Hold to talk"].tap() // too short
+        XCTAssert(app.staticTexts["Hold the button while you talk."].waitForExistence(timeout: 3))
+        shot("ic too short")
+        sleep(1)
+        app.buttons["Back to all cameras"].tap()
+    }
+
     func testShowingOneAfterAnother() {
         signIn()
         waitFor(app.staticTexts["headline"], label: "All 4 live")
@@ -724,6 +892,7 @@ final class CamerasUITests: XCTestCase {
         shot("zd reolink full screen")
         app.buttons["Stop recording"].tap()
         XCTAssert(app.staticTexts["Video saved to Photos"].waitForExistence(timeout: 10))
+        talk(for: 3, "zdd Porch")
         app.buttons["Show Porch & path"].swipeLeft()
         sleep(1)
         app.buttons["Show Back garden"].tap()

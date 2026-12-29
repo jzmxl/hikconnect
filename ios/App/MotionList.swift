@@ -4,10 +4,13 @@ import SwiftUI
 struct MotionList: View {
     let playback: Playback
     let frigate: Frigate?
+    /// Its name
+    let camera: String
     @State var day: Date
     let onPick: (Date) -> Void
     @State private var only: Motion.Kind?
     @State private var isLooking = true
+    @State private var clip: Clip?
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
 
@@ -18,9 +21,16 @@ struct MotionList: View {
     var body: some View {
         NavigationStack {
             List(shown, id: \.self) { motion in
-                Button { onPick(motion.span.start - 3) } label: { row(motion) }
-                    .listRowBackground(theme.surface)
-                    .accessibilityIdentifier("motion")
+                HStack(spacing: 6) {
+                    Button { onPick(motion.span.start - 3) } label: { row(motion) }.accessibilityIdentifier("motion")
+                    Button { clip = playback.clip(of: motion, camera: camera) } label: {
+                        Image(systemName: "square.and.arrow.up").foregroundStyle(theme.accent).frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("Save or send")
+                }
+                .buttonStyle(.borderless) // or a tap anywhere on the row would press both
+                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 6))
+                .listRowBackground(theme.surface)
             }
             .scrollContentBackground(.hidden)
             .background(theme.background)
@@ -43,6 +53,7 @@ struct MotionList: View {
             }
         }
         .tint(theme.accent)
+        .clip($clip, from: playback, frigate: frigate)
         .presentationDetents([.medium, .large])
         .preferredColorScheme(.dark)
         .task(id: day) {

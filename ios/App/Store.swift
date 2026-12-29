@@ -122,6 +122,7 @@ func age(_ seconds: TimeInterval) -> String {
     @ObservationIgnored private let source: VideoSource
     @ObservationIgnored private let web: NVRWeb?
     @ObservationIgnored private let footage: FootageSource
+    @ObservationIgnored private var spare: ReolinkHub?
 
     /// Why nothing at all is showing, if that's settled.
     var problem: StreamFailure? {
@@ -197,10 +198,33 @@ func age(_ seconds: TimeInterval) -> String {
         return stream
     }
 
-    func playback(for model: CameraModel, watcher: SightingSource?) -> Playback {
-        let playback = Playback(id: model.id, channel: model.camera.channel, source: footage, watcher: watcher, times: times)
+    func playback(for model: CameraModel, watcher: SightingSource?, isOneOfSeveral: Bool = false) -> Playback {
+        var footage = footage
+        if isOneOfSeveral, case .reolink(let login) = login {
+            // A connection plays only one recording at a time, so these get one each.
+            let hub = spare ?? Site.hub(login, isApart: true)
+            spare = hub
+            footage = ReolinkFootage(hub: hub)
+        }
+        let playback = Playback(id: model.id, channel: model.camera.channel, source: footage, watcher: watcher, times: times, isOneOfSeveral: isOneOfSeveral)
         playback.onFailure = { [weak self] in self?.failed($0) }
         return playback
+    }
+
+    /// Once several are no longer played back together. It opens again by itself
+    /// if that's only for now.
+    func closeSpare(forNow: Bool = false) {
+        spare?.close()
+        if !forNow { spare = nil }
+    }
+
+    /// The way to a camera's speaker, if it has one.
+    func talkLine(for model: CameraModel) -> TalkLine? {
+        guard !loginRejected else { return nil }
+        switch login {
+        case .hikvision(let login): return web.map { HikvisionTalk(login: login, web: $0, channel: model.camera.channel, isAlone: models.count == 1) }
+        case .reolink: return (source as? ReolinkHub).map { ReolinkTalk(hub: $0, channel: model.camera.channel) }
+        }
     }
 
     func start() {
@@ -222,6 +246,7 @@ func age(_ seconds: TimeInterval) -> String {
     fileprivate func end() {
         for model in models { model.isFloating = false }
         stop()
+        closeSpare()
         web?.close()
     }
 
