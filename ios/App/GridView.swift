@@ -52,7 +52,7 @@ struct GridView: View {
             mover.onMove = { store.move($0, to: $1) }
             mover.onDrop = { wasRefused in
                 store.keepOrder()
-                if wasRefused { store.recorder.say("To mix cameras from different recorders, choose All together in the menu at the top.") }
+                if wasRefused { store.recorder.say("To mix cameras from different recorders, choose All together in the menu at the top.", symbol: "hand.draw") }
             }
         }
         // Not as each one goes: it may already be somewhere else on the wall.
@@ -129,7 +129,7 @@ struct GridView: View {
     private var menu: some View {
         Menu {
             if store.sites.count > 1 {
-                Section("Hold a camera to move it") {
+                Section {
                     Picker("Arrange", selection: Binding { store.isTogether } set: { new in withAnimation(.snappy(duration: 0.3)) { store.isTogether = new } }) {
                         Label("By recorder", systemImage: "rectangle.grid.1x2").tag(false)
                         Label("All together", systemImage: "square.grid.3x3").tag(true)
@@ -143,6 +143,7 @@ struct GridView: View {
                     open = store.models.first(where: \.isLive)?.id ?? store.models.first?.id
                 } label: { Label("Show one after another", systemImage: "play.rectangle.on.rectangle") }
             }
+            Section { Text("To move a camera, hold it and drag") }
         } label: { Image(systemName: "ellipsis.circle").frame(width: 44, height: 44) }
             .accessibilityLabel("Arrange")
     }

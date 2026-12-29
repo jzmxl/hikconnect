@@ -350,7 +350,7 @@ struct RecorderMessage: View {
 
     var body: some View {
         if let message = recorder.message {
-            Label(message, systemImage: recorder.isGoodNews ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+            Label(message, systemImage: recorder.symbol)
                 .font(.subheadline)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 16)

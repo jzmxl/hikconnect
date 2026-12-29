@@ -52,6 +52,7 @@ private final class Output {
     private var next = CMTime.zero
     private var triedAt = Date.distantPast
     private var isPlaying = false
+    private var startsAt = CMTime.zero
     private var count = 0, peak = 0
 
     /// Kept waiting this long, sound arriving unevenly still plays evenly.
@@ -73,6 +74,11 @@ private final class Output {
         renderer.flush()
         next = .zero
         decoder = nil
+        (count, peak) = (0, 0)
+        startsAt = clock.currentTime()
+        guard isPlaying else { return }
+        isPlaying = false
+        onPlaying(false)
     }
 
     /// Also after a phone call, which stops everything.
@@ -109,7 +115,7 @@ private final class Output {
             count += 1
             if count == 40 { log.notice("sound: \(Int(buffer.format.sampleRate)) a second, \(self.peak) loud, status \(self.renderer.status.rawValue), at \(now.seconds)") }
         }
-        guard !isPlaying, now.seconds > Self.delay, renderer.status == .rendering else { return }
+        guard !isPlaying, (now - startsAt).seconds > Self.delay * 2, renderer.status == .rendering else { return }
         isPlaying = true
         onPlaying(true)
     }

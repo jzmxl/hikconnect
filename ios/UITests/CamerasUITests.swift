@@ -140,7 +140,7 @@ final class CamerasUITests: XCTestCase {
         return frames.sorted { abs($0.1.minY - $1.1.minY) > 5 ? $0.1.minY < $1.1.minY : $0.1.minX < $1.1.minX }.map(\.0)
     }
 
-    func testArranging() {
+    func testMovingCameras() {
         signIn()
         waitFor(app.staticTexts["headline"], label: "All 4 live")
         app.buttons["Smaller pictures"].tap()
@@ -197,6 +197,7 @@ final class CamerasUITests: XCTestCase {
         app.buttons["Show Street"].tap() // AAC
         waitFor(app.staticTexts["viewer-name"], label: "Street")
         XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
+        XCTAssert(sound.waitForExistence(timeout: 5))
         waitForSound("AAC")
         sleep(3)
         app.buttons["Show Side gate"].tap() // won't send any
