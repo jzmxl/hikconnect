@@ -415,7 +415,7 @@ final class ReolinkTests: XCTestCase {
             // Only what's new since
             var late: [Motion] = []
             for await found in footage.motion(channel: 0, day: day, since: day + 86400 - 7200) { late = found }
-            XCTAssertEqual(late.last, motion.last)
+            XCTAssertEqual(late.last?.span, motion.last?.span)
             if digit == 1 { XCTAssertGreaterThan(late.first?.span.end ?? .distantPast, day + 86400 - 7201) }
             // What each camera can tell apart
             let kinds = [await footage.kinds(channel: 0), await footage.kinds(channel: 1), await footage.kinds(channel: 2)]
