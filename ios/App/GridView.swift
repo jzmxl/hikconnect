@@ -55,6 +55,8 @@ struct GridView: View {
                 if wasRefused { store.recorder.say("To mix cameras from different recorders, choose All together in the menu at the top.") }
             }
         }
+        // Not as each one goes: it may already be somewhere else on the wall.
+        .onChange(of: store.models.map(\.id)) { _, new in mover.frames = mover.frames.filter { new.contains($0.key) } }
         .sheet(isPresented: $showsSettings) { SettingsView(store: store, lock: lock) }
     }
 
@@ -84,7 +86,6 @@ struct GridView: View {
                     .buttonStyle(TileStyle())
                     .opacity(mover.lifted == model.id ? 0 : 1)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("wall")) } action: { mover.frames[model.id] = $0 }
-                    .onDisappear { mover.frames[model.id] = nil }
                     .accessibilityIdentifier("camera-\(model.id)")
                     .accessibilityAction(named: "Move earlier") { move(model, in: models, by: -1) }
                     .accessibilityAction(named: "Move later") { move(model, in: models, by: 1) }
