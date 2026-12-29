@@ -1191,12 +1191,19 @@ final class CamerasUITests: XCTestCase {
         XCTAssert(nvr("stats").contains("\"wrong\":0"), nvr("stats"))
     }
 
-    /// Seconds until a recording is playing.
+    /// Seconds until a recording is playing: up to the last look that found it
+    /// wasn't, as one look can take a busy Mac longer than the app takes.
     private func wait() -> Double {
         let began = Date.now
         let photo = app.buttons["Take photo"]
-        while !photo.isEnabled, Date.now.timeIntervalSince(began) < 20 { usleep(50_000) }
-        return Date.now.timeIntervalSince(began)
+        var waited = 0.0
+        while waited < 20 {
+            let now = Date.now.timeIntervalSince(began)
+            if photo.isEnabled { break }
+            waited = now
+            usleep(50_000)
+        }
+        return waited
     }
 
     /// How soon playback starts when the NVR takes its time.

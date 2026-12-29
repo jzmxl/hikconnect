@@ -100,9 +100,19 @@ jobs:
               xcrun simctl io "$device" screenshot "shots/busy-$(date +%H%M%S).png" >/dev/null 2>&1 || true
             fi
           done &
-          xcodebuild -project Cameras.xcodeproj -scheme Cameras -destination "id=$device" \
-            -derivedDataPath build -resultBundlePath result.xcresult \
-            CODE_SIGN_IDENTITY=- test | grep --line-buffered -E 'error:|TEST|Test Case|\*\*'
+          use() {
+            xcodebuild -project Cameras.xcodeproj -scheme Cameras -destination "id=$device" \
+              -derivedDataPath build CODE_SIGN_IDENTITY=- "$@" | grep --line-buffered -E 'error:|TEST|Test Case|\*\*'
+          }
+          use build-for-testing
+          # Straight after building and starting the phone, the Mac is too busy to launch an app or type.
+          for _ in $(seq 24); do
+            load=$(sysctl -n vm.loadavg | awk '{print int($2)}')
+            echo "load $load of $(sysctl -n hw.ncpu)"
+            [ "$load" -lt "$(sysctl -n hw.ncpu)" ] && break
+            sleep 5
+          done
+          use -resultBundlePath result.xcresult test-without-building
       - name: Collect screenshots and timings
         if: always()
         run: |

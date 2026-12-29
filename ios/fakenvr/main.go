@@ -31,6 +31,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 //go:embed media
@@ -146,6 +147,42 @@ func h(s string) string { sum := md5.Sum([]byte(s)); return hex.EncodeToString(s
 
 var field = regexp.MustCompile(`(\w+)="([^"]*)"`)
 
+// whatWasWrong tells a mistyped password from one the app shouldn't have sent.
+func whatWasWrong(f map[string]string, method, nonce string) string {
+	if f["username"] != *user {
+		return fmt.Sprintf("user %q", f["username"])
+	}
+	if f["nonce"] != nonce {
+		return "another nonce"
+	}
+	is := func(password string) bool {
+		return f["response"] == h(h(*user+":NVR:"+password)+":"+nonce+":"+h(method+":"+f["uri"]))
+	}
+	if is("not it") {
+		return "the test's wrong password"
+	}
+	// Keys whose shift was missed, or stayed down
+	shifted := map[rune]rune{'@': '2', '#': '3', ':': ';', '/': '?', '1': '!'}
+	places := []rune(*password)
+	for n := 1; n < 1<<len(places); n++ {
+		typed := []rune(*password)
+		for i, r := range places {
+			if n>>i&1 == 0 {
+				continue
+			}
+			if other, ok := shifted[r]; ok {
+				typed[i] = other
+			} else {
+				typed[i] = unicode.ToUpper(r)
+			}
+		}
+		if is(string(typed)) {
+			return fmt.Sprintf("mistyped as %q", string(typed))
+		}
+	}
+	return "some other password"
+}
+
 // login returns "" when the request may go ahead, or the status to refuse with.
 func login(authorization, method, nonce string) string {
 	mu.Lock()
@@ -163,7 +200,7 @@ func login(authorization, method, nonce string) string {
 	want := h(h(*user+":NVR:"+*password) + ":" + nonce + ":" + h(method+":"+f["uri"]))
 	if f["username"] != *user || f["nonce"] != nonce || f["response"] != want {
 		wrong++
-		log.Printf("wrong login %d", wrong)
+		log.Printf("wrong login %d: %s", wrong, whatWasWrong(f, method, nonce))
 		return "401 Unauthorized"
 	}
 	return ""
