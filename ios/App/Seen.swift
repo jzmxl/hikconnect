@@ -246,7 +246,8 @@ struct FrigateSetup: View {
     private func guess() {
         let pairs = store.models.compactMap { model in likelyMatch(for: model.camera.name, among: found).map { (model.id, $0) } }
         guard pairs.count == 1, let pair = pairs.first else { return }
-        (model, camera) = pair
+        model = pair.0
+        camera = pair.1
     }
 
     private func suggest() {

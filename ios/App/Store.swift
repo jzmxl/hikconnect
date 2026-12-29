@@ -285,7 +285,7 @@ func age(_ seconds: TimeInterval) -> String {
     }
 
     /// Whoever else watches a camera.
-    func frigate(for id: Int?) -> Frigate? { frigate?.saved.model == id ? frigate : nil }
+    func watcher(of id: Int?) -> Frigate? { frigate?.saved.model == id ? frigate : nil }
 
     /// Changes which Frigate there is, or that there is one.
     func watch(_ new: SavedFrigate?, password: String = "") {

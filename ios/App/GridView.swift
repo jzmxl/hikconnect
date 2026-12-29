@@ -116,7 +116,7 @@ struct GridView: View {
     }
 
     private func tile(_ model: CameraModel, isAlone: Bool) -> some View {
-        Tile(model: model, isAlone: isAlone, frigate: store.frigate(for: model.id), house: store.isMixed ? store.site(of: model)?.name : nil)
+        Tile(model: model, isAlone: isAlone, frigate: store.watcher(of: model.id), house: store.isMixed ? store.site(of: model)?.name : nil)
     }
 
     private func move(_ model: CameraModel, in models: [CameraModel], by step: Int) {

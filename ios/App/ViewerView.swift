@@ -63,7 +63,7 @@ struct ViewerView: View {
                             .accessibilityHidden(isLookingBack)
                     }
                     if let playback {
-                        ControlBar(playback: playback, frigate: store.frigate(for: selection), recorder: store.recorder, canCapture: canCapture,
+                        ControlBar(playback: playback, frigate: store.watcher(of: selection), recorder: store.recorder, canCapture: canCapture,
                                    onMove: moved, onLive: goLive, onPhoto: takePhoto, onRecord: record, onFloat: float)
                     }
                 }
@@ -76,7 +76,6 @@ struct ViewerView: View {
         .onChange(of: selection, initial: true) { cameraChanged() }
         .onChange(of: Wanted.shared.visit) { if let visit = Wanted.shared.take(selection) { go(to: visit) } }
         .onChange(of: playback?.isActive) { makeRoom() }
-        .onChange(of: store.frigate(for: selection)?.latest) { if let playback { Task { await playback.lookAgain() } } }
         .onChange(of: phase) {
             if phase == .background {
                 full?.stop()
@@ -176,7 +175,7 @@ struct ViewerView: View {
         old?.stop()
         full?.stop()
         full = nil
-        playback = current.flatMap { site?.playback(for: $0, watcher: store.frigate(for: selection)) }
+        playback = current.flatMap { site?.playback(for: $0, watcher: store.watcher(of: selection)) }
         playback?.onCaughtUp = goLive
         playback?.onHeldBack = { real in
             let real = real.formatted(.number.precision(.fractionLength(0...1)))
@@ -551,6 +550,8 @@ private struct ControlBar: View {
             .frame(height: 64)
         }
         .modifier(Bar(edge: .bottom))
+        .onChange(of: frigate?.latest) { Task { await playback.lookAgain() } }
+        .onAppear { Task { await playback.lookAgain() } } // it may have been out of sight
         .sheet(isPresented: $picksDay) {
             DayPicker(day: playback.isActive ? playback.position : playback.now, now: playback.now) { day in
                 picksDay = false
