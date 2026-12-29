@@ -136,6 +136,8 @@ private final class Copier: @unchecked Sendable {
         takenAt = start - clockOffset
     }
 
+    /// By the recorder's clock, as everywhere else.
+    var time: String { TimeText.time(motion.span.start) }
     var name: String { motion.seen?.name ?? motion.known.map(\.name).formatted(.list(type: .and)) }
 
     func start() {
@@ -231,7 +233,7 @@ struct ClipSheet: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .background(theme.background)
-            .navigationTitle("\(clip.name), \(clip.takenAt.formatted(date: .omitted, time: .shortened))")
+            .navigationTitle("\(clip.name), \(clip.time)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("clip-done") } }
         }

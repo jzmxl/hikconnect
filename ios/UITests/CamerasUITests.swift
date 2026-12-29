@@ -513,6 +513,8 @@ final class CamerasUITests: XCTestCase {
         let rows = app.buttons.matching(identifier: "motion")
         XCTAssert(rows.element(boundBy: 1).waitForExistence(timeout: 15))
         shot("ga the list")
+        let row = rows.element(boundBy: 1).label
+        let time = row.range(of: "\\d+:\\d\\d", options: .regularExpression).map { String(row[$0]) } ?? "no time"
         rows.element(boundBy: 1).tap()
         XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 5))
         let save = app.buttons["Save or send"]
@@ -526,6 +528,7 @@ final class CamerasUITests: XCTestCase {
         XCTAssert(app.buttons["Send"].exists)
         sleep(2)
         shot("gc the visit")
+        XCTAssert(app.navigationBars.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", ", \(time)")).firstMatch.exists, "not called \(time)")
         keep.tap()
         allow()
         XCTAssert(app.buttons["Saved"].waitForExistence(timeout: 15))
