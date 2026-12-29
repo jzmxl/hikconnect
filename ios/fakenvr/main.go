@@ -43,6 +43,7 @@ const lockAfter = 5
 var (
 	user     = flag.String("user", "admin", "")
 	password = flag.String("password", "p@ss/w#rd:1", "")
+	ahead    = flag.Int("ahead", 2, "hours its clock is ahead of UTC")
 
 	mu       sync.Mutex
 	wrong    int
@@ -234,7 +235,12 @@ func isSlow() bool {
 	return slow
 }
 
-func clock() time.Time { return time.Now().UTC().Add(2 * time.Hour).Truncate(time.Second) }
+func clock() time.Time {
+	return time.Now().UTC().Add(time.Duration(*ahead) * time.Hour).Truncate(time.Second)
+}
+
+// zone is how far ahead it is, as "+02:00".
+func zone() string { return fmt.Sprintf("%+03d:00", *ahead) }
 
 func started() time.Time { return time.Unix(startedAt.Load(), 0).UTC() }
 
@@ -607,7 +613,7 @@ func main() {
 			search(w, r)
 			return
 		case "/ISAPI/System/time":
-			fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?><Time version="2.0"><timeMode>NTP</timeMode><localTime>%s+02:00</localTime><timeZone>CST-2:00:00</timeZone></Time>`, clock().Format("2006-01-02T15:04:05"))
+			fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?><Time version="2.0"><timeMode>NTP</timeMode><localTime>%s%s</localTime><timeZone>CST%+d:00:00</timeZone></Time>`, clock().Format("2006-01-02T15:04:05"), zone(), -*ahead)
 			return
 		}
 		if r.URL.Path != "/ISAPI/ContentMgmt/InputProxy/channels" {

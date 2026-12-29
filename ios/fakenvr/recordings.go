@@ -119,7 +119,7 @@ func (s *reolinkSession) recordings(command uint32, channel, kind byte, number u
 	case 145:
 		answer(400, "")
 	case 104:
-		answer(200, `<SystemGeneral version="1.1"><timeZone>-7200</timeZone>`+strings.TrimSuffix(strings.TrimPrefix(xmlTime("t", clock()), "<t>"), "</t>")+`<deviceName>NVR</deviceName></SystemGeneral>`)
+		answer(200, `<SystemGeneral version="1.1"><timeZone>`+strconv.Itoa(-3600**ahead)+`</timeZone>`+strings.TrimSuffix(strings.TrimPrefix(xmlTime("t", clock()), "<t>"), "</t>")+`<deviceName>NVR</deviceName></SystemGeneral>`)
 	case 14, 272:
 		if s.digit == "7" && command == 14 || s.digit == "6" && command == 272 || s.digit == "2" && isSmall && command == 14 {
 			answer(400, "")
@@ -306,7 +306,7 @@ func (s *reolinkSession) replay(l *looking, command uint32, channel, kind byte, 
 	for n := 0; during.from.Before(during.to); n++ {
 		taken := during.from
 		if s.digit == "3" {
-			taken = taken.Add(-2 * time.Hour)
+			taken = taken.Add(-time.Duration(*ahead) * time.Hour)
 		}
 		send(footage.item(i, 0, micros, taken))
 		if n%25 == 0 {

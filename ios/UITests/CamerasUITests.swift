@@ -40,7 +40,12 @@ final class CamerasUITests: XCTestCase {
     }
 
     private func type(_ text: String, into field: XCUIElement) {
-        field.tap()
+        // Now and then the first tap doesn't take.
+        for _ in 0..<3 {
+            field.tap()
+            let hasFocus = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)
+            if XCTWaiter.wait(for: [hasFocus], timeout: 3) == .completed { break }
+        }
         if let old = field.value as? String, !old.isEmpty {
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count))
         }
@@ -94,9 +99,8 @@ final class CamerasUITests: XCTestCase {
             type("admin", into: app.textFields["user"])
             type("p@ss/w#rd:1", into: app.secureTextFields["password"])
             app.buttons["Connect"].tap()
-            waitFor(camera(1), label: "Drive, Live")
             let notNow = app.buttons["Not Now"]
-            if notNow.waitForExistence(timeout: 5) { notNow.tap() }
+            if notNow.waitForExistence(timeout: 8) { notNow.tap() } // it covers everything
         }
         waitFor(camera(1), label: "Drive, Live")
     }

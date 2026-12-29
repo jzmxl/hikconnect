@@ -75,13 +75,13 @@ struct MotionList: View {
                 SeenPicture(seen: seen, frigate: frigate).frame(width: 64, height: 64)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(seen.name).foregroundStyle(.white)
-                    Text(seen.detail).font(.footnote).foregroundStyle(Color.quiet).lineLimit(2)
+                    Text(seen.detail).font(.footnote).foregroundStyle(Color.quiet).lineLimit(2).multilineTextAlignment(.leading)
                 }
             } else {
                 plain(motion)
             }
             Spacer()
-            Text(TimeText.time(motion.span.start)).monospacedDigit().foregroundStyle(Color.quiet)
+            Text(TimeText.time(motion.span.start)).monospacedDigit().foregroundStyle(Color.quiet).lineLimit(1).fixedSize()
         }
         .contentShape(.rect)
         .accessibilityElement(children: .combine)

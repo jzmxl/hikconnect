@@ -243,7 +243,7 @@ func (e *fakeEzviz) list(w http.ResponseWriter, r *http.Request) {
 		devices = append(devices, map[string]any{"name": c.name, "deviceSerial": c.serial, "deviceCategory": c.category, "status": map[bool]int{true: 0, false: 1}[c.isOffline]})
 		resources = append(resources, map[string]any{"resourceId": id, "resourceName": c.name, "deviceSerial": c.serial, "localIndex": "1", "streamBizUrl": "biz=1&note=a%26b"})
 		vtm[id] = map[string]any{"externalIp": "127.0.0.1", "domain": "nowhere.invalid", "port": port}
-		more := map[string]any{"timeZone": "UTC+02:00"}
+		more := map[string]any{"timeZone": "UTC" + zone()}
 		if c.battery {
 			more["powerRemaining"] = 80
 		}
