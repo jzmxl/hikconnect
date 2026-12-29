@@ -233,7 +233,10 @@ final class HikvisionTalk: TalkLine, @unchecked Sendable {
         var upload = TalkUpload(address: login.address, path: path, user: login.user, password: login.password)
         // It may hang up to be asked again with a login.
         let new = try await connect(&upload)
-        lock.withLock { (connection, isLost) = (new, false) }
+        lock.withLock {
+            connection = new
+            isLost = false
+        }
         return format
     }
 
@@ -293,15 +296,16 @@ final class HikvisionTalk: TalkLine, @unchecked Sendable {
     }
 
     func send(_ block: [UInt8]) throws {
-        let (connection, isLost) = lock.withLock { (connection, isLost) }
-        guard let connection, !isLost else { throw TalkFailure.lost }
-        connection.send(content: Data(block), completion: .contentProcessed { [weak self] error in
-            if error != nil { self?.lock.withLock { self?.isLost = true } }
+        let open: NWConnection? = lock.withLock { isLost ? nil : connection }
+        guard let open else { throw TalkFailure.lost }
+        open.send(content: Data(block), completion: .contentProcessed { [weak self] error in
+            guard error != nil, let self else { return }
+            self.lock.withLock { self.isLost = true }
         })
     }
 
     func close() async {
-        let old = lock.withLock {
+        let old: NWConnection? = lock.withLock {
             defer { connection = nil }
             return connection
         }
