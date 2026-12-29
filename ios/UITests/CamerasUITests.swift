@@ -1099,10 +1099,10 @@ final class CamerasUITests: XCTestCase {
         app.buttons["Person"].firstMatch.tap()
         sleep(1)
         shot("nb people only")
-        XCTAssert(motion.firstMatch.label.contains("Person"), motion.firstMatch.label)
+        XCTAssert(motion.firstMatch.label.lowercased().contains("person"), motion.firstMatch.label)
         // Two kinds together, then only one, from the far end of the row
         app.buttons["Vehicle"].firstMatch.tap()
-        waitFor(motion.element(boundBy: 0), label: ".*(Person|Vehicle).*")
+        waitFor(motion.element(boundBy: 0), label: ".*(erson|ehicle).*")
         app.buttons["Person"].firstMatch.tap()
         app.buttons["Vehicle"].firstMatch.tap()
         let row = app.scrollViews["kinds"], removal = row.buttons["Object removal"], crossing = row.buttons["Line crossing"]

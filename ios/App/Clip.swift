@@ -138,7 +138,7 @@ private final class Copier: @unchecked Sendable {
 
     /// By the recorder's clock, as everywhere else.
     var time: String { TimeText.time(motion.span.start) }
-    var name: String { motion.seen?.name ?? motion.known.map(\.name).formatted(.list(type: .and)) }
+    var name: String { motion.seen?.name ?? motion.name }
 
     func start() {
         guard copier == nil else { return }

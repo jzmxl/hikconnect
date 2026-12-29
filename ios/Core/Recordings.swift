@@ -73,11 +73,15 @@ extension Array where Element == Footage {
 /// Something that moved, or someone who came by.
 struct Motion: Hashable {
     enum Kind: Int, CaseIterable, Comparable {
-        case visitor, person, vehicle, animal, package
-        /// Rules a camera can be given: a line that's crossed, a zone that's
-        /// entered or stayed in, and things left behind or taken away.
-        case crossing, zone, loitering, left, taken
+        case visitor
+        /// Rules a camera can be given: a line that's crossed, and a zone that's
+        /// entered or stayed in. Someone drew those, so they matter most.
+        case crossing, zone, loitering
+        case person, vehicle, animal, package
+        /// Things left behind or taken away
+        case left, taken
         case other
+        static let rules: Set<Kind> = [.crossing, .zone, .loitering]
         static func < (a: Kind, b: Kind) -> Bool { a.rawValue < b.rawValue }
     }
 
@@ -111,11 +115,12 @@ extension Array where Element == Motion {
     /// meanwhile is still said.
     func shown(only chosen: Set<Motion.Kind>) -> [Motion] {
         let wanted = chosen.isEmpty ? self : filter { !$0.kinds.isDisjoint(with: chosen) }
-        // Someone Frigate saw stays apart from the others.
-        var result = wanted.filter { $0.seen == nil }.joined()
-        if !chosen.isEmpty {
-            let all = filter { $0.seen == nil }.sorted { $0.span.start < $1.span.start }
-            var first = 0
+        // Someone Frigate saw stays apart from the others, and so does a line
+        // that's crossed, or it would be lost in whatever went by meanwhile.
+        let isRule = { (motion: Motion) in !motion.kinds.isDisjoint(with: Motion.Kind.rules) }
+        let all = filter { $0.seen == nil }.sorted { $0.span.start < $1.span.start }
+        func meanwhile(_ joined: [Motion]) -> [Motion] {
+            var result = joined, first = 0
             for i in result.indices {
                 while first < all.count, all[first].span.end < result[i].span.start { first += 1 }
                 for other in all[first...] {
@@ -123,8 +128,18 @@ extension Array where Element == Motion {
                     if other.span.end >= result[i].span.start { result[i].kinds.formUnion(other.kinds) }
                 }
             }
+            return result
         }
-        return (result + wanted.filter { $0.seen != nil }).sorted { $0.span.start < $1.span.start }
+        let plain = wanted.filter { $0.seen == nil }
+        var rules = meanwhile(plain.filter(isRule).joined())
+        // Someone who came by to cross it is the same event.
+        let rest = plain.filter { !isRule($0) }.joined().filter { one in
+            guard let i = rules.firstIndex(where: { one.span.start >= $0.span.start - 30 && one.span.end <= $0.span.end + 30 }) else { return true }
+            rules[i].span = Footage(start: Swift.min(rules[i].span.start, one.span.start), end: Swift.max(rules[i].span.end, one.span.end))
+            rules[i].kinds.formUnion(one.kinds)
+            return false
+        }
+        return (rules + (chosen.isEmpty ? rest : meanwhile(rest)) + wanted.filter { $0.seen != nil }).sorted { $0.span.start < $1.span.start }
     }
 
     /// The first to begin after a time, and not just there already.

@@ -94,7 +94,8 @@ minute. Swiping to another camera shows the same moment there.
 
 **Motion** lists everything that moved in a day. For Reolink cameras you can show only some kinds: any motion,
 people, vehicles and animals, and for cameras that can tell, line crossing, zone intrusion, zone loitering,
-forgotten objects and object removal. Choose as many as you like. The timeline's marks, the buttons to the motion
+forgotten objects and object removal. Choose as many as you like. Line crossings and zones are found first
+and have rows of their own, in bold, so they aren't lost among passing cars. The rest fills in from the latest back. The timeline's marks, the buttons to the motion
 before and after, and **Skip to motion** then go by the same kinds, until you leave the camera. The last five only
 happen if their lines and zones have been set up in Reolink's app.
 

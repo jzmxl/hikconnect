@@ -15,24 +15,32 @@ struct MotionList: View {
 
     var body: some View {
         let shown = Array(playback.motion(on: day).reversed()), choices = playback.choices(on: day)
+        let isSearching = playback.searching.contains(NVRTime.startOfDay(day))
         NavigationStack {
-            List(shown, id: \.self) { motion in
-                HStack(spacing: 6) {
-                    Button { onPick(motion.span.start - 3) } label: { row(motion) }.accessibilityIdentifier("motion")
-                    Button { clip = playback.clip(of: motion, camera: camera) } label: {
-                        Image(systemName: "square.and.arrow.up").foregroundStyle(theme.accent).frame(width: 44, height: 44)
+            List {
+                ForEach(shown, id: \.self) { motion in
+                    HStack(spacing: 6) {
+                        Button { onPick(motion.span.start - 3) } label: { row(motion) }.accessibilityIdentifier("motion")
+                        Button { clip = playback.clip(of: motion, camera: camera) } label: {
+                            Image(systemName: "square.and.arrow.up").foregroundStyle(theme.accent).frame(width: 44, height: 44)
+                        }
+                        .accessibilityLabel("Save or send")
                     }
-                    .accessibilityLabel("Save or send")
+                    .buttonStyle(.borderless) // or a tap anywhere on the row would press both
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 6))
+                    .listRowBackground(theme.surface)
                 }
-                .buttonStyle(.borderless) // or a tap anywhere on the row would press both
-                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 6))
-                .listRowBackground(theme.surface)
+                // The latest comes first, and the rest after it.
+                if isSearching, !shown.isEmpty {
+                    HStack(spacing: 10) { ProgressView(); Text("Looking further back").foregroundStyle(Color.quiet) }
+                        .listRowBackground(theme.surface)
+                }
             }
             .scrollContentBackground(.hidden)
             .background(theme.background)
             .overlay {
                 if shown.isEmpty {
-                    if isLooking { ProgressView() } else { Text(nothing).foregroundStyle(Color.quiet) }
+                    if isLooking || isSearching { ProgressView() } else { Text(nothing).foregroundStyle(Color.quiet) }
                 }
             }
             .safeAreaInset(edge: .top) { if choices.count > 1 { filter(choices) } }
@@ -55,8 +63,8 @@ struct MotionList: View {
         .task(id: day) {
             isLooking = true
             await playback.look(at: day)
-            // The motion comes a little after the footage.
-            try? await Task.sleep(for: .seconds(6))
+            // The motion is looked for a little after the footage.
+            try? await Task.sleep(for: .seconds(2))
             isLooking = false
         }
     }
@@ -82,7 +90,8 @@ struct MotionList: View {
     private func plain(_ motion: Motion) -> some View {
         HStack(spacing: 14) {
             Image(systemName: motion.known.first?.symbol ?? "figure.walk.motion").foregroundStyle(theme.accent).frame(width: 28)
-            Text(motion.known.map(\.name).formatted(.list(type: .and))).foregroundStyle(.white)
+            Text(motion.name).fontWeight(motion.kinds.isDisjoint(with: Motion.Kind.rules) ? .regular : .semibold)
+                .foregroundStyle(.white).multilineTextAlignment(.leading)
         }
     }
 
@@ -93,12 +102,10 @@ struct MotionList: View {
 
     /// Any number of them together. The timeline shows the same.
     private func filter(_ choices: Set<Motion.Kind>) -> some View {
-        // Plain motion goes first, and the rest in order.
-        let kinds: [Motion.Kind] = choices.sorted { ($0 == .other ? -1 : $0.rawValue) < ($1 == .other ? -1 : $1.rawValue) }
-        return ScrollView(.horizontal) {
+        ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 chip("All", isOn: playback.chosen.isEmpty) { playback.chosen = [] }
-                ForEach(kinds, id: \.self) { kind in
+                ForEach(choices.sorted(), id: \.self) { kind in
                     chip(kind == .other ? "Any motion" : kind.name, symbol: kind.symbol, isOn: playback.chosen.contains(kind)) {
                         playback.chosen.formSymmetricDifference([kind])
                     }
@@ -119,12 +126,20 @@ struct MotionList: View {
                 Text(text)
             }
         }
-            .font(.subheadline.weight(isOn ? .semibold : .regular))
-            .foregroundStyle(isOn ? Color.black : .white)
-            .padding(.horizontal, 14)
-            .frame(minHeight: 36)
-            .background(isOn ? theme.accent : theme.surface, in: .capsule)
-            .accessibilityAddTraits(isOn ? .isSelected : [])
+        .font(.subheadline.weight(isOn ? .semibold : .regular))
+        .foregroundStyle(isOn ? Color.black : .white)
+        .padding(.horizontal, 14)
+        .frame(minHeight: 36)
+        .background(isOn ? theme.accent : theme.surface, in: .capsule)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+extension Motion {
+    /// All it was, as one phrase.
+    var name: String {
+        let names = known.map(\.name)
+        return (names.prefix(1) + names.dropFirst().map { $0.lowercased() }).formatted(.list(type: .and))
     }
 }
 

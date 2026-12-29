@@ -397,10 +397,26 @@ final class ReolinkTests: XCTestCase {
             let found = await footage.footage(channel: 0, day: day)
             XCTAssertFalse(found?.isEmpty ?? true, hub.trace)
             XCTAssertGreaterThan(found?.length ?? 0, 20 * 3600)
-            let motion = await footage.motion(channel: 0, day: day) ?? []
+            var steps: [[Motion]] = []
+            for await found in footage.motion(channel: 0, day: day, since: nil) { steps.append(found) }
+            let motion = steps.last ?? []
+            // All of the day, though each search stops early
+            XCTAssertLessThan(motion.first?.span.start ?? .distantFuture, day + 1800)
+            XCTAssertGreaterThan(motion.last?.span.start ?? .distantPast, day + 86400 - 1800)
+            if digit == 1 {
+                XCTAssertEqual(steps[0].reduce(into: Set()) { $0.formUnion($1.kinds) }, Motion.Kind.rules)
+                XCTAssertEqual(motion.filter { $0.kinds == [.crossing] }.count, 24, accuracy: 1)
+                // The latest first
+                XCTAssertGreaterThan(steps[1].filter { $0.kinds.isDisjoint(with: Motion.Kind.rules) }.map(\.span.start).min() ?? .distantPast, day + 21 * 3600 - 300)
+            }
             XCTAssertGreaterThan(motion.count, 60)
             let rules: Set<Motion.Kind> = [.crossing, .zone, .loitering, .left, .taken], basic: Set<Motion.Kind> = [.person, .vehicle, .animal, .other]
             XCTAssertEqual(Set(motion.flatMap(\.kinds)), rules.union(basic))
+            // Only what's new since
+            var late: [Motion] = []
+            for await found in footage.motion(channel: 0, day: day, since: day + 86400 - 7200) { late = found }
+            XCTAssertEqual(late.last, motion.last)
+            if digit == 1 { XCTAssertGreaterThan(late.first?.span.end ?? .distantPast, day + 86400 - 7201) }
             // What each camera can tell apart
             let kinds = [await footage.kinds(channel: 0), await footage.kinds(channel: 1), await footage.kinds(channel: 2)]
             XCTAssertEqual(kinds, [rules.union(basic), basic.union([.crossing]), basic])

@@ -476,6 +476,8 @@ func (s *reolinkSession) message(head, body []byte) {
 		s.talk(command, channel, kind, number, ext, xml)
 	case 199: // what each camera can do
 		s.reply(199, channel, kind, number, 200, nil, s.crypt([]byte(xmlHead+`<body><Support version="1.1"><ptzMode>none</ptzMode><item><chnID>0</chnID><aitype>7</aitype><smartAI>62</smartAI></item><item><chnID>1</chnID><smartAI>2</smartAI></item><item><chnID>2</chnID></item></Support></body>`), true), false)
+	case 527, 529, 531, 549, 551: // whether it can be given a rule
+		s.reply(command, channel, kind, number, 400, nil, nil, false)
 	case 234:
 		s.reply(234, channel, kind, number, 200, nil, nil, false)
 	case 3:

@@ -115,8 +115,10 @@ protocol FootageSource: AnyObject, Sendable {
     func clockOffset() async -> TimeInterval?
     /// What was recorded in a day, or nil if the recorder won't say.
     func footage(channel: Int, day: Date) async -> [Footage]?
-    /// Everything reported, which may overlap.
-    func motion(channel: Int, day: Date) async -> [Motion]?
+    /// Everything reported, which may overlap: all there is so far, each time
+    /// there's more. Nothing at all if the recorder won't say. What was before
+    /// `since` may be left out.
+    func motion(channel: Int, day: Date, since: Date?) -> AsyncStream<[Motion]>
     /// The kinds of motion a camera can tell apart.
     func kinds(channel: Int) async -> Set<Motion.Kind>
     /// `speed` is how many times faster than it happened it's wanted, at least 1.

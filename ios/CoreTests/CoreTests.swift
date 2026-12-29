@@ -221,10 +221,14 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(all[0].known, [.person])
         // A car goes by, someone crosses a line in the middle of it, and later another car
         let busy = [motion(100, 200, [.vehicle]), motion(150, 160, [.person]), motion(152, 153, [.crossing]), motion(170, 175, [.person]), motion(900, 910, [.vehicle])]
-        XCTAssertEqual(busy.shown(only: []), busy.joined())
+        let crossed = motion(152, 153, [.vehicle, .person, .crossing])
+        XCTAssertEqual(busy.shown(only: []), [motion(100, 200, [.vehicle, .person]), crossed, motion(900, 910, [.vehicle])])
+        XCTAssertEqual(crossed.known.first, .crossing)
+        // Someone who comes to cross it is one event, from when they came
+        XCTAssertEqual([motion(100, 140, [.person]), motion(120, 130, [.crossing])].shown(only: []), [motion(100, 140, [.person, .crossing])])
         XCTAssertEqual(busy.shown(only: [.crossing]), [motion(152, 153, [.vehicle, .person, .crossing])])
         XCTAssertEqual(busy.shown(only: [.person]), [motion(150, 175, [.vehicle, .person, .crossing])])
-        XCTAssertEqual(busy.shown(only: [.crossing, .vehicle]).map(\.span.start), [day + 100, day + 900])
+        XCTAssertEqual(busy.shown(only: [.crossing, .vehicle]).map(\.span.start), [day + 100, day + 152, day + 900])
         XCTAssertEqual(busy.shown(only: [.taken]), [])
         XCTAssertEqual([Motion]().shown(only: [.person]), [])
         XCTAssertEqual(motion(0, 1, [.other]).known, [.other])

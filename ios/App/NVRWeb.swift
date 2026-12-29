@@ -110,8 +110,13 @@ final class HikvisionFootage: FootageSource {
 
     func footage(channel: Int, day: Date) async -> [Footage]? { await web.footage(channel: channel, from: day, to: day + 86400) }
 
-    func motion(channel: Int, day: Date) async -> [Motion]? {
-        await web.footage(channel: channel, from: day, to: day + 86400, motionOnly: true)?.map { Motion(span: $0) }
+    func motion(channel: Int, day: Date, since _: Date?) -> AsyncStream<[Motion]> {
+        AsyncStream { continuation in
+            Task {
+                if let found = await web.footage(channel: channel, from: day, to: day + 86400, motionOnly: true) { continuation.yield(found.map { Motion(span: $0) }) }
+                continuation.finish()
+            }
+        }
     }
 
     func replay(channel: Int, span: Footage, quality _: Quality, speed: Double, queue: DispatchQueue,

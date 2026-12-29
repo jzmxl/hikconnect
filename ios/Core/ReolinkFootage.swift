@@ -116,8 +116,8 @@ final class ReolinkFootage: FootageSource, @unchecked Sendable {
     /// Days that were over when they were listed, so nothing can be added.
     private var final: Set<Day> = []
     private var offset: TimeInterval?
-    /// The rules each camera can be given, once asked.
-    private var rules: [Int: Int]?
+    /// What each camera can tell apart, once asked.
+    private var kinds: [Int: Set<Motion.Kind>] = [:]
     private var _way = Way.files
     /// Seeking stays in force, and not every recorder can.
     private var _canSeek = true
@@ -208,40 +208,98 @@ final class ReolinkFootage: FootageSource, @unchecked Sendable {
         } ?? nil
     }
 
-    func motion(channel: Int, day: Date) async -> [Motion]? {
-        let span = Footage(start: NVRTime.startOfDay(day), end: NVRTime.startOfDay(day) + 86399)
-        if let found = await visiting(channel, { await moments(channel, span) }) ?? nil { return found }
+    /// Lines and zones first, for the whole day, because they're few and matter
+    /// most. Then the rest, a few hours at a time from the latest back: a busy
+    /// day has thousands, which take a while to come.
+    func motion(channel: Int, day: Date, since: Date?) -> AsyncStream<[Motion]> {
+        AsyncStream { continuation in
+            let task = Task {
+                await self.visiting(channel) { await self.look(channel, NVRTime.startOfDay(day), since ?? .distantPast) { continuation.yield($0) } }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    private func look(_ channel: Int, _ day: Date, _ since: Date, _ onFound: ([Motion]) -> Void) async {
+        var found: Set<Motion> = []
+        var isPossible = false
+        func add(_ span: Footage, _ alarms: [String]) async {
+            guard !Task.isCancelled, let new = await moments(channel, span, alarms) else { return }
+            isPossible = true
+            found.formUnion(new)
+            onFound(found.sorted { $0.span.start < $1.span.start })
+        }
+        await add(Footage(start: max(day, since), end: day + 86399), Self.rules)
+        let now = lock.withLock { offset }.map { Date.now + $0 } ?? day + 86400
+        for hour in stride(from: 21.0, through: 0, by: -3) where day + hour * 3600 <= now && day + (hour + 3) * 3600 > since {
+            await add(Footage(start: max(day + hour * 3600, since), end: day + (hour + 3) * 3600 - 1), Self.alarms)
+            if !isPossible { break }
+        }
+        hub.note("motion of camera \(channel + 1): \(isPossible ? "\(found.count), until \(found.map(\.span.end).max().map { NVRTime.short($0) } ?? "-")" : "won't say")")
+        guard !isPossible, !Task.isCancelled else { return }
         // Roughly, then, from why each file was recorded.
-        return await files(channel, day, .full)?.compactMap { file in
-            let kinds = Set(file.reasons.compactMap(Motion.Kind.init))
-            return kinds.isEmpty ? nil : Motion(span: Footage(start: file.start, end: file.end), kinds: kinds)
+        if let files = await files(channel, day, .full) {
+            onFound(files.compactMap { file in
+                let kinds = Set(file.reasons.compactMap(Motion.Kind.init))
+                return kinds.isEmpty ? nil : Motion(span: Footage(start: file.start, end: file.end), kinds: kinds)
+            })
         }
     }
 
     /// Every camera is listed at once, with a bit for each rule it can be given.
+    /// One that isn't listed as able is asked about the rule itself, and it's
+    /// offered if there's no telling.
     func kinds(channel: Int) async -> Set<Motion.Kind> {
-        let basic: Set<Motion.Kind> = [.other, .person, .vehicle, .animal]
-        let known = lock.withLock { rules }
-        var all = known
-        if all == nil {
-            guard let reply = await visiting(channel, { await self.hub.ask(199, about: channel) { _ in (nil, "", "") } }) ?? nil,
-                  reply.code < 300, let text = reply.text else { return basic }
-            all = Dictionary(text.all("item").compactMap { item in item.int("chnID").map { ($0, item.int("smartAI") ?? 0) } }, uniquingKeysWith: { first, _ in first })
-            lock.withLock { rules = all }
+        if let known = lock.withLock({ kinds[channel] }) { return known }
+        let header = "<Extension version=\"1.1\">\n<channelId>\(channel)</channelId>\n</Extension>", to = UInt8(clamping: channel + 1)
+        let found = await visiting(channel) { () -> Set<Motion.Kind> in
+            let listed = await hub.ask(199, about: channel) { _ in (nil, "", "") }?.text?.all("item").first { $0.int("chnID") == channel }?.int("smartAI")
+            var found: Set<Motion.Kind> = [.other, .person, .vehicle, .animal]
+            for (i, (kind, command)) in [(Motion.Kind.crossing, UInt32(527)), (.zone, 529), (.loitering, 531), (.left, 549), (.taken, 551)].enumerated() {
+                if (listed ?? 0) >> (i + 1) & 1 == 1 { found.insert(kind); continue }
+                let reply = await hub.ask(command, about: channel, patience: 4) { _ in (to, header, "") }
+                if reply.map({ $0.code < 300 && $0.text != nil }) ?? true { found.insert(kind) }
+            }
+            hub.note("camera \(channel + 1) rules \(listed.map(String.init) ?? "not listed"), \(found.count - 4) offered")
+            return found
         }
-        let bits = all?[channel] ?? 0
-        return basic.union([Motion.Kind.crossing, .zone, .loitering, .left, .taken].enumerated().filter { bits >> ($0.offset + 1) & 1 == 1 }.map(\.element))
+        guard let found else { return Set(Motion.Kind.allCases).subtracting([.visitor, .package]) }
+        lock.withLock { kinds[channel] = found }
+        return found
     }
 
     /// What Reolink's app asks for, then what older recorders were seen to take.
     private static let alarms = ["md, pir, other, package, io, people, face, vehicle, dog_cat, visitor, cry, crossline, intrude, loitering, legacy, loss, answer",
                                  "md, pir, io, people, face, vehicle, dog_cat, visitor, other, package, cry, crossline, intrusion, loitering, legacy, loss"]
+    private static let rules = ["crossline, intrude, loitering", "crossline, intrusion, loitering"]
 
-    private func moments(_ channel: Int, _ span: Footage) async -> [Motion]? {
+    /// Nil if the recorder won't say. It may stop part of the way through, so
+    /// it's asked for the rest until there's nothing new.
+    private func moments(_ channel: Int, _ span: Footage, _ alarms: [String]) async -> Set<Motion>? {
+        var found: Set<Motion>?
+        var from = span.start, failures = 0
+        while !Task.isCancelled {
+            let part = await visiting(channel) { await search(channel, Footage(start: from, end: span.end), alarms) } ?? nil
+            guard let part else {
+                failures += 1
+                if found == nil || failures > 1 { break }
+                continue
+            }
+            let before = found?.count ?? 0
+            found = (found ?? []).union(part.found)
+            guard found!.count > before, !part.isWhole || part.found.count >= 30, let last = part.found.map(\.span.start).max(), last + 60 < span.end else { break }
+            from = max(from, last)
+        }
+        return found
+    }
+
+    /// One search, and whether the recorder said that was all.
+    private func search(_ channel: Int, _ span: Footage, _ alarms: [String]) async -> (found: [Motion], isWhole: Bool)? {
         let header = "<Extension version=\"1.1\">\n<channelId>\(channel)</channelId>\n</Extension>", to = UInt8(clamping: channel + 1)
         @Sendable func body(_ inside: String) -> String { "<body>\n<findAlarmVideo version=\"1.1\">\n<channelId>\(channel)</channelId>\(inside)\n</findAlarmVideo>\n</body>" }
         var opened: Int?
-        for alarms in Self.alarms where opened == nil {
+        for alarms in alarms where opened == nil {
             guard let reply = await hub.ask(272, about: channel, patience: 15, {
                 (to, header, body("\($0.uid(channel))\n<logicChnBitmap>255</logicChnBitmap>\n<streamType>0</streamType>\n<notSearchVideo>0</notSearchVideo>\n\(NVRTime.tags(span))\n<alarmType>\(alarms)</alarmType>"))
             }) else { return nil }
@@ -250,18 +308,20 @@ final class ReolinkFootage: FootageSource, @unchecked Sendable {
         guard let handle = opened else { return nil }
         let page = body("\n<fileHandle>\(handle)</fileHandle>")
         var found: [Motion] = []
-        for _ in 0..<200 {
+        var isWhole = false
+        for _ in 0..<200 where !Task.isCancelled {
             guard let reply = await hub.ask(273, about: channel, { _ in (to, header, page) }), reply.code < 300, let text = reply.text else { break }
-            let new = text.all("alarmVideo").compactMap { item -> Motion? in
+            let items = text.all("alarmVideo")
+            found += items.compactMap { item -> Motion? in
                 guard let start = item["startTime"]?.date, let end = item["endTime"]?.date else { return nil }
                 let kinds = Set(ReolinkFile.words(item["alarmType"]?.value ?? "").compactMap(Motion.Kind.init))
                 return kinds.isEmpty ? nil : Motion(span: Footage(start: start, end: end), kinds: kinds)
             }
-            found += new
-            if text.int("bFinished") != 0 || text.all("alarmVideo").isEmpty { break }
+            isWhole = text.int("bFinished") == 1
+            if isWhole || items.isEmpty { break }
         }
         _ = await hub.ask(274, about: channel, patience: 2) { _ in (to, header, page) }
-        return found
+        return (found, isWhole)
     }
 
     // MARK: Playing

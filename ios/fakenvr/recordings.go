@@ -141,7 +141,8 @@ func (s *reolinkSession) recordings(command uint32, channel, kind byte, number u
 					camera, name, fileID(camera, isSmall, f), tag(xml, "streamType"), what, xmlTime("startTime", f.from), xmlTime("endTime", f.to)))
 			} else if isEvent && during.to.Before(clock()) {
 				add := func(what string, during span) {
-					if strings.Contains(", "+tag(xml, "alarmType")+",", ", "+what+",") {
+					// Like a real one on a busy day, it only gets so far.
+					if strings.Contains(", "+tag(xml, "alarmType")+",", ", "+what+",") && !during.to.Before(from) && !during.from.After(to) && len(found.found) < 40 {
 						found.found = append(found.found, fmt.Sprintf(`<alarmVideo><fileName>x</fileName><bEncrypted>0</bEncrypted><alarmType>%s</alarmType><fileId/>%s%s</alarmVideo>`,
 							what, xmlTime("startTime", during.from), xmlTime("endTime", during.to)))
 					}

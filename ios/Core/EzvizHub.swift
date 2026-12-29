@@ -319,7 +319,7 @@ final class EzvizFootage: FootageSource, @unchecked Sendable {
     }
 
     /// There's no telling what moved apart from what was recorded.
-    func motion(channel _: Int, day _: Date) async -> [Motion]? { nil }
+    func motion(channel _: Int, day _: Date, since _: Date?) -> AsyncStream<[Motion]> { AsyncStream { $0.finish() } }
 
     func replay(channel: Int, span: Footage, quality _: Quality, speed _: Double, queue: DispatchQueue,
                 onEvent: @escaping (ReplayEvent) -> Void, onEnd: @escaping (StreamFailure) -> Void) -> ReplayFeed {

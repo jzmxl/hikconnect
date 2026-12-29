@@ -157,6 +157,8 @@ import UIKit
     private(set) var motion: [Motion] = []
     /// Everything that was reported.
     private var reported: [Motion] = []
+    /// Days with more motion on its way.
+    private(set) var searching: Set<Date> = []
     /// The kinds the camera can tell apart.
     private(set) var kinds: Set<Motion.Kind> = []
     /// The kinds to show, on the timeline too, or none for everything.
@@ -322,13 +324,15 @@ import UIKit
         // apart may answer with everything, which says nothing.
         Task {
             if await seen.value { return }
+            searching.insert(day)
+            defer { searching.remove(day) }
             while state == .loading || isScrubbing { try? await Task.sleep(for: .seconds(0.5)) }
-            guard let moved = await source.motion(channel: channel, day: day),
-                  moved.joined().map(\.span).length < found.length * 0.95 else { return }
-            // It may have been asked about again meanwhile, and have answered.
-            guard !reported.contains(where: { $0.seen != nil && NVRTime.startOfDay($0.span.start) == day }) else { return }
-            replaceMotion(of: day, with: moved)
             if watcher == nil, kinds.isEmpty { kinds = await source.kinds(channel: channel) }
+            for await moved in source.motion(channel: channel, day: day, since: nil) where moved.joined().map(\.span).length < found.length * 0.95 {
+                // It may have been asked about again meanwhile, and have answered.
+                guard !reported.contains(where: { $0.seen != nil && NVRTime.startOfDay($0.span.start) == day }) else { return }
+                replaceMotion(of: day, with: moved)
+            }
         }
     }
 
@@ -481,7 +485,18 @@ import UIKit
     func look(at day: Date) async {
         let day = NVRTime.startOfDay(day), isListed = listing[day] != nil
         await list(dayOf: day)
-        if isListed { _ = await seek(day) }
+        if isListed, await !seek(day), day == NVRTime.startOfDay(now) { await lookForNews() }
+    }
+
+    /// Adds what has moved since today was looked at.
+    private func lookForNews() async {
+        let day = NVRTime.startOfDay(now), old = reported.filter { NVRTime.startOfDay($0.span.start) == day }
+        guard looked.contains(day), !searching.contains(day), let last = old.map(\.span.start).max(), !old.contains(where: { $0.seen != nil }) else { return }
+        searching.insert(day)
+        defer { searching.remove(day) }
+        for await new in source.motion(channel: channel, day: day, since: last - 600) where !new.isEmpty {
+            replaceMotion(of: day, with: Array(Set(old).union(new)))
+        }
     }
 
     /// Now that the day's footage is known, moves on if there was none at the
