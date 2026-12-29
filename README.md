@@ -40,6 +40,22 @@ got, without the UID, addresses or password.
 
 Reolink doesn't publish how this works, so an update of theirs could break it.
 
+## Arrange the cameras
+
+Hold a camera, then drag it where you want it. With several recorders, the **…** menu at the top shows
+the cameras **By recorder**, or **All together** side by side in any order you like. Each keeps its
+own arrangement.
+
+**Show one after another**, in the same menu, goes through the cameras full screen, ten seconds each.
+Tap the picture, then the pause button, to stay on one.
+
+## Listen
+
+In full screen, the speaker button plays what the camera hears. It shows only if the camera has a
+microphone and sends sound with its main stream. On a Hikvision NVR that's **Stream type: Video & Audio**
+in the camera's video settings, with the audio encoding set to G.711 or AAC. Sound is live only, and
+isn't in recordings.
+
 ## Look back
 
 In full screen, drag the timeline at the bottom to the right to go back. Lighter stretches have

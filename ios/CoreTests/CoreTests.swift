@@ -257,4 +257,18 @@ final class SavedSitesTests: XCTestCase {
         let merged = merge([Camera(channel: 0, name: "New"), Camera(channel: 3, name: "CH4")], into: old)
         XCTAssertEqual(merged, [Camera(channel: 3, name: "Mine", aspect: 2), Camera(channel: 0, name: "New")])
     }
+
+    func testArrangesCameras() {
+        let all = [1, 2, 3, 1000, 1001]
+        XCTAssertEqual(arranged(all, by: [], id: { $0 }), all)
+        // One that's gone is skipped, and new ones come last
+        XCTAssertEqual(arranged(all, by: [1001, 77, 2, 1], id: { $0 }), [1001, 2, 1, 3, 1000])
+        var list = ["a", "b", "c", "d"]
+        list.move(0, to: 2)
+        XCTAssertEqual(list, ["b", "c", "a", "d"])
+        list.move(3, to: 0)
+        XCTAssertEqual(list, ["d", "b", "c", "a"])
+        list.move(1, to: 1)
+        XCTAssertEqual(list, ["d", "b", "c", "a"])
+    }
 }

@@ -6,8 +6,12 @@ import SwiftUI
 struct ViewerView: View {
     let store: Store
     @Binding var selection: Int
+    /// Moves on to the next camera by itself every few seconds.
+    @Binding var isTour: Bool
     let onClose: () -> Void
 
+    @State private var speaker = Speaker()
+    @State private var wantsSound = false
     @State private var full: CameraStream?
     @State private var playback: Playback?
     @State private var showsBar = true
@@ -75,10 +79,14 @@ struct ViewerView: View {
                 Task { quiet?.quieten() } // everything has just started again
             }
         }
+        .onChange(of: canListen && wantsSound) { _, isOn in speaker.isOn = isOn }
+        .task(id: TourStop(camera: selection, isOn: isTour && canTour)) { await goOn() }
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
         .onDisappear {
             store.recorder.stop()
             full?.stop()
+            speaker.isOn = false
+            isTour = false
             playback?.stop()
             makeRoom()
             UIApplication.shared.isIdleTimerDisabled = false
@@ -101,11 +109,53 @@ struct ViewerView: View {
                 }
             }
             .font(.subheadline)
+            if isTour {
+                Button { isTour = false } label: {
+                    Image(systemName: "pause.rectangle").font(.title3).foregroundStyle(theme.accent).frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Stay on this camera")
+            }
+            if canListen, full?.hasSound == true {
+                Button { wantsSound.toggle() } label: {
+                    Image(systemName: wantsSound ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                        .font(.body)
+                        .symbolEffect(.pulse, isActive: wantsSound && !speaker.isPlaying)
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Sound")
+                .accessibilityValue(!wantsSound ? "Off" : speaker.isPlaying ? "On" : "Starting")
+            }
         }
         .padding(.leading, 4)
-        .padding(.trailing, 16)
+        .padding(.trailing, isTour || (canListen && full?.hasSound == true) ? 6 : 16)
         .padding(.bottom, 12)
         .background(Shade(from: .top))
+    }
+
+    // MARK: Listening, and going from camera to camera
+
+    private var canListen: Bool { phase != .background && playback?.isActive != true }
+
+    private struct TourStop: Equatable {
+        let camera: Int
+        let isOn: Bool
+    }
+
+    private var canTour: Bool { phase == .active && playback?.isActive != true && !store.recorder.isRecording }
+
+    /// Waits a while, then shows the next camera with a picture.
+    private func goOn() async {
+        guard isTour, canTour else { return }
+        try? await Task.sleep(for: .seconds(3))
+        guard !Task.isCancelled else { return }
+        withAnimation(.easeOut(duration: 0.3)) { showsBar = false }
+        while true {
+            try? await Task.sleep(for: .seconds(7))
+            let all = store.models
+            guard !Task.isCancelled, let i = all.firstIndex(where: { $0.id == selection }) else { return }
+            guard let next = (all[(i + 1)...] + all[..<i]).first(where: \.isLive) else { continue }
+            return withAnimation { selection = next.id }
+        }
     }
 
     /// The next camera shows the same moment when looking back.
@@ -139,7 +189,8 @@ struct ViewerView: View {
 
     private func sharpen() {
         full?.stop()
-        full = current.flatMap { site?.fullStream(for: $0) }
+        speaker.player.clear()
+        full = current.flatMap { site?.fullStream(for: $0, player: speaker.player) }
         if site?.loginRejected == false { full?.start() }
     }
 

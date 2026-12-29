@@ -24,10 +24,13 @@ import UIKit
         let queue = DispatchQueue(label: "stream", qos: .userInteractive)
         let decoder = Decoder()
         var feed: VideoFeed?
+        var hasSound = false
         func stop() { queue.async { self.feed?.stop() } }
     }
 
     private(set) var state = State.idle
+    /// Whether the camera has a microphone that's on.
+    private(set) var hasSound = false
     @ObservationIgnored private(set) var picture: CVPixelBuffer?
     @ObservationIgnored var onStateChange: () -> Void = {}
     @ObservationIgnored var onFailure: (StreamFailure) -> Void = { _ in }
@@ -35,6 +38,10 @@ import UIKit
     /// Which camera on the wall this is.
     let id: Int
     let tape = Tape()
+    /// Given what the camera hears, if there is one.
+    private let player: Player?
+    /// Off if a recorder seems to mind being asked.
+    @ObservationIgnored private var asksForSound: Bool
     private let channel: Int
     private(set) var quality: Quality
     private let source: VideoSource
@@ -47,7 +54,8 @@ import UIKit
 
     private static let stallAfter = 3.0, reconnectAfter = 8.0
 
-    init(id: Int, channel: Int, quality: Quality, source: VideoSource) {
+    init(id: Int, channel: Int, quality: Quality, source: VideoSource, player: Player? = nil) {
+        (self.player, asksForSound) = (player, player != nil)
         (self.id, self.channel, self.quality, self.source) = (id, channel, quality, source)
     }
 
@@ -97,8 +105,8 @@ import UIKit
             }
         }
         let feed = source.feed(
-            channel: channel, quality: quality, queue: attempt.queue,
-            onEvent: { [decoder = attempt.decoder, tape] event in
+            channel: channel, quality: quality, withSound: asksForSound, queue: attempt.queue,
+            onEvent: { [decoder = attempt.decoder, tape, player, weak attempt] event in
                 switch event {
                 case .playing: onMain { $0.askForKeyframe() }
                 case .frame(let frame):
@@ -106,6 +114,11 @@ import UIKit
                         tape.add(frame)
                         onMain { $0.arrived(picture) }
                     }
+                case .sound(let sound):
+                    player?.play(sound)
+                    guard let attempt, !attempt.hasSound else { return }
+                    attempt.hasSound = true
+                    onMain { $0.hasSound = true }
                 }
             },
             onEnd: { failure in onMain { $0.failed(failure) } })
@@ -144,6 +157,7 @@ import UIKit
         log.notice("camera \(self.id) quality \(self.quality.rawValue): \(String(describing: failure))")
         attempt?.stop()
         attempt = nil
+        if state == .connecting, failure == .lost || failure == .refused { asksForSound = false }
         if failure == .noSuchStream, quality == .small {
             quality = .full // some cameras have no small stream
             return connect()

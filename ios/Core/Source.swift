@@ -39,6 +39,7 @@ enum StreamFailure: Error, Equatable {
 enum StreamEvent {
     case playing
     case frame(Frame)
+    case sound(Sound)
 }
 
 /// One stream being received. Both are called on the queue it was made with.
@@ -52,7 +53,7 @@ protocol VideoFeed: AnyObject {
 protocol VideoSource: AnyObject, Sendable {
     /// How long a first picture can reasonably take.
     var patience: TimeInterval { get }
-    func feed(channel: Int, quality: Quality, queue: DispatchQueue,
+    func feed(channel: Int, quality: Quality, withSound: Bool, queue: DispatchQueue,
               onEvent: @escaping (StreamEvent) -> Void, onEnd: @escaping (StreamFailure) -> Void) -> VideoFeed
     /// Called when a stream has begun and a whole picture would help.
     @MainActor func requestKeyframe(channel: Int, quality: Quality) async

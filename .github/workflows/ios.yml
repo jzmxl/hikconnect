@@ -94,6 +94,12 @@ jobs:
             fi
             xcrun simctl spawn "$device" notifyutil -p $what >> faces.txt 2>&1 || true
           done &
+          mkdir -p shots
+          while sleep 0.4; do
+            if curl -s -m 5 127.0.0.1/test/stats | grep -q '"shoot":true'; then
+              xcrun simctl io "$device" screenshot "shots/busy-$(date +%H%M%S).png" >/dev/null 2>&1 || true
+            fi
+          done &
           xcodebuild -project Cameras.xcodeproj -scheme Cameras -destination "id=$device" \
             -derivedDataPath build -resultBundlePath result.xcresult \
             CODE_SIGN_IDENTITY=- test | grep --line-buffered -E 'error:|TEST|Test Case|\*\*'
@@ -102,7 +108,7 @@ jobs:
         run: |
           mkdir -p shots
           xcrun xcresulttool export attachments --path result.xcresult --output-path shots || true
-          xcrun simctl spawn "$DEVICE" log show --last 15m --style compact --info \
+          xcrun simctl spawn "$DEVICE" log show --last 70m --style compact --info \
             --predicate 'subsystem == "app.cameras.viewer"' > shots/timings.txt || true
           cat shots/timings.txt
           cat faces.txt || true

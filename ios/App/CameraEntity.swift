@@ -31,8 +31,9 @@ struct CameraQuery: EntityQuery {
 
 extension SharedCameras {
     var entities: [CameraEntity] {
-        sites.flatMap { site in
+        let all = sites.flatMap { site in
             site.cameras.map { CameraEntity(id: site.id * 1000 + $0.channel, name: $0.name, house: sites.count > 1 ? site.name : nil) }
         }
+        return arranged(all, by: order ?? [], id: \.id)
     }
 }

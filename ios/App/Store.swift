@@ -184,8 +184,8 @@ func age(_ seconds: TimeInterval) -> String {
         return ReolinkHub(login: login, isApart: isApart, servers: server)
     }
 
-    func fullStream(for model: CameraModel) -> CameraStream {
-        let stream = CameraStream(id: model.id, channel: model.camera.channel, quality: .full, source: source)
+    func fullStream(for model: CameraModel, player: Player) -> CameraStream {
+        let stream = CameraStream(id: model.id, channel: model.camera.channel, quality: .full, source: source, player: player)
         stream.onStateChange = { [weak self, weak model, weak stream] in
             guard let self, let model, let picture = stream?.picture, model.camera.aspect == nil else { return }
             model.learnShape(from: picture)
@@ -233,7 +233,21 @@ func age(_ seconds: TimeInterval) -> String {
 /// Holds every recorder.
 @MainActor @Observable final class Store {
     private(set) var sites: [Site] = []
-    var models: [CameraModel] { sites.flatMap(\.models) }
+    /// Every camera, in the order they're shown.
+    var models: [CameraModel] {
+        let all = sites.flatMap(\.models)
+        return isMixed ? arranged(all, by: order, id: \.id) : all
+    }
+    /// All the cameras side by side, whichever recorder they're from.
+    var isTogether = UserDefaults.standard.bool(forKey: "together") {
+        didSet {
+            UserDefaults.standard.set(isTogether, forKey: "together")
+            share()
+        }
+    }
+    var isMixed: Bool { isTogether && sites.count > 1 }
+    /// The arrangement when they're together. Each recorder has its own as well.
+    private var order = UserDefaults.standard.array(forKey: "order") as? [Int] ?? []
     let recorder = Recorder()
     @ObservationIgnored private var isActive = false
     /// What happened during the last attempt to add a recorder, if it failed.
@@ -323,7 +337,8 @@ func age(_ seconds: TimeInterval) -> String {
         Keychain.set(nil, for: site.id)
         Keychain.set(nil, for: site.id, isShared: true)
         sites.removeAll { $0 === site }
-        save()
+        order.removeAll { $0 / 1000 == site.id } // the next one may get its number
+        keepOrder()
     }
 
     func rename(_ site: Site, to name: String) {
@@ -333,6 +348,27 @@ func age(_ seconds: TimeInterval) -> String {
 
     func rename(_ model: CameraModel, to name: String) {
         model.camera.name = name
+        save()
+    }
+
+    /// Puts a camera in another's place, as shown. Within their recorder, unless
+    /// they're all together. `keepOrder` makes it last.
+    func move(_ id: Int, to other: Int) -> Bool {
+        if isMixed {
+            var new = models.map(\.id)
+            guard let from = new.firstIndex(of: id), let place = new.firstIndex(of: other) else { return false }
+            new.move(from, to: place)
+            order = new
+            return true
+        }
+        guard let site = sites.first(where: { $0.models.contains { $0.id == id } }),
+              let from = site.models.firstIndex(where: { $0.id == id }), let place = site.models.firstIndex(where: { $0.id == other }) else { return false }
+        site.models.move(from, to: place)
+        return true
+    }
+
+    func keepOrder() {
+        UserDefaults.standard.set(order, forKey: "order")
         save()
     }
 
@@ -369,7 +405,7 @@ func age(_ seconds: TimeInterval) -> String {
     /// the app asks for Face ID, they get no pictures.
     func share() {
         let defaults = UserDefaults.standard
-        let new = SharedCameras(sites: saved, isPrivate: defaults.bool(forKey: Lock.key), theme: defaults.string(forKey: "theme") ?? "")
+        let new = SharedCameras(sites: saved, order: isMixed ? models.map(\.id) : nil, isPrivate: defaults.bool(forKey: Lock.key), theme: defaults.string(forKey: "theme") ?? "")
         for site in sites {
             let password = new.isPrivate || site.loginRejected ? nil : site.login.password
             if Keychain.password(for: site.id, isShared: true) != password { Keychain.set(password, for: site.id, isShared: true) }
@@ -379,7 +415,7 @@ func age(_ seconds: TimeInterval) -> String {
         new.write()
         // Otherwise they wait until the app is left.
         if new.isPrivate != old.isPrivate { WidgetCenter.shared.reloadAllTimelines() }
-        guard new.sites != old.sites else { return }
+        guard new.sites != old.sites || new.order != old.order else { return }
         Shortcuts.updateAppShortcutParameters()
         UIApplication.shared.shortcutItems = models.prefix(4).map { Wanted.shortcut(to: $0.id, name: $0.camera.name) }
     }

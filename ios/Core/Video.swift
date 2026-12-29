@@ -45,6 +45,29 @@ struct Frame: Equatable {
     var taken: Date?
 }
 
+/// One packet of a camera's video or sound (RFC 3550).
+struct RTPPacket {
+    let isLast: Bool
+    let sequence: UInt16
+    let time: UInt32
+    let body: ArraySlice<UInt8>
+
+    init?(_ p: [UInt8]) {
+        guard p.count >= 12, p[0] >> 6 == 2 else { return nil }
+        var start = 12 + Int(p[0] & 0x0f) * 4
+        if p[0] & 0x10 != 0 {
+            guard p.count >= start + 4 else { return nil }
+            start += 4 + (Int(p[start + 2]) << 8 | Int(p[start + 3])) * 4
+        }
+        let end = p[0] & 0x20 != 0 ? p.count - Int(p[p.count - 1]) : p.count
+        guard start < end else { return nil }
+        isLast = p[1] & 0x80 != 0
+        sequence = UInt16(p[2]) << 8 | UInt16(p[3])
+        time = p[4..<8].reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+        body = p[start..<end]
+    }
+}
+
 /// Rebuilds pictures from RTP packets (RFC 6184 for H.264, RFC 7798 for H.265).
 struct FrameAssembler {
     private var builder: FrameBuilder
@@ -59,26 +82,15 @@ struct FrameAssembler {
     /// Usually returns nothing or one frame. Returns two when a packet both
     /// reveals that the last picture ended and completes one itself.
     mutating func add(packet p: [UInt8]) -> [Frame] {
-        guard p.count >= 12, p[0] >> 6 == 2 else { return [] }
-        var start = 12 + Int(p[0] & 0x0f) * 4
-        if p[0] & 0x10 != 0 {
-            guard p.count >= start + 4 else { return [] }
-            start += 4 + (Int(p[start + 2]) << 8 | Int(p[start + 3])) * 4
-        }
-        let end = p[0] & 0x20 != 0 ? p.count - Int(p[p.count - 1]) : p.count
-        guard start < end else { return [] }
-        let marker = p[1] & 0x80 != 0
-        let sequence = UInt16(p[2]) << 8 | UInt16(p[3])
-        let time = p[4..<8].reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
-
+        guard let p = RTPPacket(p) else { return [] }
         var frames: [Frame] = []
-        if let timestamp, timestamp != time { frames += finish() }
-        timestamp = time
-        if let lastSequence, sequence != lastSequence &+ 1 { fragment = nil }
-        lastSequence = sequence
+        if let timestamp, timestamp != p.time { frames += finish() }
+        timestamp = p.time
+        if let lastSequence, p.sequence != lastSequence &+ 1 { fragment = nil }
+        lastSequence = p.sequence
 
-        unpack(p[start..<end])
-        if marker { frames += finish() }
+        unpack(p.body)
+        if p.isLast { frames += finish() }
         return frames
     }
 

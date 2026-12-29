@@ -36,6 +36,8 @@ enum Shared {
 /// What widgets, Siri and Shortcuts know about the cameras.
 struct SharedCameras: Codable, Equatable {
     var sites: [SavedSite] = []
+    /// How the cameras are arranged when they're all together.
+    var order: [Int]?
     /// The app asks for Face ID, so nothing may be seen outside it.
     var isPrivate = false
     var theme = ""

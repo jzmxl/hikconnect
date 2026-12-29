@@ -9,6 +9,7 @@ struct ReolinkSession {
         case cameras([Camera])
         case playing(UInt16)
         case frame(UInt16, Frame)
+        case sound(UInt16, Sound)
         /// The recorder won't play this one.
         case refused(UInt16, StreamFailure)
         /// The code and text that came back for a request.
@@ -100,6 +101,7 @@ struct ReolinkSession {
     mutating func play(channel: Int, quality: Quality) -> (UInt16, [Event]) {
         let id = number(), channel = UInt8(clamping: channel)
         playing[id] = Playing(channel: channel, quality: quality)
+        playing[id]?.flow.video.keepsSound = quality == .full
         tally[name(channel, quality), default: (0, 0)].asked += 1
         let message = preview(3, id, channel, quality, "<streamType>\(quality == .full ? "mainStream" : "subStream")</streamType>\n")
         return (id, [.send(message)])
@@ -303,6 +305,7 @@ struct ReolinkSession {
             stream.flow.isPlaying = true
             events.insert(.playing(m.number), at: 0)
         }
+        events += stream.flow.video.takeSounds().map { .sound(m.number, $0) }
         return events
     }
 

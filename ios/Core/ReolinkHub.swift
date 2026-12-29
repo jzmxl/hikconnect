@@ -79,7 +79,8 @@ final class ReolinkHub: VideoSource, @unchecked Sendable {
         }
     }
 
-    func feed(channel: Int, quality: Quality, queue: DispatchQueue,
+    /// Sound always comes with the pictures, wanted or not.
+    func feed(channel: Int, quality: Quality, withSound _: Bool, queue: DispatchQueue,
               onEvent: @escaping (StreamEvent) -> Void, onEnd: @escaping (StreamFailure) -> Void) -> VideoFeed {
         Feed(hub: self, channel: channel, quality: quality, queue: queue, onEvent: onEvent, onEnd: onEnd)
     }
@@ -190,6 +191,7 @@ final class ReolinkHub: VideoSource, @unchecked Sendable {
             feed.pictureAt = Link.now
             feed.pass(.frame(frame))
             checkSharing()
+        case .sound(let id, let sound): feed(id)?.pass(.sound(sound))
         case .refused(let id, let failure):
             guard let feed = feed(id) else { return }
             if failure == .refused, !isApart, feeds.values.contains(where: { $0.id != nil && $0.quality == feed.quality && $0.channel != feed.channel }) {

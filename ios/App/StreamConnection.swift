@@ -26,12 +26,12 @@ final class StreamConnection: VideoFeed, ReplayFeed, @unchecked Sendable {
         didSet { if isReading, !oldValue, connection.state == .ready { receive() } }
     }
 
-    init(login: NVRLogin, url: String, queue: DispatchQueue,
+    init(login: NVRLogin, url: String, withSound: Bool = false, queue: DispatchQueue,
          onEvent: @escaping (RTSPClient.Event) -> Void, onEnd: @escaping (StreamFailure) -> Void) {
         self.queue = queue
         self.onEvent = onEvent
         self.onEnd = onEnd
-        client = RTSPClient(url: url, user: login.user, password: login.password)
+        client = RTSPClient(url: url, user: login.user, password: login.password, wantsSound: withSound)
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         connection = NWConnection(host: NWEndpoint.Host(login.address.host),
@@ -132,12 +132,13 @@ final class HikvisionSource: VideoSource {
 
     init(login: NVRLogin, web: NVRWeb) { (self.login, self.web) = (login, web) }
 
-    func feed(channel: Int, quality: Quality, queue: DispatchQueue,
+    func feed(channel: Int, quality: Quality, withSound: Bool, queue: DispatchQueue,
               onEvent: @escaping (StreamEvent) -> Void, onEnd: @escaping (StreamFailure) -> Void) -> VideoFeed {
-        StreamConnection(login: login, url: login.address.rtspURL(channel: channel, quality), queue: queue, onEvent: { event in
+        StreamConnection(login: login, url: login.address.rtspURL(channel: channel, quality), withSound: withSound, queue: queue, onEvent: { event in
             switch event {
             case .playing: onEvent(.playing)
             case .frame(let frame): onEvent(.frame(frame))
+            case .sound(let sound): onEvent(.sound(sound))
             case .found, .send: break
             }
         }, onEnd: onEnd)

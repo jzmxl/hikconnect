@@ -80,7 +80,7 @@ struct SettingsView: View {
         } header: {
             Text(store.sites.count > 1 ? site.name : "Cameras")
         } footer: {
-            Text("Tap a name to change it. Use Edit to reorder or hide cameras.")
+            Text("Tap a name to change it. Use Edit to hide cameras. To move one, hold it on the main screen.")
         }
         .listRowBackground(theme.surface)
     }

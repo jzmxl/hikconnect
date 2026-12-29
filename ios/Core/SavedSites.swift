@@ -49,3 +49,16 @@ func merge(_ found: [Camera], into old: [Camera]) -> [Camera] {
     }
     return kept + new.values.sorted { $0.channel < $1.channel }
 }
+
+/// Things in the order the person gave them. Any they haven't placed come last.
+func arranged<T>(_ all: [T], by order: [Int], id: (T) -> Int) -> [T] {
+    let places = Dictionary(order.enumerated().map { ($1, $0) }) { first, _ in first }
+    return all.enumerated().sorted { a, b in
+        (places[id(a.element)] ?? .max, a.offset) < (places[id(b.element)] ?? .max, b.offset)
+    }.map(\.element)
+}
+
+extension Array {
+    /// Takes one out and puts it where another was. The ones between shuffle along.
+    mutating func move(_ from: Int, to place: Int) { insert(remove(at: from), at: place) }
+}

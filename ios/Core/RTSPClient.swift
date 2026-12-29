@@ -17,6 +17,7 @@ struct RTSPClient {
         case found(VideoFormat)
         case playing
         case frame(Frame)
+        case sound(Sound)
     }
 
     private struct Request {
@@ -40,10 +41,14 @@ struct RTSPClient {
     private var track = ""
     private var videoChannel: UInt8 = 0
     private var assembler: FrameAssembler?
+    private let wantsSound: Bool
+    private var sound: SDPSound?
+    private var soundChannel: UInt8?
     private(set) var keepAliveInterval: TimeInterval = 25
 
     /// `url` must not contain the login.
-    init(url: String, user: String, password: String) {
+    init(url: String, user: String, password: String, wantsSound: Bool = false) {
+        self.wantsSound = wantsSound
         self.url = url
         self.user = user
         self.password = password
@@ -70,6 +75,8 @@ struct RTSPClient {
             case .packet(let channel, let bytes):
                 if channel == videoChannel {
                     events += assembler?.add(packet: bytes).map(Event.frame) ?? []
+                } else if let sound, channel == soundChannel {
+                    events += sound.sounds(in: bytes).map(Event.sound)
                 }
             case .response(let response):
                 events += try handle(response)
@@ -82,6 +89,9 @@ struct RTSPClient {
         guard let id = response["CSeq"].flatMap({ Int($0) }), var request = pending.removeValue(forKey: id) else {
             return []
         }
+        let isForSound = request.method == "SETUP" && request.uri == sound?.control
+        // Pictures matter more, so nothing about the sound can end the stream.
+        if isForSound, response.status != 200 { return [play()] }
         if response.status == 401 {
             guard let new = LoginChallenge.best(of: response.all("WWW-Authenticate")) else { throw RTSPError.badLogin }
             challenge = new
@@ -107,9 +117,14 @@ struct RTSPClient {
             guard let video = SDPVideo(response.body, base: base) else { throw RTSPError.noVideo }
             track = video.control
             assembler = FrameAssembler(format: video.format)
+            sound = wantsSound ? SDPSound(response.body, base: base) : nil
+            if sound?.control == track { sound = nil }
             let setup = Request(method: "SETUP", uri: track,
                                 headers: [("Transport", "RTP/AVP/TCP;unicast;interleaved=0-1")])
             return [.found(video.format), .send(encode(setup))]
+        case "SETUP" where isForSound:
+            soundChannel = channel(in: response) ?? 2
+            return [play()]
         case "SETUP":
             let parts = (response["Session"] ?? "").split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }
             guard let id = parts.first else { throw RTSPError.confused }
@@ -117,15 +132,24 @@ struct RTSPClient {
             if let timeout = parts.first(where: { $0.hasPrefix("timeout=") }).flatMap({ TimeInterval($0.dropFirst(8)) }) {
                 keepAliveInterval = max(5, timeout / 2 - 5)
             }
-            if let range = (response["Transport"] ?? "").range(of: "interleaved=") {
-                videoChannel = UInt8(response["Transport"]![range.upperBound...].prefix(while: \.isNumber)) ?? 0
-            }
-            return [.send(encode(Request(method: "PLAY", uri: base, headers: [("Range", "npt=0.000-")])))]
+            videoChannel = channel(in: response) ?? 0
+            guard let sound else { return [play()] }
+            return [.send(encode(Request(method: "SETUP", uri: sound.control,
+                                         headers: [("Transport", "RTP/AVP/TCP;unicast;interleaved=2-3")])))]
         case "PLAY":
             return [.playing]
         default:
             return []
         }
+    }
+
+    private mutating func play() -> Event {
+        .send(encode(Request(method: "PLAY", uri: base, headers: [("Range", "npt=0.000-")])))
+    }
+
+    private func channel(in response: RTSPResponse) -> UInt8? {
+        guard let transport = response["Transport"], let range = transport.range(of: "interleaved=") else { return nil }
+        return UInt8(transport[range.upperBound...].prefix(while: \.isNumber))
     }
 
     private mutating func encode(_ original: Request) -> Data {
@@ -169,10 +193,7 @@ struct SDPVideo: Equatable {
             } else if line.hasPrefix("a=control:") {
                 control = String(line.dropFirst(10))
             } else if line.hasPrefix("a=fmtp:"), let space = line.firstIndex(of: " ") {
-                for field in line[space...].split(separator: ";") {
-                    let pair = field.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-                    if pair.count == 2 { parameters[pair[0].lowercased()] = pair[1] }
-                }
+                parameters = Self.parameters(line[space...])
             }
         }
         guard let codec else { return nil }
@@ -194,12 +215,21 @@ struct SDPVideo: Equatable {
             format.pps = decode(parameters["sprop-pps"] ?? "")
         }
 
-        if control == "*" {
-            self.control = base
-        } else if control.lowercased().hasPrefix("rtsp://") {
-            self.control = control
-        } else {
-            self.control = base.hasSuffix("/") ? base + control : base + "/" + control
+        self.control = Self.address(of: control, base: base)
+    }
+
+    static func parameters(_ text: Substring) -> [String: String] {
+        var parameters: [String: String] = [:]
+        for field in text.split(separator: ";") {
+            let pair = field.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            if pair.count == 2 { parameters[pair[0].lowercased()] = pair[1] }
         }
+        return parameters
+    }
+
+    static func address(of control: String, base: String) -> String {
+        if control == "*" { return base }
+        if control.lowercased().hasPrefix("rtsp://") { return control }
+        return base.hasSuffix("/") ? base + control : base + "/" + control
     }
 }

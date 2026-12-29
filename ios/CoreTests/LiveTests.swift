@@ -8,6 +8,7 @@ final class LiveTests: XCTestCase {
     private struct Outcome {
         var format: VideoFormat?
         var frames: [Frame] = []
+        var sounds: [Sound] = []
         var error: RTSPError?
     }
 
@@ -28,7 +29,7 @@ final class LiveTests: XCTestCase {
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
 
         func send(_ data: Data) { _ = data.withUnsafeBytes { write(fd, $0.baseAddress, data.count) } }
-        var client = RTSPClient(url: "rtsp://\(target)\(path)", user: "admin", password: password)
+        var client = RTSPClient(url: "rtsp://\(target)\(path)", user: "admin", password: password, wantsSound: true)
         var outcome = Outcome()
         send(client.start())
         var buffer = [UInt8](repeating: 0, count: 65536)
@@ -42,6 +43,7 @@ final class LiveTests: XCTestCase {
                     case .found(let format): outcome.format = format
                     case .playing: send(client.keepAlive())
                     case .frame(let frame): outcome.frames.append(frame)
+                    case .sound(let sound): outcome.sounds.append(sound)
                     }
                 }
             } catch {
@@ -80,6 +82,22 @@ final class LiveTests: XCTestCase {
                 try annexB(o.frames).write(to: URL(fileURLWithPath: folder + (codec == .h264 ? "/out.h264" : "/out.h265")))
             }
         }
+    }
+
+    /// Every camera hears the same note.
+    func testHearsEveryKindOfSound() throws {
+        for (channel, kind) in [(101, Sound.Kind.samples), (201, .samples), (401, .aac)] {
+            let o = try watch("/Streaming/Channels/\(channel)")
+            XCTAssertNil(o.error)
+            XCTAssertGreaterThan(o.sounds.count, 20, "\(channel)")
+            XCTAssertTrue(o.sounds.allSatisfy { $0.kind == kind })
+            if kind == .samples { checkNote(o.sounds) } else { try checkAAC(o.sounds) }
+        }
+        // One that won't send sound still sends pictures
+        let o = try watch("/Streaming/Channels/301")
+        XCTAssertNil(o.error)
+        XCTAssertGreaterThanOrEqual(o.frames.count, 60)
+        XCTAssertEqual(o.sounds, [])
     }
 
     func testReportsWhatWentWrong() throws {

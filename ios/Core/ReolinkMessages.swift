@@ -114,6 +114,15 @@ struct ReolinkVideo {
     private var lastTime: UInt32?
     private var elapsed: UInt64 = 0 // millionths of a second
 
+    /// Whether anyone's listening. If so, take what's been heard after every `add`.
+    var keepsSound = false
+    private var sounds: [Sound] = []
+
+    mutating func takeSounds() -> [Sound] {
+        defer { sounds = [] }
+        return sounds
+    }
+
     var isMidway: Bool { !buffer.isEmpty }
 
     static func startsItem<C: RandomAccessCollection>(_ b: C) -> Bool where C.Element == UInt8, C.Index == Int {
@@ -143,6 +152,10 @@ struct ReolinkVideo {
             } else if magic >> 16 == 0x6277 {
                 let size = 8 + padded(Int(rest.u16(4)))
                 guard rest.count >= size else { break }
+                if keepsSound {
+                    let body = rest.dropFirst(8).prefix(Int(rest.u16(4)))
+                    sounds += magic == 0x6277_3530 ? ReolinkSound.aac(body) : ReolinkSound.adpcm(body)
+                }
                 at += size
             } else {
                 guard rest.count >= 24 else { break }

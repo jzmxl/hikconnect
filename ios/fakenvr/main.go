@@ -47,6 +47,7 @@ var (
 	keyframe int    // keyframes asked for
 	played   string // where the last playback began
 	face     bool
+	shoot    bool
 )
 
 // ---- Video
@@ -263,7 +264,7 @@ func serve(conn net.Conn, streams map[string]*stream) {
 		}
 		close(frames)
 	}()
-	first := true
+	first, hears := true, false
 	var playing *span
 	gone := make(chan struct{})
 	defer close(gone)
@@ -323,7 +324,7 @@ func serve(conn net.Conn, streams map[string]*stream) {
 			base := uri[:strings.Index(uri, "/Streaming")] + "/Streaming/tracks/101/"
 			switch method {
 			case "DESCRIBE":
-				reply("200 OK", []string{"Content-Type: application/sdp", "Content-Base: " + base}, footage.sdp(base))
+				reply("200 OK", []string{"Content-Type: application/sdp", "Content-Base: " + base}, footage.sdp(base, '1'))
 			case "SETUP":
 				reply("200 OK", []string{"Session: 99;timeout=60", "Transport: RTP/AVP/TCP;unicast;interleaved=0-1"}, "")
 			case "PLAY":
@@ -385,8 +386,17 @@ func serve(conn net.Conn, streams map[string]*stream) {
 		case "OPTIONS":
 			reply("200 OK", []string{"Public: OPTIONS, DESCRIBE, PLAY, SETUP, TEARDOWN"}, "")
 		case "DESCRIBE":
-			reply("200 OK", []string{"Content-Type: application/sdp", "Content-Base: " + base}, s.sdp(base))
+			reply("200 OK", []string{"Content-Type: application/sdp", "Content-Base: " + base}, s.sdp(base, match[1][0]))
 		case "SETUP":
+			if strings.HasSuffix(uri, "trackID=2") {
+				if match[1][0] == '3' {
+					reply("461 Unsupported Transport", nil, "")
+					continue
+				}
+				hears = true
+				reply("200 OK", []string{"Session: 1273222592;timeout=60", "Transport: RTP/AVP/TCP;unicast;interleaved=2-3;ssrc=4b7a1f2d"}, "")
+				continue
+			}
 			reply("200 OK", []string{"Session: 1273222592;timeout=60", "Transport: RTP/AVP/TCP;unicast;interleaved=0-1;ssrc=4b7a1f2c"}, "")
 		case "PLAY":
 			reply("200 OK", []string{"Session: 1273222592", "RTP-Info: url=" + base + "trackID=1;seq=1;rtptime=0"}, "")
@@ -395,6 +405,9 @@ func serve(conn net.Conn, streams map[string]*stream) {
 			s.viewers[frames] = true
 			s.mu.Unlock()
 			go s.send(conn, &out, frames)
+			if hears {
+				go sendSound(match[1][0], conn, &out, gone)
+			}
 		case "TEARDOWN":
 			reply("200 OK", nil, "")
 			return
@@ -404,7 +417,7 @@ func serve(conn net.Conn, streams map[string]*stream) {
 	}
 }
 
-func (s *stream) sdp(base string) string {
+func (s *stream) sdp(base string, channel byte) string {
 	var sets []string
 	for _, set := range s.sets {
 		sets = append(sets, base64.StdEncoding.EncodeToString(set))
@@ -413,9 +426,10 @@ func (s *stream) sdp(base string) string {
 	if s.h265 {
 		video = fmt.Sprintf("a=rtpmap:96 H265/90000\r\na=fmtp:96 sprop-vps=%s; sprop-sps=%s; sprop-pps=%s", sets[0], sets[1], sets[2])
 	}
+	heard, _ := sound(channel)
 	return "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=Media Presentation\r\nc=IN IP4 0.0.0.0\r\nt=0 0\r\na=control:" + base + "\r\n" +
 		"m=video 0 RTP/AVP 96\r\nb=AS:5000\r\na=recvonly\r\na=control:" + base + "trackID=1\r\n" + video + "\r\n" +
-		"m=audio 0 RTP/AVP 8\r\na=control:" + base + "trackID=2\r\na=rtpmap:8 PCMA/8000\r\n"
+		heard + "a=control:" + base + "trackID=2\r\n"
 }
 
 func (s *stream) send(conn io.Writer, out *sync.Mutex, frames <-chan [][]byte) {
@@ -533,6 +547,13 @@ func main() {
 		face = r.FormValue("on") == "1"
 		mu.Unlock()
 	})
+	// Asks CI's script for pictures of the screen, while a test is busy holding a
+	// finger on it.
+	http.HandleFunc("/test/shoot", func(_ http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		shoot = r.FormValue("on") == "1"
+		mu.Unlock()
+	})
 	http.HandleFunc("/test/slow", func(_ http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		slow = r.FormValue("on") == "1"
@@ -543,8 +564,8 @@ func main() {
 		defer mu.Unlock()
 		reolinkMu.Lock()
 		defer reolinkMu.Unlock()
-		fmt.Fprintf(w, `{"wrong":%d,"accepted":%d,"keyframes":%d,"played":"%s","face":%t,"clock":"%s","reolink":{"wrong":%d,"logins":%d,"live":%d}}`,
-			wrong, accepted, keyframe, played, face, clock().Format(compact), reolinkWrong, reolinkLogins, reolinkLive)
+		fmt.Fprintf(w, `{"wrong":%d,"accepted":%d,"keyframes":%d,"played":"%s","face":%t,"shoot":%t,"clock":"%s","reolink":{"wrong":%d,"logins":%d,"live":%d}}`,
+			wrong, accepted, keyframe, played, face, shoot, clock().Format(compact), reolinkWrong, reolinkLogins, reolinkLive)
 	})
 	http.HandleFunc("/test/unlock", func(http.ResponseWriter, *http.Request) {
 		mu.Lock()

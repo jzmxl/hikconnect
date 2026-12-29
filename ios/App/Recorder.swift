@@ -225,7 +225,7 @@ enum Kept {
         }
     }
 
-    private func say(_ text: String, isGoodNews: Bool = true) {
+    func say(_ text: String, isGoodNews: Bool = true) {
         self.isGoodNews = isGoodNews
         message = text
         messages += 1

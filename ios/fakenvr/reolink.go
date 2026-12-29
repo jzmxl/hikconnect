@@ -559,6 +559,7 @@ func (s *reolinkSession) preview(stream *stream, channel, kind byte, number uint
 	copy(info, le(0x31303031, 32, 640, 360))
 	send(info, false)
 	clock := uint32(0xffffffff - 500000) // soon wraps round
+	heard := reolinkSound(s.digit == "2")
 	for i := 0; ; i++ {
 		if stream.isFrozen() {
 			select {
@@ -570,9 +571,7 @@ func (s *reolinkSession) preview(stream *stream, channel, kind byte, number uint
 			}
 		}
 		send(stream.item(i, channel, clock, time.Now()))
-		if i%25 == 0 { // some sound, which isn't used
-			send(append([]byte("05wb"), append([]byte{12, 0, 12, 0}, make([]byte, 16)...)...), false)
-		}
+		send(heard(time.Duration(i)*40*time.Millisecond), false)
 		clock += 40000
 		select {
 		case <-stop:

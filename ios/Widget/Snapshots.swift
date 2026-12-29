@@ -53,7 +53,7 @@ private final class Snapshot: @unchecked Sendable {
         await withCheckedContinuation { continuation in
             queue.async {
                 self.continuation = continuation
-                let feed = self.source.feed(channel: self.channel, quality: .small, queue: self.queue,
+                let feed = self.source.feed(channel: self.channel, quality: .small, withSound: false, queue: self.queue,
                                             onEvent: { self.handle($0) }, onEnd: { self.finish($0) })
                 self.feed = feed
                 feed.start()
@@ -70,6 +70,7 @@ private final class Snapshot: @unchecked Sendable {
                   let picture = decoder.decode(frame) ?? slowDecoder.decode(frame), let image = Stills.image(from: picture) else { return }
             Stills.save(image, id)
             finish(nil)
+        case .sound: break
         }
     }
 

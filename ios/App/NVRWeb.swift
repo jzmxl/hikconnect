@@ -97,7 +97,7 @@ final class HikvisionFootage: FootageSource {
             switch event {
             case .playing: onEvent(.playing)
             case .frame(let frame): onEvent(.frame(frame))
-            case .found, .send: break
+            case .found, .send, .sound: break
             }
         }, onEnd: onEnd)
     }

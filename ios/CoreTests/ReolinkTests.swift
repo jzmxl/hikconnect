@@ -192,12 +192,18 @@ final class ReolinkTests: XCTestCase {
         var feed: VideoFeed?
         var frames: [Frame] { lock.withLock { _frames } }
         var failure: StreamFailure? { lock.withLock { _failure } }
+        private var _sounds: [Sound] = []
+        var sounds: [Sound] { lock.withLock { _sounds } }
+        func add(_ sound: Sound) { lock.withLock { _sounds.append(sound) } }
         func add(_ frame: Frame) { lock.withLock { _frames.append(frame) } }
         func fail(_ failure: StreamFailure) { lock.withLock { _failure = failure } }
 
         init(_ hub: ReolinkHub, _ channel: Int, _ quality: Quality) {
-            feed = hub.feed(channel: channel, quality: quality, queue: DispatchQueue(label: "watch"),
-                            onEvent: { [weak self] in if case .frame(let frame) = $0 { self?.add(frame) } },
+            feed = hub.feed(channel: channel, quality: quality, withSound: true, queue: DispatchQueue(label: "watch"),
+                            onEvent: { [weak self] in
+                                if case .frame(let frame) = $0 { self?.add(frame) }
+                                if case .sound(let sound) = $0 { self?.add(sound) }
+                            },
                             onEnd: { [weak self] in self?.fail($0) })
             feed?.start()
         }
@@ -230,6 +236,12 @@ final class ReolinkTests: XCTestCase {
                 }
             }
             XCTAssertEqual(watchers[4].failure, .noSuchStream)
+
+            // Sound comes with the full pictures only
+            XCTAssertEqual(watchers[0].sounds, [])
+            let sounds = watchers[1].sounds
+            XCTAssertGreaterThan(sounds.count, 12)
+            if digit == 2 { checkNote(sounds) } else { try checkAAC(sounds) }
 
             // Stopping one leaves the rest alone
             watchers[0].feed?.stop()
