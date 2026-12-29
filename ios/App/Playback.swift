@@ -327,7 +327,8 @@ import UIKit
             searching.insert(day)
             defer { searching.remove(day) }
             while state == .loading || isScrubbing { try? await Task.sleep(for: .seconds(0.5)) }
-            if watcher == nil, kinds.isEmpty { kinds = await source.kinds(channel: channel) }
+            // A recorder may be slow to say, which needn't hold up the rest.
+            if watcher == nil, kinds.isEmpty { Task { kinds = await source.kinds(channel: channel) } }
             for await moved in source.motion(channel: channel, day: day, since: nil) where moved.joined().map(\.span).length < found.length * 0.95 {
                 // It may have been asked about again meanwhile, and have answered.
                 guard !reported.contains(where: { $0.seen != nil && NVRTime.startOfDay($0.span.start) == day }) else { return }

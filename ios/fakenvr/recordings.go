@@ -22,7 +22,8 @@ import (
 const fileLength = 5 * time.Minute
 
 type finding struct {
-	rests bool // between pages
+	rests bool       // between pages
+	pages [][]string // of one that reads through everything that happened
 	found []string
 	page  int
 }
@@ -145,17 +146,23 @@ func (s *reolinkSession) recordings(command uint32, channel, kind byte, number u
 				found.found = append(found.found, fmt.Sprintf(`<FileInfo><channelId>%d</channelId><name>%s</name><Id>%s</Id><fileSize>1000000</fileSize><streamType>%s</streamType><recordType>%s</recordType>%s%s</FileInfo>`,
 					camera, name, fileID(camera, isSmall, f), tag(xml, "streamType"), what, xmlTime("startTime", f.from), xmlTime("endTime", f.to)))
 			} else if isEvent && during.to.Before(clock()) {
+				for s.digit == "2" && !from.Add(time.Duration(len(found.pages))*10*time.Minute).After(during.from) {
+					found.pages = append(found.pages, nil)
+				}
 				add := func(what string, during span) {
 					// Like a real one on a busy day, it only gets so far.
 					if strings.Contains(", "+tag(xml, "alarmType")+",", ", "+what+",") && !during.to.Before(from) && !during.from.After(to) && len(found.found) < limit {
 						found.found = append(found.found, fmt.Sprintf(`<alarmVideo><fileName>x</fileName><bEncrypted>0</bEncrypted><alarmType>%s</alarmType><fileId/>%s%s</alarmVideo>`,
 							what, xmlTime("startTime", during.from), xmlTime("endTime", during.to)))
+						if n := len(found.pages); n > 0 {
+							found.pages[n-1] = append(found.pages[n-1], found.found[len(found.found)-1])
+						}
 					}
 				}
 				add(what, during)
 				// Some tell of rules only if they're asked for in the second list, and
 				// some only in why a file was recorded.
-				if camera == 0 && s.digit != "3" {
+				if camera == 0 && s.digit != "3" || camera == 1 && s.digit == "2" {
 					for _, rule := range rules[what] {
 						if !strings.Contains(xml, "<i>"+rule+"</i>") {
 							continue
@@ -178,6 +185,21 @@ func (s *reolinkSession) recordings(command uint32, channel, kind byte, number u
 			return
 		}
 		size := map[uint32]int{15: 40, 273: 30}[command]
+		if s.digit == "2" && command == 273 {
+			// Most pages have nothing that was asked for, and each takes a while.
+			page, isLast := []string(nil), found.page >= len(found.pages)-1
+			if found.page < len(found.pages) {
+				page = found.pages[found.page]
+			}
+			found.page++
+			time.AfterFunc(40*time.Millisecond, func() {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				answer(200, fmt.Sprintf(`<alarmVideoInfo version="1.1"><channelId>0</channelId><fileHandle>%d</fileHandle><bFinished>%d</bFinished><alarmVideoList>%s</alarmVideoList></alarmVideoInfo>`,
+					handle, map[bool]int{isLast: 1}[true], strings.Join(page, "")))
+			})
+			return
+		}
 		if found.rests = !found.rests; command == 273 && found.rests {
 			// It hasn't come across any yet, but it isn't finished either.
 			answer(200, fmt.Sprintf(`<alarmVideoInfo version="1.1"><channelId>0</channelId><fileHandle>%d</fileHandle><bFinished>0</bFinished><alarmVideoList></alarmVideoList></alarmVideoInfo>`, handle))

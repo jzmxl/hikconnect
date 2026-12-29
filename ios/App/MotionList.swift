@@ -40,7 +40,9 @@ struct MotionList: View {
             .background(theme.background)
             .overlay {
                 if shown.isEmpty {
-                    if isLooking || isSearching { ProgressView() } else { Text(nothing).foregroundStyle(Color.quiet) }
+                    if isLooking || isSearching {
+                        VStack(spacing: 14) { ProgressView(); Text("Looking through the day").foregroundStyle(Color.quiet) }
+                    } else { Text(nothing).foregroundStyle(Color.quiet) }
                 }
             }
             .safeAreaInset(edge: .top) { if choices.count > 1 { filter(choices) } }

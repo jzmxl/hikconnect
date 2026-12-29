@@ -404,12 +404,10 @@ final class ReolinkTests: XCTestCase {
             XCTAssertLessThan(motion.first?.span.start ?? .distantFuture, day + 1800)
             XCTAssertGreaterThan(motion.last?.span.start ?? .distantPast, day + 86400 - 1800)
             if digit == 1 {
-                XCTAssertEqual(steps[0].reduce(into: Set()) { $0.formUnion($1.kinds) }, [.crossing])
-                XCTAssertEqual(steps[0].count, 24, accuracy: 1) // though it gives one at a time
-                XCTAssertEqual(steps[2].reduce(into: Set()) { $0.formUnion($1.kinds) }, Motion.Kind.rules)
+                // Lines before anything else
+                let first = steps.first { $0.contains { !$0.kinds.isSubset(of: Motion.Kind.rules) } } ?? []
+                XCTAssertEqual(first.filter { $0.kinds.contains(.crossing) }.count, 24, accuracy: 1)
                 XCTAssertEqual(motion.filter { $0.kinds == [.crossing] }.count, 24, accuracy: 1)
-                // The latest first
-                XCTAssertGreaterThan(steps[3].filter { $0.kinds.isDisjoint(with: Motion.Kind.rules) }.map(\.span.start).min() ?? .distantPast, day + 21 * 3600 - 300)
             }
             XCTAssertGreaterThan(motion.count, 60)
             let rules: Set<Motion.Kind> = [.crossing, .zone, .loitering, .left, .taken], basic: Set<Motion.Kind> = [.person, .vehicle, .animal, .other]
@@ -426,6 +424,34 @@ final class ReolinkTests: XCTestCase {
             // A rule's moment, rather than all of what set it off
             if digit == 1 { XCTAssertEqual(motion.shown(only: [.crossing]).first.map { $0.span.end.timeIntervalSince($0.span.start) }, 10) }
             XCTAssertLessThan(motion.first.map { $0.span.end.timeIntervalSince($0.span.start) } ?? 0, digit == 1 ? 60 : 301)
+            hub.close()
+        }
+    }
+
+    /// Most of the pages of one that reads through everything have nothing. Its
+    /// second camera doesn't say of a recording that a line was crossed in it.
+    func testShowsLinesBeforeTheWholeDayIsRead() async throws {
+        for camera in [0, 1] {
+            let (hub, footage) = try footage(2)
+            let day = NVRTime.startOfDay(recorderNow - 86400), began = Date.now
+            _ = await footage.footage(channel: camera, day: day)
+            var last: [Motion] = [], times: [Int: TimeInterval] = [:]
+            for await found in footage.motion(channel: camera, day: day, since: nil) {
+                let lines = found.filter { $0.kinds == [.crossing] }
+                XCTAssertGreaterThanOrEqual(lines.count, last.filter { $0.kinds == [.crossing] }.count, "some went again")
+                // The latest first
+                if last.isEmpty { XCTAssertGreaterThan(lines.last?.span.start ?? .distantPast, day + 22 * 3600) }
+                if times[lines.count] == nil { times[lines.count] = Date.now.timeIntervalSince(began) }
+                last = found
+            }
+            let took = Date.now.timeIntervalSince(began)
+            print("camera \(camera): lines after", times.sorted { $0.key < $1.key }.map { "\($0.key): \(Int($0.value * 1000)) ms" }, "all after \(took) s")
+            print(hub.trace.split(separator: "\n").filter { $0.contains("motion of") || $0.contains("why camera") }.joined(separator: "\n"))
+            XCTAssertLessThan(times.values.min() ?? 99, 3, hub.trace)
+            XCTAssertLessThan(took, 30, hub.trace)
+            // When exactly, not just in which recording
+            XCTAssertEqual(last.filter { $0.kinds == [.crossing] && $0.span.end.timeIntervalSince($0.span.start) == 10 }.count, 24, accuracy: 1, hub.trace)
+            XCTAssertEqual(last.filter { $0.kinds == [.person] }.count, 24, accuracy: 1, hub.trace)
             hub.close()
         }
     }

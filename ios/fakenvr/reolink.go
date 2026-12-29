@@ -26,6 +26,7 @@ import (
 //	1 answers directly, 2 calls back instead, 3 can only be relayed,
 //	4 never answers, 5 is a single camera that doesn't list itself,
 //	6 and 7 can't share a connection, and 6 doesn't list its cameras.
+//	2 reads through everything that happened to find what's asked for.
 //
 // They tell a connection's streams apart by their handles. Asking for another
 // with the same one ends the first, or on 7 is refused. To 6 and 7 all small
