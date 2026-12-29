@@ -148,8 +148,13 @@ func (s *reolinkSession) recordings(command uint32, channel, kind byte, number u
 					}
 				}
 				add(what, during)
-				if camera == 0 {
+				// Some tell of rules only if they're asked for in the second list, and
+				// some only in why a file was recorded.
+				if camera == 0 && s.digit != "3" {
 					for _, rule := range rules[what] {
+						if !strings.Contains(xml, "<i>"+rule+"</i>") {
+							continue
+						}
 						add(rule, span{during.from.Add(20 * time.Second), during.from.Add(30 * time.Second)})
 					}
 				}

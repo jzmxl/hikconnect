@@ -412,6 +412,7 @@ final class ReolinkTests: XCTestCase {
             XCTAssertGreaterThan(motion.count, 60)
             let rules: Set<Motion.Kind> = [.crossing, .zone, .loitering, .left, .taken], basic: Set<Motion.Kind> = [.person, .vehicle, .animal, .other]
             XCTAssertEqual(Set(motion.flatMap(\.kinds)), rules.union(basic))
+            XCTAssertTrue(hub.trace.contains(digit == 1 ? "crossline " : "won't say"), hub.trace)
             // Only what's new since
             var late: [Motion] = []
             for await found in footage.motion(channel: 0, day: day, since: day + 86400 - 7200) { late = found }
@@ -425,6 +426,16 @@ final class ReolinkTests: XCTestCase {
             XCTAssertLessThan(motion.first.map { $0.span.end.timeIntervalSince($0.span.start) } ?? 0, digit == 1 ? 60 : 301)
             hub.close()
         }
+    }
+
+    /// One that never lists the lines crossed still says so of its recordings.
+    func testFindsRulesInRecordings() async throws {
+        let (hub, footage) = try footage(3)
+        var motion: [Motion] = []
+        for await found in footage.motion(channel: 0, day: NVRTime.startOfDay(recorderNow - 86400), since: nil) { motion = found }
+        XCTAssertEqual(motion.filter { $0.kinds == [.crossing] }.count, 24, accuracy: 1, hub.trace)
+        XCTAssertEqual(motion.filter { $0.kinds == [.person] }.count, 24, accuracy: 1, hub.trace)
+        hub.close()
     }
 
     /// Whichever way a recorder manages, it plays from the moment chosen and on
