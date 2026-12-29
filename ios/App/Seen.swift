@@ -132,6 +132,7 @@ struct FrigateSetup: View {
     @State private var model: Int?
     @State private var connected: FrigateAddress?
     @State private var isFilledIn = false
+    @FocusState private var isTyping: Bool
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -139,10 +140,11 @@ struct FrigateSetup: View {
             Section {
                 TextField("Address, like 192.168.1.60:5000", text: $address)
                     .keyboardType(.URL)
+                    .focused($isTyping)
                     .accessibilityIdentifier("frigate-address")
                 if needsLogin {
-                    TextField("Username", text: $user).textContentType(.username).accessibilityIdentifier("frigate-user")
-                    SecureField("Password", text: $password).textContentType(.password).accessibilityIdentifier("frigate-password")
+                    TextField("Username", text: $user).textContentType(.username).focused($isTyping).accessibilityIdentifier("frigate-user")
+                    SecureField("Password", text: $password).textContentType(.password).focused($isTyping).accessibilityIdentifier("frigate-password")
                 }
                 Button { connect() } label: {
                     HStack {
@@ -217,6 +219,7 @@ struct FrigateSetup: View {
             problem = "That address doesn’t look right. It’s usually four numbers, a colon and another, like 192.168.1.60:5000."
             return
         }
+        isTyping = false // the keyboard would hide what comes next
         (problem, isConnecting) = (nil, true)
         let user = needsLogin ? user.trimmingCharacters(in: .whitespaces) : ""
         Task {

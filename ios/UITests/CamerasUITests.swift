@@ -427,10 +427,11 @@ final class CamerasUITests: XCTestCase {
         XCTAssert(app.staticTexts["This camera now shows Frigate’s events instead of plain motion. The others stay as they are."].waitForExistence(timeout: 5))
         shot("fa setting up Frigate")
         app.navigationBars.buttons.firstMatch.tap()
+        // iOS offers to save the password, over everything else
+        let notNow = app.buttons["Not Now"]
+        if notNow.waitForExistence(timeout: 5) { notNow.tap() }
         XCTAssert(app.buttons["Frigate, Garden"].waitForExistence(timeout: 5))
         app.buttons["Done"].tap()
-        let notNow = app.buttons["Not Now"]
-        if notNow.waitForExistence(timeout: 3) { notNow.tap() }
 
         waitFor(camera(2), label: "Garden, Live.*Dog at .*|.*Dog at .*Garden, Live")
         _ = nvr("visit?on=1")
