@@ -6,6 +6,14 @@ enum StreamFailure: Error, Equatable {
     case badLogin, noSuchStream, unsupported, unreachable, localNetworkDenied, refused, lost
     // Only Reolink
     case noServers, serverSilent, unknownRecorder, recorderSilent, noLogin, accountLogin
+    // Only EZVIZ
+    case noEzviz, cameraOffline, cameraBusy, privacyOn, needsCode, wrongCode
+
+    /// Asking again won't help until something is changed here.
+    var isFinal: Bool { [.badLogin, .needsCode, .wrongCode].contains(self) }
+
+    /// How long to leave it at least before asking again.
+    var pause: TimeInterval { self == .cameraOffline || self == .privacyOn ? 30 : self == .cameraBusy ? 15 : 0 }
 
     init(_ error: Error) {
         switch error as? RTSPError {
@@ -17,6 +25,18 @@ enum StreamFailure: Error, Equatable {
         }
     }
 
+    /// In a word or two, if it's about the one camera.
+    var brief: String? {
+        switch self {
+        case .cameraOffline: "Offline"
+        case .cameraBusy: "Busy"
+        case .privacyOn: "Privacy on"
+        case .needsCode: "Needs its code"
+        case .wrongCode: "Wrong code"
+        default: nil
+        }
+    }
+
     var message: String {
         switch self {
         case .badLogin: "The NVR didn’t accept that username and password."
@@ -25,13 +45,19 @@ enum StreamFailure: Error, Equatable {
         case .unreachable: "Can’t reach the NVR. Check the address. Away from home, check that your VPN is on."
         case .localNetworkDenied: "This app isn’t allowed on your network. Turn on Local Network for Cameras in Settings, Privacy & Security."
         case .refused: "The NVR refused to send video. It may have too many viewers."
-        case .lost: "The connection to the NVR was lost."
+        case .lost: "The connection was lost."
         case .noServers: "Can’t reach Reolink’s servers. Check this phone’s connection, or try without Wi-Fi."
         case .serverSilent: "Reolink’s servers stopped answering. Try again in a minute."
         case .unknownRecorder: "Reolink’s servers can’t find that NVR. Check the UID, and that the NVR works in the Reolink app."
         case .recorderSilent: "Reolink’s servers found the NVR, but it didn’t answer. Check that it works in the Reolink app."
         case .noLogin: "Reached the NVR, but it didn’t finish logging in. Try again in a minute."
         case .accountLogin: "This NVR only accepts Reolink account logins, which this app can’t use."
+        case .noEzviz: "Can’t reach EZVIZ’s servers. Check this phone’s connection."
+        case .cameraOffline: "The camera isn’t connected to EZVIZ. Check its power and its Wi-Fi."
+        case .cameraBusy: "The camera can’t send any more video right now. Close it in the EZVIZ app, or wait a minute."
+        case .privacyOn: "The camera is asleep. Turn off its sleep or privacy mode in the EZVIZ app."
+        case .needsCode: "This camera’s video is encrypted. Add its code in Settings, under Verification codes."
+        case .wrongCode: "That verification code doesn’t fit this camera. Change it in Settings, under Verification codes."
         }
     }
 }

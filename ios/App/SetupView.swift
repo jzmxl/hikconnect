@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Asks for a recorder's details: the first one's, another's, or when they change.
 struct SetupView: View {
-    enum Make: String, CaseIterable { case hikvision = "Hikvision", reolink = "Reolink" }
+    enum Make: String, CaseIterable { case hikvision = "Hikvision", reolink = "Reolink", ezviz = "EZVIZ" }
 
     let store: Store
     /// The recorder being changed, if it's not a new one.
@@ -19,9 +19,23 @@ struct SetupView: View {
     @State private var details: String?
     @State private var isConnecting = false
     @State private var isFilledIn = false
+    @State private var signIn = EzvizSignIn()
     @Environment(\.theme) private var theme
 
     private var isFirst: Bool { store.sites.isEmpty }
+    /// EZVIZ has a question before it goes on.
+    private var isPartWay: Bool { make == .ezviz && signIn.step != .login }
+    private var said: String? { make == .ezviz ? signIn.message : problem }
+    private var isWrong: Bool { make == .ezviz ? signIn.isProblem : problem != nil }
+
+    private var isFilled: Bool {
+        guard !user.isEmpty, !password.isEmpty else { return false }
+        return switch make {
+        case .hikvision: !address.isEmpty
+        case .reolink: !uid.isEmpty
+        case .ezviz: signIn.canGoOn
+        }
+    }
 
     var body: some View {
         Form {
@@ -34,7 +48,7 @@ struct SetupView: View {
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 0))
             }
-            if site == nil {
+            if site == nil, !isPartWay {
                 Picker("Make", selection: $make) {
                     ForEach(Make.allCases, id: \.self) { Text($0.rawValue) }
                 }
@@ -43,31 +57,39 @@ struct SetupView: View {
                 .listRowInsets(EdgeInsets())
             }
             Section {
-                if !isFirst || make == .reolink {
-                    TextField("Name, like Parents", text: $name)
-                        .textInputAutocapitalization(.words)
-                        .accessibilityIdentifier("site-name")
-                }
-                if make == .hikvision {
-                    TextField("Address, like 192.168.1.50", text: $address)
-                        .keyboardType(.URL)
-                        .accessibilityIdentifier("address")
+                if isPartWay {
+                    EzvizStep(signIn: signIn)
                 } else {
-                    TextField("UID, 16 letters and numbers", text: $uid)
-                        .textInputAutocapitalization(.characters)
-                        .accessibilityIdentifier("uid")
+                    if !isFirst || make != .hikvision {
+                        TextField("Name, like Parents", text: $name)
+                            .textInputAutocapitalization(.words)
+                            .accessibilityIdentifier("site-name")
+                    }
+                    if make == .hikvision {
+                        TextField("Address, like 192.168.1.50", text: $address)
+                            .keyboardType(.URL)
+                            .accessibilityIdentifier("address")
+                    } else if make == .reolink {
+                        TextField("UID, 16 letters and numbers", text: $uid)
+                            .textInputAutocapitalization(.characters)
+                            .accessibilityIdentifier("uid")
+                    }
+                    TextField(make == .ezviz ? "Email or phone number" : "Username", text: $user)
+                        .keyboardType(make == .ezviz ? .emailAddress : .default)
+                        .textContentType(.username)
+                        .accessibilityIdentifier("user")
+                    SecureField("Password", text: $password)
+                        .textContentType(.password)
+                        .accessibilityIdentifier("password")
                 }
-                TextField("Username", text: $user)
-                    .textContentType(.username)
-                    .accessibilityIdentifier("user")
-                SecureField("Password", text: $password)
-                    .textContentType(.password)
-                    .accessibilityIdentifier("password")
             } header: {
-                Text(isFirst ? "Your NVR" : "NVR")
+                Text(isPartWay ? "EZVIZ" : make == .ezviz ? "EZVIZ account" : isFirst ? "Your NVR" : "NVR")
             } footer: {
-                Text(problem ?? hint)
-                    .foregroundStyle(problem == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color(red: 1, green: 0.54, blue: 0.5)))
+                if isWrong {
+                    Text(said ?? "").foregroundStyle(Color(red: 1, green: 0.54, blue: 0.5))
+                } else {
+                    Text(said ?? hint)
+                }
             }
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
@@ -75,12 +97,15 @@ struct SetupView: View {
 
             Button(action: connect) {
                 HStack {
-                    Text(isConnecting ? "Finding cameras" : "Connect").fontWeight(.semibold)
+                    Text(isConnecting ? "Finding cameras" : isPartWay ? "Continue" : "Connect").fontWeight(.semibold)
                     if isConnecting { Spacer(); ProgressView() }
                 }
             }
-            .disabled(isConnecting || (make == .hikvision ? address : uid).isEmpty || user.isEmpty || password.isEmpty)
+            .disabled(isConnecting || !isFilled)
             .listRowBackground(theme.surface)
+            if isPartWay {
+                Button("Start again") { signIn.startOver() }.listRowBackground(theme.surface)
+            }
 
             if let details {
                 Section {
@@ -94,7 +119,10 @@ struct SetupView: View {
         .scrollContentBackground(.hidden)
         .background(theme.background)
         .disabled(isConnecting)
-        .onChange(of: make) { suggestUser() }
+        .onChange(of: make) {
+            problem = nil
+            suggestUser()
+        }
         .onAppear(perform: fillIn)
     }
 
@@ -103,6 +131,7 @@ struct SetupView: View {
         return switch make {
         case .hikvision: "The same login you use on the NVR itself, not your Hik-Connect account. It stays on this phone."
         case .reolink: "The UID is in the Reolink app, in the NVR’s settings under Device Info. Use the NVR’s own username and password, not a Reolink account. They stay on this phone."
+        case .ezviz: "What you use to sign in to the EZVIZ app. Only EZVIZ is told, and it’s kept on this phone."
         }
     }
 
@@ -123,12 +152,14 @@ struct SetupView: View {
         case .reolink(let login):
             make = .reolink
             uid = login.uid
+        case .ezviz: make = .ezviz
         }
     }
 
     /// Reolink recorders come with this one, and few people change it.
     private func suggestUser() {
         if make == .reolink, user.isEmpty { user = "admin" }
+        if make == .ezviz, user == "admin" { user = "" }
     }
 
     private func connect() {
@@ -147,6 +178,7 @@ struct SetupView: View {
                 return
             }
             login = .reolink(ReolinkLogin(uid: uid, user: user, password: password))
+        case .ezviz: return signInToEzviz(user)
         }
         let typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         (problem, details, isConnecting) = (nil, nil, true)
@@ -160,6 +192,22 @@ struct SetupView: View {
                 if failure != .badLogin { details = store.failureDetails }
             }
             isConnecting = false
+        }
+    }
+}
+
+extension SetupView {
+    private func signInToEzviz(_ user: String) {
+        let typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        var known: [String: String] = [:]
+        if case .ezviz(let login)? = site?.login { known = login.codes }
+        (problem, details, isConnecting) = (nil, nil, true)
+        Task {
+            let isDone = await signIn.goOn(user: user, password: password, known: known) { account, cameras in
+                await store.add(account, cameras, name: typed.isEmpty ? "EZVIZ" : typed, replacing: site)
+            }
+            isConnecting = false
+            if isDone { onDone() }
         }
     }
 }

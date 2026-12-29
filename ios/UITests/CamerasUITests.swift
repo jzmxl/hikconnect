@@ -86,6 +86,7 @@ final class CamerasUITests: XCTestCase {
     private func signIn() {
         _ = nvr("unlock")
         app.launchEnvironment["REOLINK_SERVER"] = "127.0.0.1"
+        app.launchEnvironment["EZVIZ_SERVER"] = "http://127.0.0.1"
         app.launchEnvironment["TALK_TONE"] = "1"
         app.launch()
         if app.textFields["address"].waitForExistence(timeout: 3) {
@@ -951,6 +952,120 @@ final class CamerasUITests: XCTestCase {
         XCTAssertFalse(porch.exists)
         XCTAssert(nvr("stats").contains("\"reolink\":{\"wrong\":0"), nvr("stats"))
     }
+
+    /// The cameras on an EZVIZ account go underneath too.
+    func testEzviz() {
+        signIn()
+        app.buttons["Settings"].tap()
+        let add = app.buttons["Add a recorder"]
+        for _ in 0..<6 where !add.isHittable { app.swipeUp() }
+        add.tap()
+        app.buttons["EZVIZ"].tap()
+        type("Villa", into: app.textFields["site-name"])
+        type("new@example.com", into: app.textFields["user"])
+        type("wrong", into: app.secureTextFields["password"])
+        shot("ea add ezviz")
+        app.buttons["Connect"].tap()
+        XCTAssert(app.staticTexts["EZVIZ didn’t accept that email or phone number and password."].waitForExistence(timeout: 15))
+        shot("eb wrong password")
+        type("p@ss/w#rd:1", into: app.secureTextFields["password"])
+        app.buttons["Connect"].tap()
+
+        // It sends a code to check who it is
+        let code = app.textFields["ezviz-code"], shed = app.textFields["code-Shed"], notNow = app.buttons["Not Now"]
+        XCTAssert(code.waitForExistence(timeout: 15))
+        if notNow.waitForExistence(timeout: 5) { notNow.tap() }
+        type("1234", into: code)
+        shot("ec code from ezviz")
+        app.buttons["Continue"].tap()
+        // It tells one camera's verification code, but not the other's
+        XCTAssert(shed.waitForExistence(timeout: 15))
+        XCTAssertEqual(app.textFields["code-Garage"].value as? String, "ABCDEF")
+        type("QWERTY", into: shed)
+        shot("ed verification codes")
+        app.buttons["Continue"].tap()
+        if notNow.waitForExistence(timeout: 5) { notNow.tap() }
+
+        // Four at home and three of these. One is offline, and the doorbell sleeps.
+        let hall = camera(1000), garage = camera(1001), loft = camera(1003), doorbell = camera(1004)
+        XCTAssert(app.staticTexts["Villa"].waitForExistence(timeout: 10))
+        waitFor(app.staticTexts["headline"], label: "7 of 8 live", 30)
+        sleep(1)
+        for _ in 0..<6 where !doorbell.isHittable { app.swipeUp() }
+        waitFor(doorbell, label: "Doorbell, Tap to watch")
+        waitFor(loft, label: "Loft, Offline")
+        shot("ee ezviz cameras")
+        XCTAssertEqual(ezviz("woken"), 0, "the doorbell was woken for nothing")
+        doorbell.tap()
+        let isSharp = app.staticTexts["Live, full quality"], back = app.buttons["Back to all cameras"]
+        XCTAssert(isSharp.waitForExistence(timeout: 20))
+        XCTAssert(isColourful(colours()), "no live picture: \(colours())")
+        shot("ef doorbell")
+        back.tap()
+        waitFor(doorbell, label: "Doorbell, Tap to watch")
+        XCTAssertEqual(ezviz("woken"), 1)
+        for _ in 0..<4 where !loft.isHittable { app.swipeDown() }
+        loft.tap()
+        XCTAssert(app.staticTexts["live-problem"].waitForExistence(timeout: 20))
+        shot("eg offline")
+        back.tap()
+
+        // What's on its card
+        for _ in 0..<4 where !hall.isHittable { app.swipeDown() }
+        waitFor(hall, label: "Hall, Live")
+        hall.tap()
+        XCTAssert(isSharp.waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["Talk"].exists)
+        dragBack(200)
+        print("EZVIZ playing after \(wait()) s")
+        XCTAssertEqual(playedAgo(), 50 * 60, accuracy: 25 * 60)
+        sleep(1)
+        shot("eh ezviz recording")
+        XCTAssert(isGrey(colours()), "not the recording: \(colours())")
+        back.tap()
+
+        // It's all still there the next time, without signing in again
+        let logins = ezviz("logins")
+        app.terminate()
+        app.launch()
+        waitFor(app.staticTexts["headline"], label: "7 of 8 live", 30)
+        XCTAssertEqual(ezviz("logins"), logins)
+
+        // A wrong code, and the right one again
+        func change(_ code: String) {
+            app.buttons["Settings"].tap()
+            let codes = app.buttons["Verification codes"]
+            XCTAssert(app.staticTexts["Settings"].waitForExistence(timeout: 5))
+            for _ in 0..<8 where !codes.isHittable { app.swipeUp() }
+            codes.tap()
+            let field = app.textFields["code-Garage"]
+            XCTAssert(field.waitForExistence(timeout: 5))
+            type(code, into: field)
+            shot("ei codes \(code)")
+            app.buttons["Save"].tap()
+            let done = app.buttons["Done"]
+            XCTAssert(done.waitForExistence(timeout: 5))
+            done.tap()
+            for _ in 0..<6 where !garage.isHittable { app.swipeUp() }
+        }
+        change("WRONG1")
+        waitFor(garage, label: "Garage, Wrong code")
+        change("ABCDEF")
+        waitFor(garage, label: "Garage, Live")
+
+        app.buttons["Settings"].tap()
+        let remove = app.buttons["Remove EZVIZ from this phone"]
+        XCTAssert(app.staticTexts["Settings"].waitForExistence(timeout: 5))
+        for _ in 0..<8 where !remove.isHittable { app.swipeUp() }
+        remove.tap()
+        app.buttons["Remove EZVIZ"].tap()
+        XCTAssert(app.buttons["Remove EZVIZ"].waitForNonExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        waitFor(app.staticTexts["headline"], label: "All 4 live")
+        XCTAssertEqual(ezviz("wrong"), 1)
+    }
+
+    private func ezviz(_ what: String) -> Int? { (try? JSONSerialization.jsonObject(with: Data(nvr("ezviz/stats").utf8)) as? [String: Int])?[what] }
 
     func testReolinkPlayback() {
         signIn()

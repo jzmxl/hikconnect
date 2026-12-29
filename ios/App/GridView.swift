@@ -199,8 +199,10 @@ struct GridView: View {
     }
 
     private var headline: String {
-        let live = store.models.filter(\.isLive).count, all = store.models.count
+        // The ones on batteries aren't meant to be.
+        let awake = store.models.filter { !$0.sleeps }, live = awake.filter(\.isLive).count, all = awake.count
         if store.sites.allSatisfy(\.loginRejected) { return "Paused" }
+        if all == 0 { return "Tap to watch" }
         if live == all { return all == 1 ? "Live" : "All \(all) live" }
         return live == 0 ? "Connecting" : "\(live) of \(all) live"
     }
@@ -209,7 +211,7 @@ struct GridView: View {
     @ViewBuilder private func note(_ site: Site) -> some View {
         if site.loginRejected {
             VStack(spacing: 14) {
-                Text("The NVR no longer accepts the saved login, so \(store.sites.count > 1 ? "these" : "the") cameras are paused.")
+                Text("\(who(site)), so \(store.sites.count > 1 ? "these" : "the") cameras are paused.")
                     .multilineTextAlignment(.center)
                 Button("Update login") { showsSettings = true }.buttonStyle(.bordered)
             }
@@ -221,6 +223,10 @@ struct GridView: View {
             }
             .padding(24)
         }
+    }
+
+    private func who(_ site: Site) -> String {
+        if case .ezviz = site.login { "EZVIZ wants you to sign in again" } else { "The NVR no longer accepts the saved login" }
     }
 
     private var columns: Int {
@@ -297,20 +303,22 @@ struct Status: View {
     /// Only the green light when it's live.
     var isBrief = false
 
+    private func text(at now: Date) -> String { isFullQuality ? "Live, full quality" : model.status(at: now, isOpen: !isBrief) }
+
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let isLive = model.isLive || isFullQuality
             HStack(spacing: 6) {
                 if isLive { Circle().fill(Color.live).frame(width: 8, height: 8) }
                 if !isLive || !isBrief {
-                    Text(isFullQuality ? "Live, full quality" : model.status(at: context.date))
+                    Text(text(at: context.date))
                         .foregroundStyle(isBrief ? .white : .quiet)
                         .monospacedDigit()
                 }
             }
             .fixedSize()
             .accessibilityElement()
-            .accessibilityLabel(isFullQuality ? "Live, full quality" : model.status(at: context.date))
+            .accessibilityLabel(text(at: context.date))
             .accessibilityAddTraits(.isStaticText)
         }
     }

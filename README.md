@@ -1,7 +1,8 @@
 # Cameras
 
 A fast, dark iPhone app for watching a Hikvision NVR live. It talks straight to the NVR, not
-through Hikvision's servers. Reolink NVRs in other houses can sit underneath.
+through Hikvision's servers. Reolink NVRs in other houses can sit underneath, and so can the cameras
+on an EZVIZ account.
 
 It shows live video and plays back what the NVRs recorded. It sends no alerts itself, but
 [Home Assistant can](#alerts), and tapping one opens the camera here.
@@ -39,6 +40,22 @@ must be on in the NVR's network settings. If something doesn't work, **Copy conn
 got, without the UID, addresses or password.
 
 Reolink doesn't publish how this works, so an update of theirs could break it.
+
+## Add EZVIZ cameras
+
+In **Settings → Add a recorder**, choose EZVIZ and enter the email address or phone number and the
+password you use in the EZVIZ app. EZVIZ may send a code to check it's you. All the account's cameras
+then appear, wherever they are.
+
+If a camera's video encryption is on, the app needs its verification code. It asks EZVIZ first. If
+EZVIZ won't say, enter the code from the camera's label, usually 6 capital letters. **Settings →
+Verification codes** changes them later.
+
+Battery cameras and doorbells stay asleep until you tap them, to spare the battery. Playback shows
+what's on the camera's memory card, not in EZVIZ's paid cloud storage. Talking through these cameras,
+and new pictures for widgets while the app is closed, aren't there yet.
+
+EZVIZ doesn't publish how this works either, and it hasn't been tried with every model.
 
 ## Arrange the cameras
 
@@ -211,9 +228,15 @@ xcodegen      # makes Cameras.xcodeproj, on a Mac
 It also imitates Reolink's servers with recorders behind them, on UDP port 9999. Their UIDs are
 `95270000FAKE0001` to `95270000FAKE0007`, each reached differently (see `reolink.go`).
 
+It imitates EZVIZ too: its web address on the same port as the NVR's, and its relay on TCP port 8666.
+`ezviz.go` says which accounts and cameras there are.
+
 ## Credits
 
 What's known here about Reolink's protocol comes from two MIT-licensed projects:
 [nodelink-js](https://www.npmjs.com/package/@apocaliss92/nodelink-js), copyright (c) 2026
 apocaliss92, and [reolink_aio](https://github.com/starkillerOG/reolink_aio), copyright (c) 2023
 starkillerOG. Their licence is the [MIT licence](https://opensource.org/license/mit).
+
+What's known about EZVIZ's comes from [pyEzvizApi](https://github.com/RenierM26/pyEzvizApi), which is
+under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).

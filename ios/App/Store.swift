@@ -21,16 +21,22 @@ import WidgetKit
     /// Set for recorders whose small pictures are the camera's true shape.
     @ObservationIgnored var onShape: (() -> Void)?
 
-    init(id: Int, _ camera: Camera, source: VideoSource) {
-        self.id = id
+    /// Runs on a battery, so it's live only while it's open full screen.
+    let sleeps: Bool
+
+    init(id: Int, _ camera: Camera, source: VideoSource, sleeps: Bool = false) {
+        (self.id, self.sleeps) = (id, sleeps)
         self.camera = camera
         stream = CameraStream(id: id, channel: camera.channel, quality: .small, source: source)
         (still, stillTakenAt) = Stills.load(id)
         stream.onStateChange = { [weak self] in self?.streamChanged() }
     }
 
-    func status(at now: Date) -> String {
+    /// `isOpen` if it's the one on the whole screen.
+    func status(at now: Date, isOpen: Bool = false) -> String {
         if isLive { return "Live" }
+        if case .waiting(let failure) = stream.state, let brief = failure.brief { return brief }
+        if sleeps { return isOpen ? "Waking up" : "Tap to watch" }
         if let stillTakenAt { return age(now.timeIntervalSince(stillTakenAt)) }
         if case .waiting = stream.state { return "No picture" }
         return "Connecting"
@@ -57,19 +63,21 @@ import WidgetKit
             learnShape(from: picture)
             onShape()
         }
-        if wasLive, !isLive, let last = stream.picture {
-            // Off the main thread: several cameras often stop at once, and
-            // doing this for each in turn freezes the screen.
-            nonisolated(unsafe) let picture = last
-            let time = Date.now
-            stillTakenAt = time
-            saving = Task.detached(priority: .userInitiated) { [id] in
-                guard let image = Stills.image(from: picture) else { return }
-                Stills.save(image, id)
-                await self.show(image, from: time)
-            }
-        }
+        if wasLive, !isLive, let last = stream.picture { keep(last) }
         wasLive = isLive
+    }
+
+    fileprivate func keep(_ last: CVPixelBuffer) {
+        // Off the main thread: several cameras often stop at once, and doing
+        // this for each in turn freezes the screen.
+        nonisolated(unsafe) let picture = last
+        let time = Date.now
+        stillTakenAt = time
+        saving = Task.detached(priority: .userInitiated) { [id] in
+            guard let image = Stills.image(from: picture) else { return }
+            Stills.save(image, id)
+            await self.show(image, from: time)
+        }
     }
 }
 
@@ -86,19 +94,22 @@ func age(_ seconds: TimeInterval) -> String {
 /// One recorder: its login and its running cameras.
 @MainActor @Observable final class Site: Identifiable {
     enum Login: Equatable {
-        case hikvision(NVRLogin), reolink(ReolinkLogin)
+        case hikvision(NVRLogin), reolink(ReolinkLogin), ezviz(EzvizLogin)
 
         var user: String {
             switch self {
             case .hikvision(let login): login.user
             case .reolink(let login): login.user
+            case .ezviz(let login): login.user
             }
         }
 
-        var password: String {
+        /// What only the Keychain may have.
+        var secret: String {
             switch self {
             case .hikvision(let login): login.password
             case .reolink(let login): login.password
+            case .ezviz(let login): login.secret
             }
         }
 
@@ -106,6 +117,7 @@ func age(_ seconds: TimeInterval) -> String {
             switch (self, other) {
             case (.hikvision(let a), .hikvision(let b)): a.address == b.address
             case (.reolink(let a), .reolink(let b)): a.uid == b.uid
+            case (.ezviz(let a), .ezviz(let b)): a.user.lowercased() == b.user.lowercased()
             default: false
             }
         }
@@ -113,7 +125,8 @@ func age(_ seconds: TimeInterval) -> String {
 
     let id: Int
     var name: String
-    let login: Login
+    /// EZVIZ gives out new ones as it goes.
+    private(set) var login: Login
     fileprivate(set) var models: [CameraModel] = []
     /// It turned our login down. Nothing connects until it's re-entered, because
     /// repeated wrong logins make recorders lock the phone out.
@@ -133,7 +146,7 @@ func age(_ seconds: TimeInterval) -> String {
 
     /// What happened while connecting, for working out what went wrong.
     var connectionDetails: String? {
-        let lines = [(source as? ReolinkHub)?.trace].compactMap { $0 } + times.lines
+        let lines = [(source as? ReolinkHub)?.trace, (source as? EzvizHub)?.trace].compactMap { $0 }.filter { !$0.isEmpty } + times.lines
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
     @ObservationIgnored private let times = PlaybackTimes()
@@ -141,8 +154,14 @@ func age(_ seconds: TimeInterval) -> String {
     /// Set for a Reolink recorder that turns out to need a connection for each camera.
     fileprivate private(set) var isApart: Bool
 
-    fileprivate init(id: Int, name: String, login: Login, cameras: [Camera], loginRejected: Bool = false, isApart: Bool = false, hub: ReolinkHub? = nil) {
-        self.isApart = isApart
+    /// The cameras of an EZVIZ account, and the ways to them.
+    fileprivate(set) var devices: [EzvizCamera]
+    @ObservationIgnored fileprivate var onLogin: () -> Void = {}
+    @ObservationIgnored private var account: EzvizAccount?
+
+    fileprivate init(id: Int, name: String, login: Login, cameras: [Camera], devices: [EzvizCamera] = [], loginRejected: Bool = false, isApart: Bool = false,
+                     hub: ReolinkHub? = nil, account: EzvizAccount? = nil) {
+        (self.isApart, self.devices) = (isApart, devices)
         (self.id, self.name, self.login, self.loginRejected) = (id, name, login, loginRejected)
         switch login {
         case .hikvision(let login):
@@ -151,10 +170,15 @@ func age(_ seconds: TimeInterval) -> String {
         case .reolink(let login):
             let hub = hub ?? Site.hub(login, isApart: isApart)
             (web, source, footage) = (nil, hub, ReolinkFootage(hub: hub))
+        case .ezviz(let login):
+            let account = account ?? EzvizAccount(login, server: Site.ezvizServer)
+            let hub = EzvizHub(account: account, cameras: devices, codes: login.codes)
+            (web, source, footage, self.account) = (nil, hub, EzvizFootage(hub: hub, zone: devices.first?.zone), account)
         }
         models = cameras.map { camera in
             // Unique among all the recorders' cameras
-            let model = CameraModel(id: id * 1000 + camera.channel, camera, source: source)
+            let model = CameraModel(id: id * 1000 + camera.channel, camera, source: source,
+                                    sleeps: devices.contains { $0.number == camera.channel && $0.sleeps })
             model.stream.onFailure = { [weak self] in self?.failed($0) }
             if web == nil { model.onShape = { [weak self] in self?.onChange() } }
             return model
@@ -162,6 +186,37 @@ func age(_ seconds: TimeInterval) -> String {
         (source as? ReolinkHub)?.listen(
             onCameras: { [weak self] found in Task { @MainActor in self?.learnNames(found) } },
             onApart: { [weak self] in Task { @MainActor in self?.keepApart() } })
+        (source as? EzvizHub)?.listen { [weak self] found in Task { @MainActor in self?.moved(to: found) } }
+        if let account = self.account {
+            Task { await account.listen { [weak self] login in Task { @MainActor in self?.renewed(login) } } }
+        }
+    }
+
+    private func renewed(_ new: EzvizLogin) {
+        login = .ezviz(new)
+        onLogin()
+    }
+
+    private func moved(to found: [EzvizCamera]) {
+        devices = found
+        onChange()
+    }
+
+    /// Tests have a server of their own.
+    static var ezvizServer: URL? { ProcessInfo.processInfo.environment["EZVIZ_SERVER"].flatMap { URL(string: $0) } }
+
+    /// Changes the codes that undo cameras' encryption, by serial number.
+    func set(codes: [String: String]) {
+        guard case .ezviz(var login) = login, let hub = source as? EzvizHub else { return }
+        login.codes = codes
+        renewed(login)
+        hub.set(codes: codes)
+        Task { await account?.set(codes: codes) }
+        // They'd given up.
+        for model in models where model.stream.state != .idle {
+            model.stream.stop()
+            model.stream.start()
+        }
     }
 
     private func learnNames(_ found: [Camera]) {
@@ -189,8 +244,13 @@ func age(_ seconds: TimeInterval) -> String {
 
     func fullStream(for model: CameraModel, player: Player) -> CameraStream {
         let stream = CameraStream(id: model.id, channel: model.camera.channel, quality: .full, source: source, player: player)
+        var wasLive = false
         stream.onStateChange = { [weak self, weak model, weak stream] in
-            guard let self, let model, let picture = stream?.picture, model.camera.aspect == nil else { return }
+            guard let self, let model, let stream, let picture = stream.picture else { return }
+            // Its only pictures are these.
+            if model.sleeps, wasLive, stream.state != .live { model.keep(picture) }
+            wasLive = stream.state == .live
+            guard model.camera.aspect == nil else { return }
             model.learnShape(from: picture)
             self.onChange()
         }
@@ -224,12 +284,13 @@ func age(_ seconds: TimeInterval) -> String {
         switch login {
         case .hikvision(let login): return web.map { HikvisionTalk(login: login, web: $0, channel: model.camera.channel, isAlone: models.count == 1) }
         case .reolink: return (source as? ReolinkHub).map { ReolinkTalk(hub: $0, channel: model.camera.channel) }
+        case .ezviz: return nil
         }
     }
 
     func start() {
         guard !loginRejected else { return }
-        for model in models { model.stream.start() }
+        for model in models where !model.sleeps { model.stream.start() }
     }
 
     /// Stops the live pictures for a while.
@@ -248,6 +309,7 @@ func age(_ seconds: TimeInterval) -> String {
         stop()
         closeSpare()
         web?.close()
+        if let account { Task { await account.close() } }
     }
 
     private func failed(_ failure: StreamFailure) {
@@ -301,8 +363,10 @@ func age(_ seconds: TimeInterval) -> String {
                 login = .hikvision(NVRLogin(address: address, user: saved.user, password: password ?? ""))
             } else if let uid = saved.uid {
                 login = .reolink(ReolinkLogin(uid: uid, user: saved.user, password: password ?? ""))
+            } else if saved.ezviz != nil {
+                login = .ezviz(password.flatMap(EzvizLogin.init(secret:)) ?? EzvizLogin(user: saved.user, password: ""))
             } else { continue }
-            sites.append(watched(Site(id: saved.id, name: saved.name, login: login, cameras: saved.cameras,
+            sites.append(watched(Site(id: saved.id, name: saved.name, login: login, cameras: saved.cameras, devices: saved.ezviz ?? [],
                                       loginRejected: saved.loginRejected || password == nil, isApart: saved.isApart ?? false)))
         }
         frigate = defaults.data(forKey: Self.frigateKey).flatMap { try? JSONDecoder().decode(SavedFrigate.self, from: $0) }
@@ -338,15 +402,32 @@ func age(_ seconds: TimeInterval) -> String {
                 throw error
             }
             hub = new
+        case .ezviz: throw StreamFailure.lost // see `add`
         }
+        put(login, found, name: name, replacing: old) { id, cameras in
+            Site(id: id, name: name, login: login, cameras: cameras, hub: hub)
+        }
+    }
+
+    /// Adds an EZVIZ account that's signed in, with the cameras found on it.
+    func add(_ account: EzvizAccount, _ found: [EzvizCamera], name: String, replacing old: Site? = nil) async {
+        let login = Site.Login.ezviz(await account.login)
+        let same = old ?? sites.first { $0.login.isSameRecorder(as: login) }
+        let devices = EzvizCamera.numbered(found, after: same.map { $0.login.isSameRecorder(as: login) ? $0.devices : [] } ?? [])
+        put(login, devices.map { Camera(channel: $0.number, name: $0.name) }, name: name, replacing: same) { id, cameras in
+            Site(id: id, name: name, login: login, cameras: cameras, devices: devices, account: account)
+        }
+    }
+
+    private func put(_ login: Site.Login, _ found: [Camera], name: String, replacing old: Site?, make: (Int, [Camera]) -> Site) {
         let old = old ?? sites.first { $0.login.isSameRecorder(as: login) }
         let id = old?.id ?? (sites.map(\.id).max() ?? -1) + 1
         // Keep the names and order from before if it's the same recorder.
         let before = old.map { $0.login.isSameRecorder(as: login) ? $0.models.map(\.camera) : [] } ?? []
         if let old { end(old) }
-        let site = watched(Site(id: id, name: name, login: login, cameras: merge(found, into: before), hub: hub))
+        let site = watched(make(id, merge(found, into: before)))
         if let i = sites.firstIndex(where: { $0.id == id }) { sites[i] = site } else { sites.append(site) }
-        Keychain.set(login.password, for: id)
+        Keychain.set(login.secret, for: id)
         save()
         if isActive { site.start() }
     }
@@ -379,6 +460,10 @@ func age(_ seconds: TimeInterval) -> String {
 
     private func watched(_ site: Site) -> Site {
         site.onChange = { [weak self] in self?.save() }
+        site.onLogin = { [weak self, weak site] in
+            guard let self, let site, self.sites.contains(where: { $0 === site }) else { return } // or it's been removed
+            Keychain.set(site.login.secret, for: site.id)
+        }
         return site
     }
 
@@ -468,9 +553,14 @@ func age(_ seconds: TimeInterval) -> String {
     /// the app asks for Face ID, they get no pictures.
     func share() {
         let defaults = UserDefaults.standard
-        let new = SharedCameras(sites: saved, order: isMixed ? models.map(\.id) : nil, isPrivate: defaults.bool(forKey: Lock.key), theme: defaults.string(forKey: "theme") ?? "")
+        let new = SharedCameras(sites: saved.map { site in
+            var site = site
+            site.ezviz = nil // of no use to them
+            return site
+        }, order: isMixed ? models.map(\.id) : nil, isPrivate: defaults.bool(forKey: Lock.key), theme: defaults.string(forKey: "theme") ?? "")
         for site in sites {
-            let password = new.isPrivate || site.loginRejected ? nil : site.login.password
+            var password = new.isPrivate || site.loginRejected ? nil : site.login.secret
+            if case .ezviz = site.login { password = nil } // widgets show the app's last pictures of these
             if Keychain.password(for: site.id, isShared: true) != password { Keychain.set(password, for: site.id, isShared: true) }
         }
         let old = SharedCameras.read()
@@ -489,6 +579,7 @@ func age(_ seconds: TimeInterval) -> String {
             switch site.login {
             case .hikvision(let login): saved.address = login.address
             case .reolink(let login): (saved.uid, saved.isApart) = (login.uid, site.isApart)
+            case .ezviz: saved.ezviz = site.devices
             }
             return saved
         }

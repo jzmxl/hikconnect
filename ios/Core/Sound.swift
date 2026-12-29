@@ -103,7 +103,7 @@ private extension ArraySlice<UInt8> {
     func u16BE(_ i: Int) -> UInt16 { UInt16(self[startIndex + i]) << 8 | UInt16(self[startIndex + i + 1]) }
 }
 
-private func aacRate(_ index: Int) -> Int? {
+func aacRate(_ index: Int) -> Int? {
     let rates = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000]
     return rates.indices.contains(index) ? rates[index] : nil
 }

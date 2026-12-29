@@ -164,8 +164,8 @@ import UIKit
         }
         set(.waiting(failure))
         onFailure(failure)
-        guard failure != .badLogin, state != .idle else { return }
-        let wait = min(8, 0.5 * pow(2, Double(failures)))
+        guard !failure.isFinal, state != .idle else { return }
+        let wait = max(failure.pause, min(8, 0.5 * pow(2, Double(failures))))
         failures += 1
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
             guard let self, self.attempt == nil, case .waiting = self.state else { return }

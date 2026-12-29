@@ -563,6 +563,7 @@ func main() {
 	web := flag.String("http", "127.0.0.1:8080", "")
 	open := flag.String("frigate", "127.0.0.1:5050", "")
 	locked := flag.String("frigate-locked", "127.0.0.1:5051", "")
+	relay := flag.String("ezviz", "127.0.0.1:8666", "")
 	flag.Parse()
 	streams := map[string]*stream{
 		"101": load("wide.h264"), "102": load("small.h264"),
@@ -660,6 +661,7 @@ func main() {
 		wrong = 0
 		mu.Unlock()
 	})
+	serveEzviz(*relay, streams)
 	go func() { log.Fatal(http.ListenAndServe(*web, nil)) }()
 	serveReolink(streams)
 	serveFrigate(*open, *locked)

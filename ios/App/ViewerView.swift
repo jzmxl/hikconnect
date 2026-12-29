@@ -114,6 +114,7 @@ struct ViewerView: View {
             .ignoresSafeArea()
 
             if let playback { PlaybackMessage(playback: playback).allowsHitTesting(false) }
+            if let full, playback?.isActive != true { LiveProblem(stream: full).allowsHitTesting(false) }
 
             VStack(spacing: 0) {
                 if showsBar, let current { topBar(current) }
@@ -340,6 +341,8 @@ struct ViewerView: View {
 
     private func float() {
         guard let current else { return }
+        // Its battery would run down while nobody is looking.
+        guard !current.sleeps else { return store.recorder.say("Battery cameras only stay awake while they’re open.", symbol: "battery.50percent") }
         if store.floating.camera === current { store.floating.stop() } else { store.floating.start(current) }
     }
 
@@ -464,6 +467,24 @@ private struct RecordedTime: View {
         Text("\(TimeText.day(playback.position, now: playback.now)) \(TimeText.time(playback.position))")
             .monospacedDigit()
             .accessibilityIdentifier("recorded-time")
+    }
+}
+
+/// What's the matter with a camera, if there's something to do about it.
+private struct LiveProblem: View {
+    let stream: CameraStream
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        if case .waiting(let failure) = stream.state, failure.brief != nil {
+            Text(failure.message)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(theme.surface, in: .rect(cornerRadius: 18))
+                .padding(32)
+                .accessibilityIdentifier("live-problem")
+        }
     }
 }
 

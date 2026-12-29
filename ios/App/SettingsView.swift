@@ -44,7 +44,7 @@ struct SettingsView: View {
                 Section {
                     NavigationLink("Add a recorder") { setup(nil, title: "Add a recorder") }
                 } footer: {
-                    Text("Another Hikvision NVR, or a Reolink one anywhere.")
+                    Text("Another Hikvision NVR, a Reolink one anywhere, or the cameras on an EZVIZ account.")
                     if Shared.group == nil {
                         Text("Widgets can only open the app. Whatever installed it left out the storage they need for pictures.").padding(.top, 12)
                     }
@@ -59,10 +59,10 @@ struct SettingsView: View {
                 ToolbarItem(placement: .topBarLeading) { EditButton() }
                 ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
             }
-            .confirmationDialog("Remove the NVR’s details, login and saved pictures from this phone?",
+            .confirmationDialog("Remove \(isEzviz(removing) ? "EZVIZ’s" : "the NVR’s") details, login and saved pictures from this phone?",
                                 isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } },
                                 titleVisibility: .visible, presenting: removing) { site in
-                Button("Remove NVR", role: .destructive) {
+                Button(isEzviz(site) ? "Remove EZVIZ" : "Remove NVR", role: .destructive) {
                     if store.sites.count == 1 { dismiss() }
                     store.forget(site)
                 }
@@ -76,7 +76,8 @@ struct SettingsView: View {
 
     /// One recorder's cameras and login.
     private func recorder(_ site: Site) -> some View {
-        Section {
+        let isAccount = isEzviz(site)
+        return Section {
             if store.sites.count > 1 {
                 LabeledContent("Name") {
                     TextField("Name", text: Binding { site.name } set: { store.rename(site, to: $0) }).multilineTextAlignment(.trailing)
@@ -87,9 +88,12 @@ struct SettingsView: View {
             }
             .onMove { store.move(in: site, from: $0, to: $1) }
             .onDelete { store.remove(in: site, at: $0) }
-            NavigationLink("Change login or find cameras again") { setup(site, title: "NVR login") }
+            NavigationLink("Change login or find cameras again") { setup(site, title: isAccount ? "EZVIZ login" : "NVR login") }
+            if isAccount {
+                NavigationLink("Verification codes") { EzvizCodes(site: site).environment(\.theme, theme) }
+            }
             if let details = site.connectionDetails { CopyDetails(details: details) }
-            Button("Remove NVR from this phone", role: .destructive) { removing = site }
+            Button(isAccount ? "Remove EZVIZ from this phone" : "Remove NVR from this phone", role: .destructive) { removing = site }
         } header: {
             Text(store.sites.count > 1 ? site.name : "Cameras")
         } footer: {
@@ -97,6 +101,8 @@ struct SettingsView: View {
         }
         .listRowBackground(theme.surface)
     }
+
+    private func isEzviz(_ site: Site?) -> Bool { if case .ezviz? = site?.login { true } else { false } }
 
     private func setup(_ site: Site?, title: String) -> some View {
         SetupView(store: store, site: site) { dismiss() }

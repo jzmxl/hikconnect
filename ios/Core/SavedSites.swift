@@ -1,6 +1,7 @@
 import Foundation
 
-/// A recorder as it's kept between launches, all but its password.
+/// A recorder as it's kept between launches, all but its password. An EZVIZ
+/// account counts as one.
 struct SavedSite: Codable, Equatable {
     var id: Int
     var name: String
@@ -12,6 +13,8 @@ struct SavedSite: Codable, Equatable {
     var loginRejected = false
     /// A Reolink recorder that needs a connection for each camera.
     var isApart: Bool?
+    /// What an EZVIZ account has.
+    var ezviz: [EzvizCamera]?
 
     /// Before there could be several, there was one, kept differently.
     private struct Only: Decodable {
