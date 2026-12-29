@@ -30,6 +30,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 )
@@ -219,7 +220,8 @@ type span struct{ from, to time.Time }
 var (
 	footage  *stream
 	trackURL = regexp.MustCompile(`/Streaming/tracks/(\d+)/?\?starttime=(\w+)&endtime=(\w+)`)
-	started  = clock()
+	// Recordings are counted from here, which each test moves to when it begins.
+	startedAt atomic.Int64
 	// Like a busy real NVR: slow to list and find footage, with room for only two
 	// playbacks at once. Guarded by mu.
 	slow      bool
@@ -234,13 +236,15 @@ func isSlow() bool {
 
 func clock() time.Time { return time.Now().UTC().Add(2 * time.Hour).Truncate(time.Second) }
 
+func started() time.Time { return time.Unix(startedAt.Load(), 0).UTC() }
+
 func recorded(t time.Time) bool {
-	ago := started.Sub(t)
+	ago := started().Sub(t)
 	return t.Before(clock()) && ago < 72*time.Hour && !(ago <= 3*time.Hour && ago > 2*time.Hour)
 }
 
 func clips(from, to time.Time) (found []span) {
-	for t := started.Add(-72 * time.Hour); t.Before(clock()); t = t.Add(clip) {
+	for t := started().Add(-72 * time.Hour); t.Before(clock()); t = t.Add(clip) {
 		end := t.Add(clip)
 		if now := clock(); end.After(now) {
 			end = now
@@ -565,6 +569,7 @@ func main() {
 	locked := flag.String("frigate-locked", "127.0.0.1:5051", "")
 	relay := flag.String("ezviz", "127.0.0.1:8666", "")
 	flag.Parse()
+	startedAt.Store(clock().Unix())
 	streams := map[string]*stream{
 		"101": load("wide.h264"), "102": load("small.h264"),
 		"201": load("tall.h264"), "202": load("small.h265"),
@@ -660,6 +665,7 @@ func main() {
 		mu.Lock()
 		wrong = 0
 		mu.Unlock()
+		startedAt.Store(clock().Unix())
 	})
 	serveEzviz(*relay, streams)
 	go func() { log.Fatal(http.ListenAndServe(*web, nil)) }()

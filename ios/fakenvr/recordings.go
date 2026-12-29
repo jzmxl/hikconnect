@@ -50,7 +50,7 @@ func readTime(xml string) time.Time {
 }
 
 func files(from, to time.Time) (found []span) {
-	for t := started.Add(-72 * time.Hour); t.Before(clock()); t = t.Add(fileLength) {
+	for t := started().Add(-72 * time.Hour); t.Before(clock()); t = t.Add(fileLength) {
 		end := t.Add(fileLength)
 		if now := clock(); end.After(now) {
 			end = now
@@ -69,7 +69,7 @@ func fileID(channel int, isSmall bool, f span) string {
 
 // Something happens in the first of every three files.
 func event(f span) (what string, during span, ok bool) {
-	n := int(f.from.Sub(started)/fileLength) + 72*12
+	n := int(f.from.Sub(started())/fileLength) + 72*12
 	if n%3 != 0 {
 		return "sched", f, false
 	}
@@ -181,7 +181,7 @@ func (s *reolinkSession) recordings(command uint32, channel, kind byte, number u
 			answer(400, "")
 			return
 		}
-		for _, f := range files(started.Add(-100*time.Hour), clock()) {
+		for _, f := range files(started().Add(-100*time.Hour), clock()) {
 			if fileID(camera, isSmall, f) == tag(xml, "Id") {
 				speed, at := 30.0, f.from
 				if s.seekTo.After(f.from) {

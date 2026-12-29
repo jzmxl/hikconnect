@@ -60,7 +60,6 @@ import SwiftUI
             }
             cameras = found
             guard unknown.contains(where: { codes[$0.serial] == nil }) else { return await end(finish) }
-            cameras = found.filter { !$0.isLocked || codes[$0.serial] == nil } + found.filter { $0.isLocked && codes[$0.serial] != nil }
             step = .cameras
             message = "These cameras’ video is encrypted. The code is on each camera’s label, usually 6 capital letters. Leave one empty to add it later."
         } catch {

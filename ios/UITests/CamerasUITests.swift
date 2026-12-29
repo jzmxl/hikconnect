@@ -1040,7 +1040,10 @@ final class CamerasUITests: XCTestCase {
             codes.tap()
             let field = app.textFields["code-Garage"]
             XCTAssert(field.waitForExistence(timeout: 5))
-            type(code, into: field)
+            // Its text is at the right, and deleting begins where it's tapped.
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12) + code)
+            XCTAssertEqual(field.value as? String, code)
             shot("ei codes \(code)")
             app.buttons["Save"].tap()
             let done = app.buttons["Done"]
