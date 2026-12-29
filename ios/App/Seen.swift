@@ -64,12 +64,19 @@ struct SeenBadge: View {
     }
 }
 
-/// Everyone who came lately, latest first, to play from.
-struct SeenStrip: View {
+/// Everyone who came lately, latest first, to play from. Drawn again only when
+/// there's someone new, not with each picture.
+struct SeenStrip: View, Equatable {
     let playback: Playback
     let frigate: Frigate
+    /// Which one is being played back.
+    let playing: String?
     let onPick: (Date) -> Void
     @Environment(\.theme) private var theme
+
+    nonisolated static func == (a: SeenStrip, b: SeenStrip) -> Bool {
+        a.playback === b.playback && a.frigate === b.frigate && a.playing == b.playing
+    }
 
     var body: some View {
         let all = Array(playback.motion.filter { $0.seen != nil }.suffix(80).reversed())
@@ -89,7 +96,7 @@ struct SeenStrip: View {
     }
 
     private func item(_ motion: Motion, _ seen: Sighting) -> some View {
-        let isPlaying = playback.isActive && (motion.span.start - 4...motion.span.end + 4).contains(playback.position)
+        let isPlaying = seen.id == playing
         let time = TimeText.brief(motion.span.start, now: playback.now)
         return Button { onPick(motion.span.start - 3) } label: {
             VStack(spacing: 5) {

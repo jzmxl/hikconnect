@@ -323,6 +323,7 @@ final class CamerasUITests: XCTestCase {
         func choose(_ name: String) {
             speed.tap()
             XCTAssert(app.buttons[name].waitForExistence(timeout: 3), name)
+            sleep(1) // while it opens
             if name == "4×" { shot("za speeds") }
             app.buttons[name].tap()
             sleep(3)

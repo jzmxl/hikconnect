@@ -455,6 +455,47 @@ private struct RecordButton: View {
     }
 }
 
+/// How fast it plays, and whether it stops for anything but motion. It's apart
+/// from the other controls because they're drawn again with each picture, and an
+/// open menu that's drawn again can't be tapped.
+private struct SpeedMenu: View, Equatable {
+    let playback: Playback
+    let hasEvents: Bool
+    let onMove: () -> Void
+    @Environment(\.theme) private var theme
+
+    nonisolated static func == (a: SpeedMenu, b: SpeedMenu) -> Bool { a.playback === b.playback && a.hasEvents == b.hasEvents }
+
+    var body: some View {
+        Menu {
+            Picker("Speed", selection: Binding { playback.speed } set: { new in
+                onMove() // it's another connection, so a recording can't go on
+                playback.set(speed: new)
+            }) {
+                ForEach(Playback.speeds, id: \.self) { Text(Self.name(ofSpeed: $0)).tag($0) }
+            }
+            .pickerStyle(.inline)
+            Toggle(hasEvents ? "Skip to events" : "Skip to motion", systemImage: "forward.end", isOn: Binding { playback.skipsQuiet } set: { playback.skipsQuiet = $0 })
+                .disabled(playback.motion.isEmpty)
+        } label: {
+            HStack(spacing: 3) {
+                if playback.skipsQuiet { Image(systemName: "forward.end.fill").imageScale(.small) }
+                Text(Self.name(ofSpeed: playback.speed)).monospacedDigit()
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(playback.speed == 1 && !playback.skipsQuiet ? .white : theme.accent)
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(.white.opacity(0.14), in: .capsule)
+            .frame(minHeight: 44)
+        }
+        .accessibilityLabel("Speed")
+        .accessibilityValue(Self.name(ofSpeed: playback.speed) + (!playback.skipsQuiet ? "" : hasEvents ? ", skipping to events" : ", skipping to motion"))
+    }
+
+    private static func name(ofSpeed speed: Double) -> String { speed == 0.5 ? "½×" : "\(Int(speed))×" }
+}
+
 /// Photo, playback and record buttons over the timeline, with the day and a way
 /// back to live.
 private struct ControlBar: View {
@@ -475,9 +516,16 @@ private struct ControlBar: View {
     /// Frigate says what happened, where a recorder only knows that something moved.
     private var hasEvents: Bool { frigate != nil }
 
+    /// Which of them is being played back.
+    private var playing: String? {
+        guard playback.isActive else { return nil }
+        let at = playback.position
+        return playback.motion.last { $0.seen != nil && ($0.span.start - 4...$0.span.end + 4).contains(at) }?.seen?.id
+    }
+
     var body: some View {
         VStack(spacing: 2) {
-            if let frigate, height != .compact { SeenStrip(playback: playback, frigate: frigate, onPick: go) }
+            if let frigate, height != .compact { SeenStrip(playback: playback, frigate: frigate, playing: playing, onPick: go).equatable() }
             if height == .compact {
                 HStack(spacing: playback.isActive ? 12 : 28) {
                     day.frame(maxWidth: .infinity, alignment: .leading)
@@ -570,7 +618,7 @@ private struct ControlBar: View {
     @ViewBuilder private var liveButton: some View {
         if playback.isActive {
             HStack(spacing: 14) {
-                pace
+                SpeedMenu(playback: playback, hasEvents: hasEvents, onMove: onMove).equatable()
                 Button("Go live", action: onLive).font(.subheadline.weight(.semibold)).foregroundStyle(theme.accent).frame(minHeight: 44)
             }
             .fixedSize()
@@ -578,36 +626,6 @@ private struct ControlBar: View {
             Text("Drag to look back").font(.subheadline).foregroundStyle(Color.quiet)
         }
     }
-
-    /// How fast it plays, and whether it stops for anything but motion.
-    private var pace: some View {
-        Menu {
-            Picker("Speed", selection: Binding { playback.speed } set: { new in
-                onMove() // it's another connection, so a recording can't go on
-                playback.set(speed: new)
-            }) {
-                ForEach(Playback.speeds, id: \.self) { Text(Self.name(ofSpeed: $0)).tag($0) }
-            }
-            .pickerStyle(.inline)
-            Toggle(hasEvents ? "Skip to events" : "Skip to motion", systemImage: "forward.end", isOn: Binding { playback.skipsQuiet } set: { playback.skipsQuiet = $0 })
-                .disabled(playback.motion.isEmpty)
-        } label: {
-            HStack(spacing: 3) {
-                if playback.skipsQuiet { Image(systemName: "forward.end.fill").imageScale(.small) }
-                Text(Self.name(ofSpeed: playback.speed)).monospacedDigit()
-            }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(playback.speed == 1 && !playback.skipsQuiet ? .white : theme.accent)
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .background(.white.opacity(0.14), in: .capsule)
-            .frame(minHeight: 44)
-        }
-        .accessibilityLabel("Speed")
-        .accessibilityValue(Self.name(ofSpeed: playback.speed) + (!playback.skipsQuiet ? "" : hasEvents ? ", skipping to events" : ", skipping to motion"))
-    }
-
-    private static func name(ofSpeed speed: Double) -> String { speed == 0.5 ? "½×" : "\(Int(speed))×" }
 
     private func drag(_ time: Date) {
         onMove()
