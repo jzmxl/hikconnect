@@ -252,7 +252,8 @@ final class ReolinkFootage: FootageSource, @unchecked Sendable {
         // It's all there is if the recorder won't say, or leaves out the rules.
         let files = await files(channel, day, .full) ?? []
         var rough: [Motion] = [], looks = 0
-        for file in files where file.end >= since {
+        // One that goes on past midnight belongs to the day before.
+        for file in files where file.start >= day && file.end >= since {
             let span = Footage(start: file.start, end: file.end)
             var kinds = Set(file.reasons.compactMap(Motion.Kind.init))
             if isPossible {

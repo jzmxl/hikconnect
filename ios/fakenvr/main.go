@@ -661,11 +661,12 @@ func main() {
 		spoken = heardVoice{}
 		talkMu.Unlock()
 	})
-	http.HandleFunc("/test/unlock", func(http.ResponseWriter, *http.Request) {
+	http.HandleFunc("/test/unlock", func(_ http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		wrong = 0
 		mu.Unlock()
-		startedAt.Store(clock().Unix())
+		ago, _ := strconv.Atoi(r.URL.Query().Get("ago")) // in seconds, to begin at another time of day
+		startedAt.Store(clock().Unix() - int64(ago))
 	})
 	serveEzviz(*relay, streams)
 	go func() { log.Fatal(http.ListenAndServe(*web, nil)) }()
