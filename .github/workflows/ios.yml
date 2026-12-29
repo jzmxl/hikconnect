@@ -61,7 +61,7 @@ jobs:
 
   app:
     runs-on: macos-26
-    timeout-minutes: 70
+    timeout-minutes: 85
     defaults:
       run: { working-directory: ios }
     steps:
@@ -108,7 +108,7 @@ jobs:
         run: |
           mkdir -p shots
           xcrun xcresulttool export attachments --path result.xcresult --output-path shots || true
-          xcrun simctl spawn "$DEVICE" log show --last 70m --style compact --info \
+          xcrun simctl spawn "$DEVICE" log show --last 85m --style compact --info \
             --predicate 'subsystem == "app.cameras.viewer"' > shots/timings.txt || true
           cat shots/timings.txt
           cat faces.txt || true

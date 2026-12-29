@@ -102,6 +102,9 @@ extension Array where Element == Motion {
     /// The first to begin after a time, and not just there already.
     func next(after time: Date) -> Motion? { first { $0.span.start > time + 8 } }
 
+    /// Whether nothing is going on, nor about to be.
+    func isQuiet(at time: Date) -> Bool { !contains { ($0.span.start - 5...$0.span.end + 4).contains(time) } }
+
     /// The one before a time, or the start of the one that's playing if it's
     /// been on for a while.
     func previous(before time: Date) -> Motion? { last { $0.span.start < time - 8 } }
@@ -193,20 +196,69 @@ private struct XMLValues {
 struct Pacer {
     /// Seconds of footage so far.
     private(set) var elapsed: TimeInterval = 0
+    /// How many times faster than it happened.
+    var speed = 1.0
+    /// How much footage each second of the timestamps stands for.
+    private(set) var stretch = 1.0
     private var last: UInt32?
-    private var began: TimeInterval = 0
+    private var lastDue: TimeInterval = 0
 
     /// `now` and the result are on the same clock.
     mutating func due(_ timestamp: UInt32, now: TimeInterval) -> TimeInterval {
         if let last {
-            let step = TimeInterval(Int32(bitPattern: timestamp &- last)) / 90000
-            // The timestamps jump where one recorded clip ends and the next begins.
-            elapsed += (0...2).contains(step) ? step : 0.04
+            let step = Self.step(from: last, to: timestamp) * stretch
+            elapsed += step
+            lastDue = max(now, lastDue + step / speed) // running late: carry on from here
         } else {
-            began = now
+            lastDue = now
         }
         last = timestamp
-        if began + elapsed < now { began = now - elapsed } // running late: carry on from here
-        return began + elapsed
+        return lastDue
     }
+
+    /// The timestamps turn out to have been squeezed together, all along.
+    mutating func stretch(by factor: Double) {
+        stretch = factor
+        elapsed *= factor
+    }
+
+    /// The timestamps jump where one recorded clip ends and the next begins.
+    static func step(from last: UInt32, to next: UInt32) -> TimeInterval {
+        let step = TimeInterval(Int32(bitPattern: next &- last)) / 90000
+        return (0...2).contains(step) ? step : 0.04
+    }
+}
+
+/// Works out what the timestamps mean when a recorder was asked to go faster.
+/// Some keep them as they were recorded. Others write them as if it had all
+/// happened that fast, so each second of them is several of footage.
+struct SpeedGauge {
+    let speed: Double
+    /// Seconds between this camera's pictures at the usual speed, if known.
+    let usual: TimeInterval?
+    private var steps: [TimeInterval] = []
+    private var last: UInt32?
+    private var began: TimeInterval = 0
+
+    init(speed: Double, usual: TimeInterval?) { (self.speed, self.usual) = (speed, usual) }
+
+    /// Takes a picture's timestamp and when it arrived. Returns how much footage
+    /// each second stands for, once that's clear.
+    mutating func add(_ timestamp: UInt32, now: TimeInterval) -> Double? {
+        defer { last = timestamp }
+        guard let last else {
+            began = now
+            return nil
+        }
+        steps.append(Pacer.step(from: last, to: timestamp))
+        if steps.count >= 12, let usual, let middle = Self.middle(steps) {
+            if abs(middle / usual - 1) < 0.2 { return 1 }
+            if abs(middle * speed / usual - 1) < 0.2 { return speed }
+        }
+        // Perhaps only the whole pictures come. Then go by how fast they do.
+        guard now - began >= 2 else { return nil }
+        return steps.reduce(0, +) / (now - began) < speed.squareRoot() ? speed : 1
+    }
+
+    static func middle(_ steps: [TimeInterval]) -> TimeInterval? { steps.isEmpty ? nil : steps.sorted()[steps.count / 2] }
 }

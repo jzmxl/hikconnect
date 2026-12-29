@@ -87,6 +87,17 @@ enum Stills {
         return context.createCGImage(image, from: image.extent).map { UIImage(cgImage: $0) }
     }
 
+    /// Only a picture's colours, very small and blurred.
+    static func light(from picture: CVPixelBuffer) -> UIImage? {
+        let image = CIImage(cvPixelBuffer: picture)
+        guard !image.extent.isEmpty else { return nil }
+        let area = CGRect(x: 0, y: 0, width: 32, height: 18)
+        let small = image.transformed(by: CGAffineTransform(scaleX: area.width / image.extent.width, y: area.height / image.extent.height))
+            .clampedToExtent().applyingGaussianBlur(sigma: 3)
+            .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.5])
+        return context.createCGImage(small, from: area).map { UIImage(cgImage: $0) }
+    }
+
     static func save(_ image: UIImage, _ id: Int) {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? image.jpegData(compressionQuality: 0.8)?.write(to: file(id), options: .atomic)

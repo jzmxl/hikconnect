@@ -42,13 +42,16 @@ struct RTSPClient {
     private var videoChannel: UInt8 = 0
     private var assembler: FrameAssembler?
     private let wantsSound: Bool
+    /// How many times faster than it happened to ask for a recording.
+    private var speed: Double
     private var sound: SDPSound?
     private var soundChannel: UInt8?
     private(set) var keepAliveInterval: TimeInterval = 25
 
     /// `url` must not contain the login.
-    init(url: String, user: String, password: String, wantsSound: Bool = false) {
+    init(url: String, user: String, password: String, wantsSound: Bool = false, speed: Double = 1) {
         self.wantsSound = wantsSound
+        self.speed = speed
         self.url = url
         self.user = user
         self.password = password
@@ -103,6 +106,11 @@ struct RTSPClient {
             return [.send(encode(request))]
         }
         if request.method == "OPTIONS" || request.method == "TEARDOWN" { return [] }
+        // Better at its own speed than not at all.
+        if request.method == "PLAY", response.status != 200, speed != 1 {
+            speed = 1
+            return [play()]
+        }
         guard response.status == 200 else {
             switch response.status {
             case 403: throw RTSPError.badLogin
@@ -144,7 +152,9 @@ struct RTSPClient {
     }
 
     private mutating func play() -> Event {
-        .send(encode(Request(method: "PLAY", uri: base, headers: [("Range", "npt=0.000-")])))
+        var headers = [("Range", "npt=0.000-")]
+        if speed != 1 { headers.append(("Scale", String(format: "%.3f", speed))) }
+        return .send(encode(Request(method: "PLAY", uri: base, headers: headers)))
     }
 
     private func channel(in response: RTSPResponse) -> UInt8? {

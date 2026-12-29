@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var removing: Site?
     @AppStorage("theme") private var themeID = ""
+    @AppStorage("look") private var look = Look.simple
     @AppStorage("matchesIcon") private var matchesIcon = false
 
     private var theme: Theme { .named(themeID) }
@@ -13,6 +14,8 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("Look") { LookPicker(chosen: $look, theme: theme) }
+                    .listRowBackground(theme.surface)
                 Section("Theme") {
                     ThemePicker(chosen: $themeID)
                     Toggle("Match the app icon", isOn: $matchesIcon).tint(theme.switchTint)

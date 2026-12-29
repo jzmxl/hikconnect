@@ -5,10 +5,30 @@ import UIKit
 /// A camera chosen outside the app, waiting for its screen to open.
 @MainActor @Observable final class Wanted {
     static let shared = Wanted()
-    var camera: Int?
+    private(set) var visit: Visit?
+
+    struct Visit: Equatable {
+        let camera: Int
+        /// To play from, by the phone's clock. Live if there's none.
+        var moment: Date?
+        /// Each is a new one, even to the same camera.
+        fileprivate let id = UUID()
+    }
+
+    func show(_ camera: Int, at moment: Date? = nil) { visit = Visit(camera: camera, moment: moment) }
+
+    /// The visit, if it's to this camera. It's over once taken.
+    func take(_ camera: Int) -> Visit? {
+        guard let visit, visit.camera == camera else { return nil }
+        self.visit = nil
+        return visit
+    }
+
+    func forget() { visit = nil }
 
     func open(_ url: URL) {
-        if url.host() == "camera" { camera = Int(url.lastPathComponent) }
+        guard let link = CameraLink(url), let found = link.find(in: SharedCameras.read().entities, id: \.id, name: \.name) else { return }
+        show(found.id, at: link.moment)
     }
 
     /// Shown when the app's icon is held down.
@@ -17,7 +37,9 @@ import UIKit
                                   icon: UIApplicationShortcutIcon(systemImageName: "video"), userInfo: ["id": id as NSNumber])
     }
 
-    func open(_ item: UIApplicationShortcutItem) { camera = (item.userInfo?["id"] as? NSNumber)?.intValue }
+    func open(_ item: UIApplicationShortcutItem) {
+        if let id = (item.userInfo?["id"] as? NSNumber)?.intValue { show(id) }
+    }
 }
 
 struct OpenCamera: OpenIntent {
@@ -27,7 +49,7 @@ struct OpenCamera: OpenIntent {
     @Parameter(title: "Camera") var target: CameraEntity
 
     @MainActor func perform() async throws -> some IntentResult {
-        Wanted.shared.camera = target.id
+        Wanted.shared.show(target.id)
         return .result()
     }
 }

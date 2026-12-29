@@ -5,6 +5,7 @@ import SwiftUI
     @State private var store = Store()
     @State private var lock = Lock()
     @AppStorage("theme") private var themeID = ""
+    @AppStorage("look") private var look = Look.simple
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
@@ -22,6 +23,7 @@ import SwiftUI
             .foregroundStyle(.white)
             .tint(Theme.named(themeID).accent)
             .environment(\.theme, .named(themeID))
+            .environment(\.look, look)
             .onOpenURL { Wanted.shared.open($0) }
         }
         .onChange(of: phase, initial: true) {

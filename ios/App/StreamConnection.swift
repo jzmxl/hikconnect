@@ -26,12 +26,12 @@ final class StreamConnection: VideoFeed, ReplayFeed, @unchecked Sendable {
         didSet { if isReading, !oldValue, connection.state == .ready { receive() } }
     }
 
-    init(login: NVRLogin, url: String, withSound: Bool = false, queue: DispatchQueue,
+    init(login: NVRLogin, url: String, withSound: Bool = false, speed: Double = 1, queue: DispatchQueue,
          onEvent: @escaping (RTSPClient.Event) -> Void, onEnd: @escaping (StreamFailure) -> Void) {
         self.queue = queue
         self.onEvent = onEvent
         self.onEnd = onEnd
-        client = RTSPClient(url: url, user: login.user, password: login.password, wantsSound: withSound)
+        client = RTSPClient(url: url, user: login.user, password: login.password, wantsSound: withSound, speed: speed)
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         connection = NWConnection(host: NWEndpoint.Host(login.address.host),

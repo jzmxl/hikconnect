@@ -353,8 +353,8 @@ final class ReolinkTests: XCTestCase {
         var failure: StreamFailure? { lock.withLock { _failure } }
         var isFinished: Bool { lock.withLock { _isFinished } }
 
-        init(_ footage: FootageSource, _ span: Footage, _ quality: Quality, channel: Int = 0) {
-            feed = footage.replay(channel: channel, span: span, quality: quality, queue: DispatchQueue(label: "player"), onEvent: { [weak self] event in
+        init(_ footage: FootageSource, _ span: Footage, _ quality: Quality, channel: Int = 0, speed: Double = 1) {
+            feed = footage.replay(channel: channel, span: span, quality: quality, speed: speed, queue: DispatchQueue(label: "player"), onEvent: { [weak self] event in
                 self?.lock.withLock {
                     if case .frame(let frame) = event {
                         self?._frames.append(frame)
@@ -451,6 +451,36 @@ final class ReolinkTests: XCTestCase {
         XCTAssertEqual(next.times.first.map { $0.timeIntervalSince(from - 3000) } ?? 99, 0, accuracy: 3.1, hub.trace)
         next.feed?.stop()
         XCTAssertFalse(hub.trace.contains("already"), hub.trace)
+        hub.close()
+    }
+
+    /// The last second of a file has no whole picture in it.
+    func testBeginsAtTheVeryEndOfAFile() async throws {
+        let (hub, footage) = try footage(1)
+        let base = await footage.footage(channel: 0, day: recorderNow - 86400)?.first?.start ?? recorderNow
+        let from = base + 7200 - 1
+        let player = Player(footage, Footage(start: from, end: from + 3600), .full)
+        try await until { player.frames.count > 0 || player.failure != nil }
+        XCTAssertLessThan(player.firstAt ?? 99, 4, hub.trace)
+        XCTAssertEqual(player.times.first?.timeIntervalSince(from) ?? 99, 0, accuracy: 3)
+        player.feed?.stop()
+        hub.close()
+    }
+
+    func testPlaysRecordingsFaster() async throws {
+        let (hub, footage) = try footage(1)
+        // Not across the end of a file, which takes a moment
+        let from = (await footage.footage(channel: 0, day: recorderNow - 86400)?.first?.start ?? recorderNow) + 7260
+        for (speed, least) in [(1.0, 30), (4.0, 120)] {
+            let player = Player(footage, Footage(start: from, end: from + 3600), .small, speed: speed)
+            try await until { player.frames.count > 0 || player.failure != nil }
+            let count = player.frames.count
+            try await Task.sleep(nanoseconds: 2_000_000_000)
+            let came = player.frames.count - count
+            XCTAssertGreaterThan(came, least * 2 * 8 / 10, "\(speed)")
+            if speed == 1 { XCTAssertLessThan(came, 100) }
+            player.feed?.stop()
+        }
         hub.close()
     }
 

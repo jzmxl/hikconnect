@@ -234,6 +234,58 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(pacer.due(9000, now: 12), 12.04, accuracy: 0.001)
         XCTAssertEqual(pacer.due(900_000_000, now: 12), 12.08, accuracy: 0.001) // a new clip
         XCTAssertEqual(pacer.elapsed, 0.16, accuracy: 0.001)
+        pacer.speed = 2
+        XCTAssertEqual(pacer.due(900_003_600, now: 12), 12.1, accuracy: 0.001)
+        XCTAssertEqual(pacer.elapsed, 0.2, accuracy: 0.001)
+        pacer.stretch(by: 2)
+        XCTAssertEqual(pacer.due(900_005_400, now: 12), 12.12, accuracy: 0.001)
+        XCTAssertEqual(pacer.elapsed, 0.44, accuracy: 0.001)
+    }
+
+    /// Asked for four times as fast, recorders write the timestamps differently.
+    func testWorkingOutWhatTimestampsMean() {
+        /// How much a second stands for, and after how many pictures that was known.
+        func gauge(usual: Double?, step: Double, every: Double) -> (Double, Int)? {
+            var gauge = SpeedGauge(speed: 4, usual: usual)
+            for i in 0..<400 {
+                if let found = gauge.add(UInt32(Double(i) * step * 90000), now: 5 + Double(i) * every) { return (found, i) }
+            }
+            return nil
+        }
+        XCTAssert(gauge(usual: 0.04, step: 0.04, every: 0.01) ?? (0, 0) == (1, 12)) // as recorded
+        XCTAssert(gauge(usual: 0.04, step: 0.01, every: 0.01) ?? (0, 0) == (4, 12)) // squeezed
+        XCTAssert(gauge(usual: 0.04, step: 0.04, every: 0.04) ?? (0, 0) == (1, 12)) // took no notice
+        // Only whole pictures, two seconds of footage apart
+        XCTAssertEqual(gauge(usual: 0.04, step: 1.9, every: 0.5)?.0, 1)
+        XCTAssertEqual(gauge(usual: 0.04, step: 0.5, every: 0.5)?.0, 4)
+        XCTAssertEqual(gauge(usual: nil, step: 0.01, every: 0.01)?.0, 4)
+        XCTAssertEqual(gauge(usual: nil, step: 0.04, every: 0.01)?.0, 1)
+    }
+
+    func testSkippingWhatIsQuiet() {
+        let noon = time("2026-12-28T12:00:00Z")
+        let motion = [Motion(span: Footage(start: noon, end: noon + 20)), Motion(span: Footage(start: noon + 600, end: noon + 610))]
+        XCTAssertTrue(motion.isQuiet(at: noon - 60))
+        XCTAssertFalse(motion.isQuiet(at: noon - 3)) // about to begin
+        XCTAssertFalse(motion.isQuiet(at: noon + 22))
+        XCTAssertTrue(motion.isQuiet(at: noon + 30))
+        XCTAssertEqual(motion.next(after: noon + 30)?.span.start, noon + 600)
+        XCTAssertNil(motion.next(after: noon + 620))
+    }
+
+    func testLinks() throws {
+        func link(_ text: String) -> CameraLink? { URL(string: text).flatMap(CameraLink.init) }
+        let cameras = [(1, "Drive"), (1001, "Front door"), (2, "1001")]
+        func found(_ text: String) -> Int? { link(text)?.find(in: cameras, id: \.0, name: \.1)?.0 }
+        XCTAssertEqual(found("cameras-viewer://camera/1"), 1)
+        XCTAssertEqual(found("cameras-viewer://camera/1001"), 1001)
+        XCTAssertEqual(found("cameras-viewer://camera/front%20DOOR"), 1001)
+        XCTAssertNil(found("cameras-viewer://camera/9"))
+        XCTAssertNil(link("cameras-viewer://camera"))
+        XCTAssertNil(link("cameras-viewer://settings/1"))
+        XCTAssertNil(link("cameras-viewer://camera/1")?.moment)
+        XCTAssertEqual(link("cameras-viewer://camera/1?at=1735470000.5")?.moment, Date(timeIntervalSince1970: 1735470000.5))
+        XCTAssertNil(try XCTUnwrap(link("cameras-viewer://camera/1?at=now")).moment)
     }
 }
 

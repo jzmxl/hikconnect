@@ -5,7 +5,10 @@ import SwiftUI
 /// camera's true shape, and small streams often don't.
 final class VideoView: UIView, PictureView {
     override static var layerClass: AnyClass { AVSampleBufferDisplayLayer.self }
-    private var display: AVSampleBufferDisplayLayer { layer as! AVSampleBufferDisplayLayer }
+    var display: AVSampleBufferDisplayLayer { layer as! AVSampleBufferDisplayLayer }
+
+    /// The camera's true shape, where nothing around the view gives it that.
+    var aspect: Double?
 
     weak var source: PictureSource? {
         didSet {
@@ -24,6 +27,12 @@ final class VideoView: UIView, PictureView {
     @available(*, unavailable) required init?(coder _: NSCoder) { fatalError() }
 
     func show(_ picture: CVPixelBuffer) {
+        if let aspect {
+            let size = CGSize(width: CVPixelBufferGetWidth(picture), height: CVPixelBufferGetHeight(picture))
+            CVBufferSetAttachment(picture, kCVImageBufferPixelAspectRatioKey, [
+                kCVImageBufferPixelAspectRatioHorizontalSpacingKey: Int(aspect * size.height), kCVImageBufferPixelAspectRatioVerticalSpacingKey: Int(size.width),
+            ] as CFDictionary, .shouldPropagate)
+        }
         var format: CMVideoFormatDescription?
         CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: picture, formatDescriptionOut: &format)
         guard let format else { return }

@@ -140,31 +140,37 @@ struct HoldToMove: UIViewRepresentable {
 struct Wall: Layout {
     let columns: Int
     let gap: Double
+    /// The first is as wide as the wall. So is the last, if it's left on its own.
+    var hasLead = false
 
-    private func width(_ all: Double) -> Double { (all - gap * Double(columns - 1)) / Double(columns) }
+    /// Which ones go in each row.
+    static func rows(of count: Int, columns: Int, hasLead: Bool) -> [Range<Int>] {
+        let lead = hasLead && count > 0 && columns > 1 ? 1 : 0
+        return (lead == 1 ? [0..<1] : []) + stride(from: lead, to: count, by: columns).map { $0..<min($0 + columns, count) }
+    }
 
-    private func heights(_ subviews: Subviews, width: Double) -> [Double] {
-        stride(from: 0, to: subviews.count, by: columns).map { start in
-            subviews[start..<min(start + columns, subviews.count)]
-                .map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }.max() ?? 0
+    private func rows(_ subviews: Subviews, all: Double) -> [(range: Range<Int>, width: Double, height: Double)] {
+        Self.rows(of: subviews.count, columns: columns, hasLead: hasLead).map { range in
+            let across = hasLead && range.count == 1 ? 1 : columns
+            let width = (all - gap * Double(across - 1)) / Double(across)
+            return (range, width, range.map { subviews[$0].sizeThatFits(ProposedViewSize(width: width, height: nil)).height }.max() ?? 0)
         }
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
         let all = proposal.replacingUnspecifiedDimensions(by: CGSize(width: 320, height: 0)).width
-        let heights = heights(subviews, width: width(all))
-        return CGSize(width: all, height: heights.reduce(0, +) + gap * Double(max(0, heights.count - 1)))
+        let rows = rows(subviews, all: all)
+        return CGSize(width: all, height: rows.map(\.height).reduce(0, +) + gap * Double(max(0, rows.count - 1)))
     }
 
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
-        let width = width(bounds.width)
         var y = bounds.minY
-        for (row, height) in heights(subviews, width: width).enumerated() {
-            for i in row * columns..<min((row + 1) * columns, subviews.count) {
-                subviews[i].place(at: CGPoint(x: bounds.minX + Double(i % columns) * (width + gap), y: y),
-                                  proposal: ProposedViewSize(width: width, height: nil))
+        for row in rows(subviews, all: bounds.width) {
+            for (column, i) in row.range.enumerated() {
+                subviews[i].place(at: CGPoint(x: bounds.minX + Double(column) * (row.width + gap), y: y),
+                                  proposal: ProposedViewSize(width: row.width, height: nil))
             }
-            y += height + gap
+            y += row.height + gap
         }
     }
 }

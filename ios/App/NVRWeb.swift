@@ -91,9 +91,9 @@ final class HikvisionFootage: FootageSource {
         await web.footage(channel: channel, from: day, to: day + 86400, motionOnly: true)?.map { Motion(span: $0) }
     }
 
-    func replay(channel: Int, span: Footage, quality _: Quality, queue: DispatchQueue,
+    func replay(channel: Int, span: Footage, quality _: Quality, speed: Double, queue: DispatchQueue,
                 onEvent: @escaping (ReplayEvent) -> Void, onEnd: @escaping (StreamFailure) -> Void) -> ReplayFeed {
-        StreamConnection(login: login, url: login.address.playbackURL(channel: channel, from: span.start, to: span.end), queue: queue, onEvent: { event in
+        StreamConnection(login: login, url: login.address.playbackURL(channel: channel, from: span.start, to: span.end), speed: speed, queue: queue, onEvent: { event in
             switch event {
             case .playing: onEvent(.playing)
             case .frame(let frame): onEvent(.frame(frame))

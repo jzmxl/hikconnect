@@ -28,11 +28,20 @@ import UIKit
         var feed: ReplayFeed?
         /// With when it was taken, and how long getting this far took, step by step.
         var onPicture: (CVPixelBuffer, Date, String) -> Void = { _, _, _ in }
+        /// How long there is between this camera's pictures.
+        var onUsual: (TimeInterval) -> Void = { _ in }
         /// Everything there was has been shown.
         var onFinish: () -> Void = {}
         private let tape: Tape
         private let decoder = Decoder()
         private var pacer = Pacer()
+        /// Set while it isn't clear what the timestamps of faster playing mean.
+        private var gauge: SpeedGauge?
+        /// The time between pictures, from a few of them.
+        private var spacing: [TimeInterval] = []
+        private var lastTime: UInt32?
+        /// How many times faster than it happened the recorder was asked to send.
+        let sent: Double
         /// Where the footage's own clock was last read, and how much had played.
         private var mark: (time: Date, elapsed: TimeInterval)
         private var frames: [Frame] = []
@@ -45,9 +54,29 @@ import UIKit
         private let openedAt = CACurrentMediaTime()
         private var steps = ""
 
-        init(start: Date, end: Date, quality: Quality, tape: Tape, isHeld: Bool) {
-            (self.start, self.end, self.quality, self.tape, self.isHeld) = (start, end, quality, tape, isHeld)
+        init(start: Date, end: Date, quality: Quality, tape: Tape, isHeld: Bool, speed: Double, sent: Double, usual: TimeInterval?) {
+            (self.start, self.end, self.quality, self.tape, self.isHeld, self.sent) = (start, end, quality, tape, isHeld, sent)
             mark = (start, 0)
+            pacer.speed = speed
+            if sent > 1 { gauge = SpeedGauge(speed: sent, usual: usual) }
+        }
+
+        func set(speed: Double) { queue.async { self.pacer.speed = speed } }
+
+        /// Notes how often pictures come, or what the timestamps of these mean.
+        private func measure(_ frame: Frame) {
+            if let stretch = gauge?.add(frame.time, now: CACurrentMediaTime()) {
+                gauge = nil
+                if stretch != 1 {
+                    log.notice("playback: timestamps are squeezed by \(stretch)")
+                    pacer.stretch(by: stretch)
+                    mark.elapsed *= stretch
+                }
+            }
+            guard sent == 1, spacing.count < 25 else { return }
+            if let lastTime { spacing.append(Pacer.step(from: lastTime, to: frame.time)) }
+            lastTime = frame.time
+            if spacing.count == 25, let usual = SpeedGauge.middle(spacing) { onUsual(usual) }
         }
 
         func handle(_ event: ReplayEvent) {
@@ -80,6 +109,7 @@ import UIKit
         }
 
         private func add(_ frame: Frame) {
+            measure(frame)
             frames.append(frame)
             size += frame.data.count
             // It may come faster than real time. Leave the rest with the NVR.
@@ -128,15 +158,30 @@ import UIKit
     @ObservationIgnored var onFailure: (StreamFailure) -> Void = { _ in }
     /// Playback has reached the present.
     @ObservationIgnored var onCaughtUp: () -> Void = {}
+    /// The recorder doesn't send as fast as was chosen, but only this fast.
+    @ObservationIgnored var onHeldBack: (Double) -> Void = { _ in }
+
+    static let speeds = [0.5, 1, 2, 4]
+    /// How many times faster than it happened.
+    private(set) var speed = 1.0
+    /// Goes straight from one motion to the next.
+    var skipsQuiet = false
 
     var isActive: Bool { state != .off }
 
     private let source: FootageSource
     private let times: PlaybackTimes
+    @ObservationIgnored private var usual: TimeInterval?
+    /// The motion last skipped to. It isn't left until it has been shown.
+    @ObservationIgnored private var skippedTo: Date?
+    /// Where and when playing at this speed began, until it has been checked.
+    @ObservationIgnored private var lap: (place: Date, began: Date)?
+    @ObservationIgnored private var isChecked = false
     /// The connection can't keep up with full quality.
     @ObservationIgnored private var isSlow = false
     private var clockOffset = TimeInterval(TimeZone.current.secondsFromGMT())
     private var known: Set<Date> = [] // days whose footage has been listed
+    @ObservationIgnored private var looked: Set<Date> = [] // and whose motion has
     @ObservationIgnored private var listing: [Date: Task<Void, Never>] = [:] // an NVR that refuses isn't asked again
     /// Where playing began before knowing whether there's footage there.
     @ObservationIgnored private var unsure: Date?
@@ -202,6 +247,7 @@ import UIKit
             while state == .loading || isScrubbing { try? await Task.sleep(for: .seconds(0.5)) }
             guard let moved = await source.motion(channel: channel, day: day)?.joined(),
                   moved.map(\.span).length < found.length * 0.95 else { return }
+            looked.insert(day)
             // Asking again gives the same again, or more.
             motion = (motion.filter { !(day..<day + 86400).contains($0.span.start) } + moved).sorted { $0.span.start < $1.span.start }
         }
@@ -256,21 +302,51 @@ import UIKit
         }
     }
 
+    /// How much faster than it happened to ask the recorder for. Playing it slowly
+    /// only takes leaving it waiting.
+    private var sent: Double { isScrubbing ? 1 : max(1, speed) }
+
+    func set(speed new: Double) {
+        guard new != speed else { return }
+        speed = new
+        (lap, isChecked) = (nil, false)
+        guard let attempt, !isScrubbing else { return }
+        if attempt.sent == sent, attempt.quality == quality { attempt.set(speed: new) } else { open(position) }
+    }
+
+    /// Takes over how the camera before was being looked through.
+    func follow(_ other: Playback) { (speed, skipsQuiet) = (other.speed, other.skipsQuiet) }
+
+    func settleDown() { (speed, skipsQuiet) = (1, false) }
+
+    /// Plays from a moment by the phone's clock.
+    func play(at moment: Date) {
+        begin()
+        close()
+        (state, position) = (.loading, moment + clockOffset)
+        Task {
+            if let offset = await source.clockOffset() { clockOffset = offset }
+            guard isActive, attempt == nil, !isScrubbing else { return }
+            play(from: moment + clockOffset)
+        }
+    }
+
     /// Plays from a time.
     func play(from time: Date) {
         let target = min(time, now)
         let wasScrubbing = isScrubbing
         log.notice("channel \(self.channel) playback: play from \(NVRTime.short(target), privacy: .public)")
         isScrubbing = false
-        retries = 0
+        (retries, skippedTo) = (0, nil)
         begin()
         // Where the timeline stopped is usually open already. Opening it again
         // would take as long again. A point on the timeline is 15 seconds.
-        if wasScrubbing, let attempt, attempt.quality == quality, abs(attempt.start.timeIntervalSince(target)) <= 15 {
+        if wasScrubbing, let attempt, attempt.quality == quality, attempt.sent == sent, abs(attempt.start.timeIntervalSince(target)) <= 15 {
             next = nil
             position = attempt.start
             lastPictureAt = .now
             state = attemptHasPicture ? .playing : .loading
+            attempt.set(speed: speed)
             attempt.letGo()
             Task { await list(dayOf: target + 86400) }
             return
@@ -314,7 +390,8 @@ import UIKit
     }
 
     /// Looking for a place is quicker in small pictures.
-    private var quality: Quality { source.hasSmall && (isScrubbing || isSlow) ? .small : .full }
+    /// So is playing it very fast.
+    private var quality: Quality { source.hasSmall && (isScrubbing || isSlow || speed > 2) ? .small : .full }
 
     private func fail(_ failure: StreamFailure) {
         state = failure == .noSuchStream ? .nothing : .failed(failure)
@@ -369,10 +446,12 @@ import UIKit
         if !isScrubbing { position = stretch.start }
         state = .loading
         attemptHasPicture = false
+        lap = nil
         lastPictureAt = .now
         lastOpenedAt = .now
         log.notice("channel \(self.channel) playback: opening \(NVRTime.short(stretch.start), privacy: .public)\(self.isScrubbing ? " to look" : "", privacy: .public)")
-        let attempt = Attempt(start: stretch.start, end: stretch.end, quality: quality, tape: tape, isHeld: isScrubbing)
+        let attempt = Attempt(start: stretch.start, end: stretch.end, quality: quality, tape: tape, isHeld: isScrubbing,
+                              speed: isScrubbing ? 1 : speed, sent: sent, usual: usual)
         self.attempt = attempt
         let onMain = { [weak self, weak attempt] (action: @escaping @MainActor (Playback) -> Void) in
             DispatchQueue.main.async {
@@ -381,13 +460,14 @@ import UIKit
             }
         }
         attempt.onPicture = { picture, taken, steps in onMain { $0.arrived(picture, from: taken, after: steps) } }
+        attempt.onUsual = { usual in onMain { $0.usual = usual } }
         attempt.onFinish = {
             onMain {
                 if !$0.isScrubbing, let attempt = $0.attempt { $0.finished(attempt) } else if !$0.attemptHasPicture { $0.ended(.noSuchStream) }
             }
         }
         let feed = source.replay(
-            channel: channel, span: stretch, quality: attempt.quality, queue: attempt.queue,
+            channel: channel, span: stretch, quality: attempt.quality, speed: attempt.sent, queue: attempt.queue,
             onEvent: { [weak attempt] in attempt?.handle($0) },
             onEnd: { failure in onMain { $0.ended(failure) } })
         attempt.queue.async {
@@ -414,7 +494,32 @@ import UIKit
             return
         }
         retries = 0
-        if abs(time.timeIntervalSince(position)) >= 0.25 { position = time }
+        if abs(time.timeIntervalSince(position)) >= 0.25 * max(1, speed) { position = time }
+        checkSpeed()
+        skipQuiet()
+    }
+
+    /// Says so once if it's going much slower than chosen.
+    private func checkSpeed() {
+        guard speed > 1, !isChecked else { return }
+        guard let lap else { return self.lap = (position, .now) }
+        let took = Date.now.timeIntervalSince(lap.began)
+        guard took > 6 else { return }
+        isChecked = true
+        let real = position.timeIntervalSince(lap.place) / took
+        log.notice("channel \(self.channel) playback: \(real) times as fast, for \(self.speed)")
+        times.add("camera \(channel): \(String(format: "%.1f", real)) times as fast, asked for \(Int(speed))")
+        if real > 0, real < speed * 0.75 { onHeldBack(real) }
+    }
+
+    private func skipQuiet() {
+        guard skipsQuiet, !motion.isEmpty, motion.isQuiet(at: position), skippedTo.map({ position > $0 }) ?? true else { return }
+        if let next = motion.next(after: position)?.span.start {
+            play(from: next - 3)
+            skippedTo = next
+        } else if looked.contains(NVRTime.startOfDay(now)) {
+            onCaughtUp()
+        }
     }
 
     private func check() {

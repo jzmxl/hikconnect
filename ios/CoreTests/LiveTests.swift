@@ -10,9 +10,10 @@ final class LiveTests: XCTestCase {
         var frames: [Frame] = []
         var sounds: [Sound] = []
         var error: RTSPError?
+        var took = 0.0
     }
 
-    private func watch(_ path: String, password: String = "p@ss/w#rd:1", frames wanted: Int = 60) throws -> Outcome {
+    private func watch(_ path: String, password: String = "p@ss/w#rd:1", frames wanted: Int = 60, speed: Double = 1) throws -> Outcome {
         guard let target = ProcessInfo.processInfo.environment["RTSP_TEST"] else { throw XCTSkip("RTSP_TEST isn't set") }
         let parts = target.split(separator: ":")
         let fd = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
@@ -29,10 +30,10 @@ final class LiveTests: XCTestCase {
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
 
         func send(_ data: Data) { _ = data.withUnsafeBytes { write(fd, $0.baseAddress, data.count) } }
-        var client = RTSPClient(url: "rtsp://\(target)\(path)", user: "admin", password: password, wantsSound: true)
+        var client = RTSPClient(url: "rtsp://\(target)\(path)", user: "admin", password: password, wantsSound: true, speed: speed)
         var outcome = Outcome()
         send(client.start())
-        var buffer = [UInt8](repeating: 0, count: 65536)
+        var buffer = [UInt8](repeating: 0, count: 65536), began = Date.now
         while outcome.frames.count < wanted {
             let n = read(fd, &buffer, buffer.count)
             guard n > 0 else { break }
@@ -42,7 +43,10 @@ final class LiveTests: XCTestCase {
                     case .send(let data): send(data)
                     case .found(let format): outcome.format = format
                     case .playing: send(client.keepAlive())
-                    case .frame(let frame): outcome.frames.append(frame)
+                    case .frame(let frame):
+                        if outcome.frames.isEmpty { began = Date.now }
+                        outcome.took = Date.now.timeIntervalSince(began)
+                        outcome.frames.append(frame)
                     case .sound(let sound): outcome.sounds.append(sound)
                     }
                 }
@@ -69,6 +73,19 @@ final class LiveTests: XCTestCase {
         for frame in o.frames.prefix(100) { _ = pacer.due(frame.time, now: 0) }
         XCTAssertEqual(pacer.elapsed, 99 * 0.04, accuracy: 0.01)
         XCTAssertEqual(try watch(path(hoursAgo: 2.5)).error, .noSuchStream)
+    }
+
+    /// Whatever a recorder makes of being asked to go faster, it plays.
+    func testPlaysFaster() throws {
+        // How long 100 pictures take, and how far apart their timestamps are
+        for (track, took, apart) in [(1, 1.0, 0.01), (2, 1.0, 0.04), (3, 0.0, 0.04), (4, 4.0, 0.04)] {
+            let start = Date.now + 7200 - 3600
+            let o = try watch("/Streaming/tracks/\(track)01/?starttime=\(NVRTime.short(start))&endtime=\(NVRTime.short(start + 60))", frames: 100, speed: 4)
+            XCTAssertNil(o.error)
+            guard o.frames.count >= 100 else { return XCTFail("\(track): only \(o.frames.count)") }
+            XCTAssertEqual(o.took, took, accuracy: 0.5, "\(track)")
+            XCTAssertEqual(Pacer.step(from: o.frames[50].time, to: o.frames[51].time), apart, accuracy: 0.001, "\(track)")
+        }
     }
 
     func testPlaysH264AndH265() throws {

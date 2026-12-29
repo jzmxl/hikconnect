@@ -3,8 +3,8 @@
 A fast, dark iPhone app for watching a Hikvision NVR live. It talks straight to the NVR, not
 through Hikvision's servers. Reolink NVRs in other houses can sit underneath.
 
-It shows live video and plays back what the NVRs recorded. Keep Hik-Connect and the Reolink app for
-motion alerts.
+It shows live video and plays back what the NVRs recorded. It sends no alerts itself, but
+[Home Assistant can](#alerts), and tapping one opens the camera here.
 
 ## Get the IPA
 
@@ -67,8 +67,44 @@ minute. Swiping to another camera shows the same moment there.
 **Motion** lists everything that moved in a day. Reolink NVRs also say whether it was a person,
 vehicle or animal, and you can show only those.
 
+The **1×** button beside **Go live** plays at half, twice or four times the speed. Some NVRs won't send
+recordings any faster, and then the app says how fast it's really going. **Skip to motion**, in the same
+menu, goes from one motion straight to the next, so a day takes minutes.
+
 Reolink recordings play in full quality, and in small pictures while you drag the timeline or if the
 connection is too slow.
+
+## Keep watching
+
+The button with a small picture in it, in full screen, floats the camera over your other apps. Drag it
+about, pinch it larger, or tap its corner to come back. It turns grey if the picture stops being live.
+
+## Alerts
+
+If Home Assistant can tell that someone's there, say through Frigate or a camera's own person sensor,
+it can alert the phone and open the right camera at the right moment:
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.front_door_person
+    to: "on"
+actions:
+  - action: notify.mobile_app_my_iphone
+    data:
+      title: Someone's at the front door
+      message: "{{ now().strftime('%H:%M') }}"
+      data:
+        entity_id: camera.front_door # its picture
+        url: "cameras-viewer://camera/1?at={{ (as_timestamp(now()) - 5) | int }}"
+        actions:
+          - action: URI
+            title: Watch live
+            uri: cameras-viewer://camera/1
+```
+
+The number is the camera's channel on the first NVR you added. Its name in the app works too, with
+`%20` for each space. Leave out `?at=` to open it live.
 
 ## Widgets and shortcuts
 
@@ -92,6 +128,9 @@ starts a moment before you press the button. Changing camera, moving the timelin
 saves a recording. If you don't allow Photos, they go to the Files app, under **Cameras**.
 
 ## Make it yours
+
+There are two looks in Settings. **Simple** is pictures edge to edge and nothing else. **Glow** has rounded
+pictures, a larger first camera, glass controls, and a background lit by what the cameras see.
 
 Settings has six dark themes: Black, Moonlight, Dusk, Street light, Harbour and Night vision. The
 app icon can match.

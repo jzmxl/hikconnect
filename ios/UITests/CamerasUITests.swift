@@ -219,6 +219,184 @@ final class CamerasUITests: XCTestCase {
         app.buttons["Back to all cameras"].tap()
     }
 
+    /// The other look, then back to the first.
+    func testLooks() {
+        signIn()
+        waitFor(app.staticTexts["headline"], label: "All 4 live")
+        app.buttons["Settings"].tap()
+        XCTAssert(app.buttons["Glow"].waitForExistence(timeout: 5))
+        XCTAssert(app.buttons["Simple"].isSelected)
+        app.buttons["Glow"].tap()
+        sleep(1)
+        shot("xa looks")
+        app.buttons["Done"].tap()
+        sleep(3)
+        shot("xb glow, large")
+        app.buttons["Smaller pictures"].tap()
+        XCTAssert(app.buttons["Larger pictures"].waitForExistence(timeout: 3))
+        sleep(2)
+        shot("xc glow, small")
+        // The first and last are as wide as the wall, with the others between
+        XCTAssertEqual(order([1, 2, 3, 4]), [1, 2, 3, 4])
+        XCTAssertGreaterThan(camera(1).frame.width, camera(2).frame.width * 1.8)
+        XCTAssertEqual(camera(2).frame.minY, camera(3).frame.minY, accuracy: 1)
+        XCTAssertEqual(camera(4).frame.width, camera(1).frame.width, accuracy: 1)
+        hold(camera(3), dragTo: middle(camera(1)))
+        XCTAssertEqual(order([1, 2, 3, 4]), [3, 1, 2, 4])
+        hold(camera(3), dragTo: middle(camera(2)))
+        XCTAssertEqual(order([1, 2, 3, 4]), [1, 2, 3, 4])
+
+        openFirstCamera()
+        sleep(3)
+        shot("xd glow, one camera")
+        XCTAssert(isColourful(colours()))
+        dragBack(300)
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 5))
+        sleep(3)
+        shot("xe glow, playing back")
+        XCTAssert(isGrey(colours()), "not the recording: \(colours())")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(3)
+        shot("xf glow, sideways")
+        XCUIDevice.shared.orientation = .portrait
+        app.buttons["Go live"].tap()
+        app.buttons["Back to all cameras"].tap()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(3)
+        shot("xg glow, wall sideways")
+        XCUIDevice.shared.orientation = .portrait
+        app.buttons["Larger pictures"].tap()
+
+        app.buttons["Settings"].tap()
+        for theme in ["Dusk", "Black"] {
+            app.buttons[theme].tap()
+            app.buttons["Done"].tap()
+            sleep(2)
+            shot("xh glow, \(theme)")
+            app.buttons["Settings"].tap()
+        }
+        app.buttons["Simple"].tap()
+        app.buttons["Done"].tap()
+        waitFor(app.staticTexts["headline"], label: "All 4 live")
+    }
+
+    /// What alerts from elsewhere open.
+    func testLinks() {
+        signIn()
+        let time = app.staticTexts["recorded-time"]
+        app.open(URL(string: "cameras-viewer://camera/garden?at=\(Date.now.timeIntervalSince1970 - 1200)")!)
+        waitFor(app.staticTexts["viewer-name"], label: "Garden")
+        XCTAssert(time.waitForExistence(timeout: 5))
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 5))
+        sleep(3)
+        shot("ya from an alert")
+        XCTAssert(isGrey(colours()), "not the recording: \(colours())")
+        XCTAssertEqual(playedAgo(), 1200, accuracy: 15)
+        // Another, while that's on the screen, then the same camera live
+        app.open(URL(string: "cameras-viewer://camera/1?at=\(Date.now.timeIntervalSince1970 - 600)")!)
+        waitFor(app.staticTexts["viewer-name"], label: "Drive")
+        sleep(3)
+        XCTAssert(time.exists)
+        XCTAssertEqual(playedAgo(), 600, accuracy: 15)
+        app.open(URL(string: "cameras-viewer://camera/1?at=\(Date.now.timeIntervalSince1970 - 1200)")!)
+        sleep(4)
+        XCTAssertEqual(playedAgo(), 1200, accuracy: 15)
+        app.open(URL(string: "cameras-viewer://camera/1")!)
+        XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
+        XCTAssertFalse(time.exists)
+        app.buttons["Back to all cameras"].tap()
+        // From nothing
+        app.terminate()
+        app.open(URL(string: "cameras-viewer://camera/2?at=\(Date.now.timeIntervalSince1970 - 1200)")!)
+        waitFor(app.staticTexts["viewer-name"], label: "Garden", 20)
+        XCTAssert(time.waitForExistence(timeout: 10))
+        app.buttons["Back to all cameras"].tap()
+    }
+
+    /// The recorder decides how to go faster, so each camera's does it differently.
+    func testSpeed() {
+        signIn()
+        openFirstCamera()
+        dragBack(300)
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 5))
+        let speed = app.buttons["Speed"]
+        func choose(_ name: String) {
+            speed.tap()
+            XCTAssert(app.buttons[name].waitForExistence(timeout: 3), name)
+            if name == "4×" { shot("za speeds") }
+            app.buttons[name].tap()
+            sleep(3)
+            XCTAssert(app.buttons["Pause"].exists)
+        }
+        /// How much footage passes each second.
+        func pace() -> Double {
+            let (from, began) = (shownTime(), Date.now)
+            sleep(6)
+            let to = shownTime()
+            return Double(to - from) / Date.now.timeIntervalSince(began)
+        }
+        choose("4×")
+        XCTAssertEqual(speed.value as? String, "4×")
+        XCTAssertEqual(pace(), 4, accuracy: 0.8)
+        shot("zb four times as fast")
+        XCTAssert(isGrey(colours()), "not the recording: \(colours())")
+        choose("½×")
+        XCTAssertEqual(pace(), 0.5, accuracy: 0.35)
+        choose("2×")
+        XCTAssertEqual(pace(), 2, accuracy: 0.6)
+        // It goes on like that on the next camera
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)))
+        waitFor(app.staticTexts["viewer-name"], label: "Garden")
+        sleep(3)
+        XCTAssertEqual(speed.value as? String, "2×")
+        XCTAssertEqual(pace(), 2, accuracy: 0.6)
+        choose("1×")
+        XCTAssertEqual(pace(), 1, accuracy: 0.4)
+
+        // Motion is 10 minutes into each hour's footage
+        let before = shownTime()
+        choose("Skip to motion")
+        sleep(3)
+        XCTAssertEqual(speed.value as? String, "1×, skipping to motion")
+        shot("zc skipping")
+        XCTAssertGreaterThan(shownTime() - before, 300)
+        app.buttons["Go live"].tap()
+        XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
+        app.buttons["Back to all cameras"].tap()
+
+        // This one takes no notice of being asked to hurry
+        camera(4).tap()
+        XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
+        dragBack(300)
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 5))
+        choose("4×")
+        XCTAssert(app.staticTexts["The NVR isn’t sending this any faster than about 1×."].waitForExistence(timeout: 10))
+        shot("zd held back")
+        app.buttons["Back to all cameras"].tap()
+    }
+
+    /// Not every simulated iPhone can float a picture.
+    func testWatchingInAFloatingPicture() {
+        signIn()
+        openFirstCamera()
+        let float = app.buttons["Floating picture"]
+        guard float.waitForExistence(timeout: 3) else { return shot("wz no floating picture here") }
+        float.tap()
+        sleep(4)
+        shot("wx floating")
+        XCUIDevice.shared.press(.home)
+        sleep(6)
+        shot("wy floating over the home screen")
+        app.activate()
+        XCTAssert(float.waitForExistence(timeout: 5))
+        float.tap() // away again
+        sleep(2)
+        shot("wz floated")
+        app.buttons["Back to all cameras"].tap()
+        waitFor(app.staticTexts["headline"], label: "All 4 live")
+    }
+
     func testShowingOneAfterAnother() {
         signIn()
         waitFor(app.staticTexts["headline"], label: "All 4 live")

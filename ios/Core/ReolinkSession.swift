@@ -120,7 +120,7 @@ struct ReolinkSession {
         return (id, [.send(message(command, channel: channel ?? manner.channel, number: id, header: header, body: body))])
     }
 
-    mutating func play(_ recording: Recording, channel: Int, quality: Quality) -> (Int, [Event]) {
+    mutating func play(_ recording: Recording, channel: Int, quality: Quality, speed: Double = 1) -> (Int, [Event]) {
         let type = quality == .full ? "mainStream" : "subStream", support = quality == .full ? 0 : 1
         let uid = uid(channel)
         switch recording {
@@ -128,7 +128,7 @@ struct ReolinkSession {
             lastHandle = lastHandle >= 240 ? 101 : lastHandle + 1
             let id = Self.handles + Int(lastHandle)
             recorded[id] = Recorded(stop: (7, manner.channel, "", ReolinkFile.list("<channelId>\(channel)</channelId>\n<name>\(file.stopName(channel: channel))</name>\n<streamType>\(type)</streamType>")))
-            let body = ReolinkFile.list("<channelId>\(channel)</channelId>\n<Id>\(Tags.escaped(file.id))</Id>\(uid)\n<supportSub>\(support)</supportSub>\n<playSpeed>1</playSpeed>\n<streamType>\(type)</streamType>")
+            let body = ReolinkFile.list("<channelId>\(channel)</channelId>\n<Id>\(Tags.escaped(file.id))</Id>\(uid)\n<supportSub>\(support)</supportSub>\n<playSpeed>\(Int(speed))</playSpeed>\n<streamType>\(type)</streamType>")
             return (id, [.send(message(5, channel: lastHandle, body: body))])
         case .span(let span):
             let id = number(), to = UInt8(clamping: channel + 1), header = about(UInt8(clamping: channel))

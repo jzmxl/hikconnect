@@ -188,7 +188,8 @@ func (s *reolinkSession) recordings(command uint32, channel, kind byte, number u
 					at = s.seekTo
 				}
 				if !s.seekTo.IsZero() {
-					speed = 1.3
+					faster, _ := strconv.Atoi(tag(xml, "playSpeed"))
+					speed = 1.3 * float64(max(1, faster))
 				}
 				name := fmt.Sprintf("%02d%s", camera+1, f.from.Format("20060102150405"))
 				s.looking = &looking{int(channel), name, make(chan struct{})}

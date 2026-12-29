@@ -90,6 +90,8 @@ protocol FootageSource: AnyObject, Sendable {
     /// What was recorded in a day, or nil if the recorder won't say.
     func footage(channel: Int, day: Date) async -> [Footage]?
     func motion(channel: Int, day: Date) async -> [Motion]?
-    func replay(channel: Int, span: Footage, quality: Quality, queue: DispatchQueue,
+    /// `speed` is how many times faster than it happened it's wanted, at least 1.
+    /// Not every recorder can.
+    func replay(channel: Int, span: Footage, quality: Quality, speed: Double, queue: DispatchQueue,
                 onEvent: @escaping (ReplayEvent) -> Void, onEnd: @escaping (StreamFailure) -> Void) -> ReplayFeed
 }

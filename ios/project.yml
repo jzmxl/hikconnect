@@ -50,6 +50,8 @@ targets:
         # NVRs offer their web interface without encryption.
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
+        # The floating picture goes on over other apps.
+        UIBackgroundModes: [audio]
         ITSAppUsesNonExemptEncryption: false
     entitlements: &entitlements
       path: Cameras.entitlements

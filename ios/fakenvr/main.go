@@ -27,6 +27,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -229,10 +230,14 @@ func search(w http.ResponseWriter, r *http.Request) {
 	to, _ := time.Parse(long, string(m[3]))
 	found, status := clips(from, to), "OK"
 	if strings.Contains(string(body), "recordType.meta.std-cgi.com/motion<") {
-		for i := range found {
-			found[i].from = found[i].from.Add(10 * time.Minute)
-			found[i].to = found[i].from.Add(2 * time.Minute)
+		var moved []span
+		for _, c := range found {
+			from := c.from.Add(10 * time.Minute)
+			if to := from.Add(2 * time.Minute); to.Before(clock()) {
+				moved = append(moved, span{from, to})
+			}
 		}
+		found = moved
 	}
 	if len(found) == 0 {
 		status = "NO MATCHES"
@@ -266,6 +271,7 @@ func serve(conn net.Conn, streams map[string]*stream) {
 	}()
 	first, hears := true, false
 	var playing *span
+	var track byte
 	gone := make(chan struct{})
 	defer close(gone)
 	for {
@@ -313,7 +319,7 @@ func serve(conn net.Conn, streams map[string]*stream) {
 			from, err1 := time.Parse(compact, m[2])
 			to, err2 := time.Parse(compact, m[3])
 			if err1 == nil && err2 == nil && streams[m[1]] != nil && strings.HasSuffix(m[1], "01") && from.Before(to) && recorded(from) {
-				playing = &span{from, to}
+				playing, track = &span{from, to}, m[1][0]
 			}
 		}
 		if strings.Contains(uri, "/Streaming/tracks/") {
@@ -348,15 +354,37 @@ func serve(conn net.Conn, streams map[string]*stream) {
 					}()
 					time.Sleep(1200 * time.Millisecond)
 				}
-				reply("200 OK", []string{"Session: 99"}, "")
+				// How recorders take being asked to go faster isn't known, so each
+				// camera does something else: 1 squeezes the timestamps, 2 leaves
+				// them, 3 refuses, and 4 takes no notice and sends no faster.
+				scale, squeeze, pace := 1.0, 1.0, time.Duration(0)
+				if wanted, err := strconv.ParseFloat(header.Get("Scale"), 64); err == nil {
+					pace = 40 * time.Millisecond
+					switch track {
+					case '1':
+						scale, squeeze = wanted, wanted
+					case '2':
+						scale = wanted
+					case '3':
+						reply("451 Parameter Not Understood", nil, "")
+						continue
+					}
+				}
+				answer := []string{"Session: 99"}
+				if scale != 1 {
+					answer = append(answer, fmt.Sprintf("Scale: %.3f", scale))
+				}
+				reply("200 OK", answer, "")
 				mu.Lock()
 				played = playing.from.Format(compact)
 				mu.Unlock()
 				go func(count int) {
 					all := make(chan [][]byte)
-					go footage.send(conn, &out, all)
+					go footage.sendStamped(conn, &out, all, uint32(3600/squeeze))
 					defer close(all)
+					began := time.Now()
 					for i := range count {
+						time.Sleep(time.Until(began.Add(time.Duration(float64(i) * float64(pace) / scale))))
 						select {
 						case all <- footage.frames[i%len(footage.frames)]:
 						case <-gone:
@@ -433,6 +461,10 @@ func (s *stream) sdp(base string, channel byte) string {
 }
 
 func (s *stream) send(conn io.Writer, out *sync.Mutex, frames <-chan [][]byte) {
+	s.sendStamped(conn, out, frames, 3600)
+}
+
+func (s *stream) sendStamped(conn io.Writer, out *sync.Mutex, frames <-chan [][]byte, step uint32) {
 	seq, clock := uint16(65500), uint32(4294900000) // both soon wrap round
 	packet := func(marker bool, body ...[]byte) {
 		payload := []byte{}
@@ -481,7 +513,7 @@ func (s *stream) send(conn io.Writer, out *sync.Mutex, frames <-chan [][]byte) {
 				body = body[n:]
 			}
 		}
-		clock += 3600
+		clock += step
 	}
 }
 

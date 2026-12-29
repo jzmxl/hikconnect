@@ -21,6 +21,7 @@ struct ViewerView: View {
     /// The recorder whose live pictures are off while looking back.
     @State private var quiet: Site?
     @Environment(\.theme) private var theme
+    @Environment(\.look) private var look
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.scenePhase) private var phase
 
@@ -30,6 +31,7 @@ struct ViewerView: View {
     var body: some View {
         ZStack {
             theme.background.ignoresSafeArea()
+            if look == .glow { Glow { shown }.opacity(0.5).ignoresSafeArea() }
             TabView(selection: $selection) {
                 ForEach(store.models) { model in
                     ZoomableCamera(model: model, full: full?.id == model.id ? full : nil,
@@ -62,7 +64,7 @@ struct ViewerView: View {
                     }
                     if let playback {
                         ControlBar(playback: playback, recorder: store.recorder, canCapture: canCapture,
-                                   onMove: moved, onLive: goLive, onPhoto: takePhoto, onRecord: record)
+                                   onMove: moved, onLive: goLive, onPhoto: takePhoto, onRecord: record, onFloat: float)
                     }
                 }
             }
@@ -72,6 +74,7 @@ struct ViewerView: View {
         .statusBarHidden(!showsBar)
         .persistentSystemOverlays(showsBar ? .automatic : .hidden)
         .onChange(of: selection, initial: true) { cameraChanged() }
+        .onChange(of: Wanted.shared.visit) { if let visit = Wanted.shared.take(selection) { go(to: visit) } }
         .onChange(of: playback?.isActive) { makeRoom() }
         .onChange(of: phase) {
             if phase == .background {
@@ -131,8 +134,7 @@ struct ViewerView: View {
         }
         .padding(.leading, 4)
         .padding(.trailing, isTour || (canListen && full?.hasSound == true) ? 6 : 16)
-        .padding(.bottom, 12)
-        .background(Shade(from: .top))
+        .modifier(Bar(edge: .top))
     }
 
     // MARK: Listening, and going from camera to camera
@@ -167,16 +169,25 @@ struct ViewerView: View {
     /// The next camera shows the same moment when looking back.
     private func cameraChanged() {
         store.recorder.stop()
-        let time = playback?.isActive == true ? playback?.position : nil
-        playback?.stop()
+        let visit = Wanted.shared.take(selection)
+        let old = playback
+        let time = old?.isActive == true && visit == nil ? old?.position : nil
+        old?.stop()
         full?.stop()
         full = nil
         playback = current.flatMap { site?.playback(for: $0) }
         playback?.onCaughtUp = goLive
+        playback?.onHeldBack = { real in
+            let real = real.formatted(.number.precision(.fractionLength(0...1)))
+            store.recorder.say("The NVR isn’t sending this any faster than about \(real)×.", symbol: "gauge.with.dots.needle.33percent")
+        }
         guard site?.loginRejected == false else { return }
         if let playback { Task { await playback.prepare() } }
-        if let time, let playback {
+        if let time, let old, let playback {
+            playback.follow(old)
             playback.play(from: time)
+        } else if let visit, visit.moment != nil {
+            go(to: visit)
         } else {
             sharpen()
         }
@@ -208,8 +219,25 @@ struct ViewerView: View {
         full = nil
     }
 
+    /// Where a link leads: the moment something happened, or live.
+    private func go(to visit: Wanted.Visit) {
+        guard let moment = visit.moment, moment < .now - 5, let playback else {
+            if playback?.isActive == true { goLive() }
+            return
+        }
+        moved()
+        playback.settleDown()
+        playback.play(at: moment)
+    }
+
+    private func float() {
+        guard let current else { return }
+        if store.floating.camera === current { store.floating.stop() } else { store.floating.start(current) }
+    }
+
     private func goLive() {
         store.recorder.stop()
+        playback?.settleDown()
         playback?.stop()
         sharpen()
     }
@@ -224,8 +252,11 @@ struct ViewerView: View {
         return playback.state == .playing && !playback.isScrubbing
     }
 
+    /// The picture on the screen.
+    private var shown: CVPixelBuffer? { playback?.isActive == true ? playback?.picture : live?.picture }
+
     private func takePhoto() {
-        guard let current, let picture = playback?.isActive == true ? playback?.picture : live?.picture else { return }
+        guard let current, let picture = shown else { return }
         store.recorder.takePhoto(picture, camera: current.camera.name, takenAt: takenAt)
     }
 
@@ -249,6 +280,29 @@ private struct Shade: View {
                                .init(color: theme.background.opacity(0), location: 1)],
                        startPoint: from == .top ? .top : .bottom, endPoint: from == .top ? .bottom : .top)
             .ignoresSafeArea()
+    }
+}
+
+/// What the controls at the top or bottom are on.
+private struct Bar: ViewModifier {
+    let edge: VerticalEdge
+    @Environment(\.look) private var look
+
+    func body(content: Content) -> some View {
+        if look == .glow {
+            let shape = RoundedRectangle(cornerRadius: edge == .top ? 26 : 30, style: .continuous)
+            content
+                .padding(.vertical, edge == .top ? 4 : 8)
+                .clipShape(shape)
+                .glass(shape)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+        } else {
+            content
+                .padding(.top, edge == .top ? 0 : 12)
+                .padding(.bottom, edge == .top ? 12 : 4)
+                .background(Shade(from: edge))
+        }
     }
 }
 
@@ -410,6 +464,7 @@ private struct ControlBar: View {
     let onLive: () -> Void
     let onPhoto: () -> Void
     let onRecord: () -> Void
+    let onFloat: () -> Void
     @State private var picksDay = false
     @State private var showsMotion = false
     @Environment(\.verticalSizeClass) private var height
@@ -441,9 +496,7 @@ private struct ControlBar: View {
             }
             .frame(height: 64)
         }
-        .padding(.top, 12)
-        .padding(.bottom, 4)
-        .background(Shade(from: .bottom))
+        .modifier(Bar(edge: .bottom))
         .sheet(isPresented: $picksDay) {
             DayPicker(day: playback.isActive ? playback.position : playback.now, now: playback.now) { day in
                 picksDay = false
@@ -474,6 +527,10 @@ private struct ControlBar: View {
             skip("forward.end.fill", "Next motion", isNext: true)
         } else {
             BarButton(symbol: "gobackward.30", label: "Replay the last 30 seconds") { go(to: playback.now - 30) }
+            if FloatingPicture.isPossible {
+                if height != .compact { Spacer() }
+                BarButton(symbol: "pip.enter", label: "Floating picture", action: onFloat).disabled(!canCapture)
+            }
         }
         if height != .compact { Spacer() }
         RecordButton(isRecording: recorder.isRecording, canCapture: canCapture, action: onRecord)
@@ -506,11 +563,45 @@ private struct ControlBar: View {
 
     @ViewBuilder private var liveButton: some View {
         if playback.isActive {
-            Button("Go live", action: onLive).font(.subheadline.weight(.semibold)).foregroundStyle(theme.accent).frame(minHeight: 44)
+            HStack(spacing: 14) {
+                pace
+                Button("Go live", action: onLive).font(.subheadline.weight(.semibold)).foregroundStyle(theme.accent).frame(minHeight: 44)
+            }
+            .fixedSize()
         } else {
             Text("Drag to look back").font(.subheadline).foregroundStyle(Color.quiet)
         }
     }
+
+    /// How fast it plays, and whether it stops for anything but motion.
+    private var pace: some View {
+        Menu {
+            Picker("Speed", selection: Binding { playback.speed } set: { new in
+                onMove() // it's another connection, so a recording can't go on
+                playback.set(speed: new)
+            }) {
+                ForEach(Playback.speeds, id: \.self) { Text(Self.name(ofSpeed: $0)).tag($0) }
+            }
+            .pickerStyle(.inline)
+            Toggle("Skip to motion", systemImage: "forward.end", isOn: Binding { playback.skipsQuiet } set: { playback.skipsQuiet = $0 })
+                .disabled(playback.motion.isEmpty)
+        } label: {
+            HStack(spacing: 3) {
+                if playback.skipsQuiet { Image(systemName: "forward.end.fill").imageScale(.small) }
+                Text(Self.name(ofSpeed: playback.speed)).monospacedDigit()
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(playback.speed == 1 && !playback.skipsQuiet ? .white : theme.accent)
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(.white.opacity(0.14), in: .capsule)
+            .frame(minHeight: 44)
+        }
+        .accessibilityLabel("Speed")
+        .accessibilityValue(Self.name(ofSpeed: playback.speed) + (playback.skipsQuiet ? ", skipping to motion" : ""))
+    }
+
+    private static func name(ofSpeed speed: Double) -> String { speed == 0.5 ? "½×" : "\(Int(speed))×" }
 
     private func drag(_ time: Date) {
         onMove()

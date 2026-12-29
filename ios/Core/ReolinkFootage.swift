@@ -235,13 +235,13 @@ final class ReolinkFootage: FootageSource, @unchecked Sendable {
 
     // MARK: Playing
 
-    func replay(channel: Int, span: Footage, quality: Quality, queue: DispatchQueue,
+    func replay(channel: Int, span: Footage, quality: Quality, speed: Double, queue: DispatchQueue,
                 onEvent: @escaping (ReplayEvent) -> Void, onEnd: @escaping (StreamFailure) -> Void) -> ReplayFeed {
-        ReolinkReplay(self, channel: channel, span: span, quality: quality, queue: queue, onEvent: onEvent, onEnd: onEnd)
+        ReolinkReplay(self, channel: channel, span: span, quality: quality, speed: speed, queue: queue, onEvent: onEvent, onEnd: onEnd)
     }
 
     /// Begins a recording once the one before has ended. Nil if it's no longer wanted.
-    fileprivate func open(_ recording: ReolinkSession.Recording, at time: Date, channel: Int, quality: Quality, isWanted: () -> Bool,
+    fileprivate func open(_ recording: ReolinkSession.Recording, at time: Date, channel: Int, quality: Quality, speed: Double, isWanted: () -> Bool,
                           onEvent: @escaping @Sendable (ReolinkHub.RecordingEvent) -> Void) async -> ReolinkHub.RecordingToken? {
         await gate.enter()
         defer { gate.leave() }
@@ -257,7 +257,7 @@ final class ReolinkFootage: FootageSource, @unchecked Sendable {
             }
         }
         guard isWanted() else { return nil }
-        return await hub.play(recording, channel: channel, quality: quality, onEvent: onEvent)
+        return await hub.play(recording, channel: channel, quality: quality, speed: speed, onEvent: onEvent)
     }
 }
 
@@ -270,7 +270,7 @@ final class ReolinkReplay: ReplayFeed, @unchecked Sendable {
     private enum Outcome { case stopped, waiting, over, nothing(StreamFailure), lost }
 
     private let footage: ReolinkFootage
-    private let channel: Int, span: Footage, quality: Quality
+    private let channel: Int, span: Footage, quality: Quality, speed: Double
     private let queue: DispatchQueue
     private let onEvent: (ReplayEvent) -> Void
     private var onEnd: ((StreamFailure) -> Void)? // the queue's
@@ -307,9 +307,9 @@ final class ReolinkReplay: ReplayFeed, @unchecked Sendable {
 
     private static var now: Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
 
-    init(_ footage: ReolinkFootage, channel: Int, span: Footage, quality: Quality, queue: DispatchQueue,
+    init(_ footage: ReolinkFootage, channel: Int, span: Footage, quality: Quality, speed: Double = 1, queue: DispatchQueue,
          onEvent: @escaping (ReplayEvent) -> Void, onEnd: @escaping (StreamFailure) -> Void) {
-        (self.footage, self.channel, self.span, self.quality, self.queue) = (footage, channel, span, quality, queue)
+        (self.footage, self.channel, self.span, self.quality, self.speed, self.queue) = (footage, channel, span, quality, speed, queue)
         (self.onEvent, self.onEnd) = (onEvent, onEnd)
         place = Place(from: span.start, bounds: span, reached: span.start)
     }
@@ -359,6 +359,8 @@ final class ReolinkReplay: ReplayFeed, @unchecked Sendable {
                 // Small recordings aren't always kept.
                 if file == nil, quality == .small, let other = await next(from, after: nil, .full) { (file, quality) = (other, .full) }
                 if file == nil { way = .spans }
+                // The last moments of a file may hold no whole picture to begin with.
+                if let old = file, old.end.timeIntervalSince(from) < 3, let new = await next(from, after: old, quality), new.start < old.end + 5 { file = new }
             }
             if way == .files, let file {
                 lock.withLock {
@@ -412,7 +414,7 @@ final class ReolinkReplay: ReplayFeed, @unchecked Sendable {
             return (place.from, self.turn)
         }
         defer { lock.withLock { self.turn += 1 } }
-        let token = await footage.open(recording, at: from, channel: channel, quality: quality, isWanted: { isWanted }) { [weak self] event in
+        let token = await footage.open(recording, at: from, channel: channel, quality: quality, speed: speed, isWanted: { isWanted }) { [weak self] event in
             switch event {
             case .frame(let frame): self?.add(frame, turn)
             case .over(let failure): self?.over(failure, turn)

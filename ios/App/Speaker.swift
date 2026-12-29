@@ -31,8 +31,7 @@ final class Player: @unchecked Sendable {
             self.output = on ? Output(onPlaying: self.onPlaying) : nil
             if !on {
                 self.onPlaying(false)
-                // Whatever else was playing can go on.
-                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+                SoundUse.shared.end(.speaker)
             }
         }
     }
@@ -41,6 +40,36 @@ final class Player: @unchecked Sendable {
 
     /// Forgets what's waiting to be heard, for when another camera is next.
     func clear() { queue.async { self.output?.clear() } }
+}
+
+/// The phone's sound, which a floating picture needs too, though it's silent.
+final class SoundUse: @unchecked Sendable {
+    enum User { case speaker, floating }
+
+    static let shared = SoundUse()
+    private let lock = NSLock()
+    private var users: Set<User> = []
+
+    func begin(_ user: User) throws {
+        try lock.withLock {
+            users.insert(user)
+            try choose()
+            try AVAudioSession.sharedInstance().setActive(true)
+        }
+    }
+
+    func end(_ user: User) {
+        lock.withLock {
+            guard users.remove(user) != nil else { return }
+            // Whatever else was playing can go on.
+            if users.isEmpty { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) } else { try? choose() }
+        }
+    }
+
+    /// Heard even when the phone is on silent, since it was asked for.
+    private func choose() throws {
+        try AVAudioSession.sharedInstance().setCategory(.playback, options: users.contains(.speaker) ? .duckOthers : .mixWithOthers)
+    }
 }
 
 private final class Output {
@@ -85,11 +114,7 @@ private final class Output {
     private func begin() {
         guard Date.now.timeIntervalSince(triedAt) > 1 else { return }
         triedAt = .now
-        do {
-            // Heard even when the phone is on silent, since it was asked for.
-            try AVAudioSession.sharedInstance().setCategory(.playback, options: .duckOthers)
-            try AVAudioSession.sharedInstance().setActive(true)
-        } catch { return log.error("sound: \(error)") }
+        do { try SoundUse.shared.begin(.speaker) } catch { return log.error("sound: \(error)") }
         clock.setRate(1, time: clock.currentTime())
     }
 

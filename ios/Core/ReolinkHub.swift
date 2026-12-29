@@ -319,12 +319,12 @@ final class ReolinkHub: VideoSource, @unchecked Sendable {
 
     /// Plays a recording. `onEvent` is called on the hub's queue, lastly with
     /// an end unless it's stopped. Only one at a time can play on a connection.
-    func play(_ recording: ReolinkSession.Recording, channel: Int, quality: Quality,
+    func play(_ recording: ReolinkSession.Recording, channel: Int, quality: Quality, speed: Double = 1,
               onEvent: @escaping @Sendable (RecordingEvent) -> Void) async -> RecordingToken? {
         await withCheckedContinuation { continuation in
             queue.async {
                 guard let link = self.links[self.key(channel)], link.isLoggedIn else { return continuation.resume(returning: nil) }
-                continuation.resume(returning: RecordingToken(link: link, id: link.play(recording, channel: channel, quality: quality, onEvent: onEvent)))
+                continuation.resume(returning: RecordingToken(link: link, id: link.play(recording, channel: channel, quality: quality, speed: speed, onEvent: onEvent)))
             }
         }
     }
@@ -460,8 +460,8 @@ fileprivate final class Link: @unchecked Sendable {
         handle(events)
     }
 
-    func play(_ recording: ReolinkSession.Recording, channel: Int, quality: Quality, onEvent: @escaping (ReolinkHub.RecordingEvent) -> Void) -> Int {
-        let (id, events) = session.play(recording, channel: channel, quality: quality)
+    func play(_ recording: ReolinkSession.Recording, channel: Int, quality: Quality, speed: Double, onEvent: @escaping (ReolinkHub.RecordingEvent) -> Void) -> Int {
+        let (id, events) = session.play(recording, channel: channel, quality: quality, speed: speed)
         recordings[id] = onEvent
         handle(events)
         return id

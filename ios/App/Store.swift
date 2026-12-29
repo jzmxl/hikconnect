@@ -11,6 +11,8 @@ import WidgetKit
     private(set) var still: UIImage?
     private(set) var stillTakenAt: Date?
     @ObservationIgnored private var wasLive = false
+    /// It's in the floating picture, so it goes on whatever else stops.
+    @ObservationIgnored var isFloating = false
     @ObservationIgnored fileprivate private(set) var saving: Task<Void, Never>?
 
     var aspect: Double { camera.aspect ?? 16 / 9 }
@@ -208,16 +210,17 @@ func age(_ seconds: TimeInterval) -> String {
 
     /// Stops the live pictures for a while.
     func quieten() {
-        for model in models { model.stream.stop() }
+        for model in models where !model.isFloating { model.stream.stop() }
     }
 
     func stop() {
         quieten()
-        source.close()
+        if !models.contains(where: \.isFloating) { source.close() }
     }
 
     /// Stops for good.
     fileprivate func end() {
+        for model in models { model.isFloating = false }
         stop()
         web?.close()
     }
@@ -225,6 +228,7 @@ func age(_ seconds: TimeInterval) -> String {
     private func failed(_ failure: StreamFailure) {
         guard failure == .badLogin, !loginRejected else { return }
         loginRejected = true
+        for model in models { model.isFloating = false }
         stop()
         onChange()
     }
@@ -249,12 +253,18 @@ func age(_ seconds: TimeInterval) -> String {
     /// The arrangement when they're together. Each recorder has its own as well.
     private var order = UserDefaults.standard.array(forKey: "order") as? [Int] ?? []
     let recorder = Recorder()
+    let floating = FloatingPicture()
     @ObservationIgnored private var isActive = false
     /// What happened during the last attempt to add a recorder, if it failed.
     @ObservationIgnored private(set) var failureDetails: String?
     private static let key = "sites", oldKey = "nvr"
 
     init() {
+        floating.onEnd = { [weak self] in
+            // Nothing else is being shown, so nothing need go on.
+            if let self, !self.isActive { for site in self.sites { site.stop() } }
+        }
+        floating.onProblem = { [weak self] in self?.recorder.say("The floating picture couldn’t start. Try again in a moment.", symbol: "pip") }
         let defaults = UserDefaults.standard
         for saved in SavedSite.read(defaults.data(forKey: Self.key), orOld: defaults.data(forKey: Self.oldKey)) {
             // Passwords stay behind when a phone is replaced.
@@ -292,7 +302,7 @@ func age(_ seconds: TimeInterval) -> String {
         let id = old?.id ?? (sites.map(\.id).max() ?? -1) + 1
         // Keep the names and order from before if it's the same recorder.
         let before = old.map { $0.login.isSameRecorder(as: login) ? $0.models.map(\.camera) : [] } ?? []
-        old?.end()
+        if let old { end(old) }
         let site = watched(Site(id: id, name: name, login: login, cameras: merge(found, into: before), hub: hub))
         if let i = sites.firstIndex(where: { $0.id == id }) { sites[i] = site } else { sites.append(site) }
         Keychain.set(login.password, for: id)
@@ -331,8 +341,13 @@ func age(_ seconds: TimeInterval) -> String {
         return site
     }
 
-    func forget(_ site: Site) {
+    private func end(_ site: Site) {
+        if site.models.contains(where: \.isFloating) { floating.stop() }
         site.end()
+    }
+
+    func forget(_ site: Site) {
+        end(site)
         for model in site.models { model.removeStill() }
         Keychain.set(nil, for: site.id)
         Keychain.set(nil, for: site.id, isShared: true)
@@ -378,7 +393,10 @@ func age(_ seconds: TimeInterval) -> String {
     }
 
     func remove(in site: Site, at offsets: IndexSet) {
-        for i in offsets { site.models[i].stream.stop() }
+        for i in offsets {
+            if site.models[i].isFloating { floating.stop() }
+            site.models[i].stream.stop()
+        }
         site.models.remove(atOffsets: offsets)
         save()
     }
