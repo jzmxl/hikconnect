@@ -229,8 +229,8 @@ final class ReolinkFootage: FootageSource, @unchecked Sendable {
         var told = Date.distantPast
 
         // Every recording says why it was made, though not when in it that was.
-        // One that goes on past midnight belongs to the day before.
-        let files = (await files(channel, day, .full) ?? []).filter { $0.start >= day && $0.end >= since }
+        // One that began earlier may be for something from before.
+        let files = (await files(channel, day, .full) ?? []).filter { $0.start >= max(day, since) }
         func reasons(_ file: ReolinkFile) -> Set<Motion.Kind> { Set(file.reasons.compactMap(Motion.Kind.init)) }
         let ruled = files.filter { !reasons($0).isDisjoint(with: Motion.Kind.rules) }
         /// What recordings were made for that hasn't been found in them.
