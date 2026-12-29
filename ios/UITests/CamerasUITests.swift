@@ -115,6 +115,126 @@ final class CamerasUITests: XCTestCase {
         return numbers.reduce(0) { $0 * 60 + $1 }
     }
 
+    // MARK: Arranging
+
+    /// Holds a camera, drags it and lets go. CI takes pictures meanwhile.
+    private func hold(_ camera: XCUIElement, dragTo place: XCUICoordinate, for time: TimeInterval = 1.5) {
+        _ = nvr("shoot?on=1")
+        camera.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+            .press(forDuration: 0.8, thenDragTo: place, withVelocity: .default, thenHoldForDuration: time)
+        _ = nvr("shoot?on=0")
+        sleep(1)
+        XCTAssertFalse(app.buttons["Back to all cameras"].exists, "letting go opened a camera")
+    }
+
+    private func middle(_ element: XCUIElement) -> XCUICoordinate { element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)) }
+
+    private func isAt(_ element: XCUIElement, _ frame: CGRect, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(element.frame.midX, frame.midX, accuracy: 3, file: file, line: line)
+        XCTAssertEqual(element.frame.midY, frame.midY, accuracy: 3, file: file, line: line)
+    }
+
+    /// The cameras' numbers in the order they're on the wall.
+    private func order(_ ids: [Int]) -> [Int] {
+        let frames = ids.map { ($0, camera($0).frame) }
+        return frames.sorted { abs($0.1.minY - $1.1.minY) > 5 ? $0.1.minY < $1.1.minY : $0.1.minX < $1.1.minX }.map(\.0)
+    }
+
+    func testArranging() {
+        signIn()
+        waitFor(app.staticTexts["headline"], label: "All 4 live")
+        app.buttons["Smaller pictures"].tap()
+        XCTAssert(app.buttons["Larger pictures"].waitForExistence(timeout: 3))
+        sleep(1)
+        XCTAssertEqual(order([1, 2, 3, 4]), [1, 2, 3, 4])
+        let first = camera(1).frame
+        hold(camera(4), dragTo: middle(camera(1)))
+        XCTAssertEqual(order([1, 2, 3, 4]), [4, 1, 2, 3])
+        isAt(camera(4), first)
+        waitFor(app.staticTexts["headline"], label: "All 4 live")
+        shot("wh arranged")
+
+        // Holding without moving does nothing, and it's all still there next time
+        hold(camera(1), dragTo: middle(camera(1)), for: 0.5)
+        app.terminate()
+        app.launch()
+        waitFor(app.staticTexts["headline"], label: "All 4 live")
+        XCTAssertEqual(order([1, 2, 3, 4]), [4, 1, 2, 3])
+        hold(camera(4), dragTo: middle(camera(3)))
+        XCTAssertEqual(order([1, 2, 3, 4]), [1, 2, 3, 4])
+
+        // Dragged to the edge, the wall moves too
+        app.buttons["Larger pictures"].tap()
+        sleep(1)
+        let screen = app.windows.firstMatch
+        hold(camera(1), dragTo: screen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)), for: 4)
+        XCTAssertEqual(order([1, 2, 3, 4]), [2, 3, 4, 1])
+        XCTAssert(camera(1).isHittable)
+        hold(camera(1), dragTo: screen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.17)), for: 4)
+        XCTAssertEqual(order([1, 2, 3, 4]), [1, 2, 3, 4])
+        // Scrolling still works, and so do taps
+        app.swipeUp()
+        XCTAssertLessThan(camera(1).frame.minY, 60)
+        app.swipeDown()
+        openFirstCamera()
+        app.buttons["Back to all cameras"].tap()
+    }
+
+    func testListening() {
+        signIn()
+        openFirstCamera()
+        let sound = app.buttons["Sound"]
+        XCTAssert(sound.waitForExistence(timeout: 5))
+        XCTAssertEqual(sound.value as? String, "Off")
+        sound.tap()
+        func waitForSound(_ what: String) {
+            let isOn = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'On'"), object: sound)
+            XCTAssertEqual(XCTWaiter.wait(for: [isOn], timeout: 15), .completed, "\(what): \(sound.exists ? String(describing: sound.value) : "no button")")
+        }
+        waitForSound("the first")
+        sleep(3)
+        shot("wi listening")
+        app.buttons["Show Street"].tap() // AAC
+        waitFor(app.staticTexts["viewer-name"], label: "Street")
+        XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
+        waitForSound("AAC")
+        sleep(3)
+        app.buttons["Show Side gate"].tap() // won't send any
+        waitFor(app.staticTexts["viewer-name"], label: "Side gate")
+        XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
+        XCTAssertFalse(sound.exists)
+
+        // Not while looking back
+        app.buttons["Show Drive"].tap()
+        XCTAssert(sound.waitForExistence(timeout: 10))
+        app.buttons["Replay the last 30 seconds"].tap()
+        XCTAssert(sound.waitForNonExistence(timeout: 5))
+        app.buttons["Go live"].tap()
+        XCTAssert(sound.waitForExistence(timeout: 10))
+        waitForSound("back again")
+        app.buttons["Back to all cameras"].tap()
+    }
+
+    func testShowingOneAfterAnother() {
+        signIn()
+        waitFor(app.staticTexts["headline"], label: "All 4 live")
+        app.buttons["Arrange"].tap()
+        XCTAssert(app.buttons["Show one after another"].waitForExistence(timeout: 3))
+        shot("wj arrange menu")
+        app.buttons["Show one after another"].tap()
+        waitFor(app.staticTexts["viewer-name"], label: "Drive")
+        sleep(13)
+        XCTAssertFalse(app.staticTexts["viewer-name"].exists) // only pictures
+        shot("wk one after another")
+        middle(app.windows.firstMatch).tap()
+        waitFor(app.staticTexts["viewer-name"], label: "Garden|Side gate")
+        app.buttons["Stay on this camera"].tap()
+        let name = app.staticTexts["viewer-name"].label
+        sleep(12)
+        XCTAssertEqual(app.staticTexts["viewer-name"].label, name)
+        app.buttons["Back to all cameras"].tap()
+    }
+
     // CI looks at what this leaves in Photos.
     func testRecording() {
         signIn()
@@ -274,8 +394,37 @@ final class CamerasUITests: XCTestCase {
         waitFor(drive, label: "Drive, Live") // H.265
         waitFor(garden, label: "Back garden, Live") // has no small stream
 
+        // Each house's cameras stay with it, until they're all together
+        for _ in 0..<3 where !camera(1).isHittable { app.swipeDown() }
+        hold(porch, dragTo: middle(camera(1)))
+        XCTAssert(app.staticTexts["To mix cameras from different recorders, choose All together in the menu at the top."].exists)
+        XCTAssertGreaterThan(porch.frame.minY, camera(4).frame.maxY)
+        func arrange(_ how: String) {
+            app.buttons["Arrange"].tap()
+            app.buttons[how].tap()
+            sleep(1)
+        }
+        arrange("All together")
+        let first = camera(1).frame
+        hold(porch, dragTo: middle(camera(1)))
+        isAt(porch, first)
+        XCTAssertEqual(order([1, 2, 3, 4, 1000, 1001, 1002]), [1000, 1, 2, 3, 4, 1001, 1002])
+        waitFor(porch, label: "Parents, Porch & path, Live")
+        shot("wl all together")
+        app.buttons["Arrange"].tap()
+        sleep(1)
+        shot("wm arrange menu, two houses")
+        app.buttons["By recorder"].tap()
+        sleep(1)
+        XCTAssertGreaterThan(porch.frame.minY, camera(4).frame.maxY)
+        arrange("All together")
+        XCTAssertEqual(order([1, 2, 3, 4, 1000, 1001, 1002]), [1000, 1, 2, 3, 4, 1001, 1002])
+        arrange("By recorder")
+        for _ in 0..<4 where !porch.isHittable { app.swipeUp() }
+
         porch.tap()
         XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 15))
+        XCTAssert(app.buttons["Sound"].waitForExistence(timeout: 5))
         XCTAssert(isColourful(colours()), "no live picture: \(colours())")
         XCTAssert(app.descendants(matching: .any)["timeline"].exists)
         // The strip opens at the camera being watched
