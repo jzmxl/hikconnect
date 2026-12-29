@@ -5,9 +5,6 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: ios-${{ github.ref }}
-  cancel-in-progress: false
 
 jobs:
   engine:
@@ -62,6 +59,10 @@ jobs:
   app:
     runs-on: macos-26
     timeout-minutes: 85
+    # The others needn't wait for these long tests.
+    concurrency:
+      group: app-${{ github.ref }}
+      cancel-in-progress: false
     defaults:
       run: { working-directory: ios }
     steps:

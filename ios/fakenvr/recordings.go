@@ -22,6 +22,7 @@ import (
 const fileLength = 5 * time.Minute
 
 type finding struct {
+	rests bool // between pages
 	found []string
 	page  int
 }
@@ -128,6 +129,10 @@ func (s *reolinkSession) recordings(command uint32, channel, kind byte, number u
 			to = from
 		}
 		found := &finding{}
+		limit := 40
+		if s.digit == "1" && !strings.Contains(tag(xml, "alarmType"), "md") {
+			limit = 1 // looking for something rare, it stops at the first
+		}
 		handle := 31 + len(s.searches)
 		s.searches[handle] = found
 		for _, f := range files(from, to) {
@@ -142,7 +147,7 @@ func (s *reolinkSession) recordings(command uint32, channel, kind byte, number u
 			} else if isEvent && during.to.Before(clock()) {
 				add := func(what string, during span) {
 					// Like a real one on a busy day, it only gets so far.
-					if strings.Contains(", "+tag(xml, "alarmType")+",", ", "+what+",") && !during.to.Before(from) && !during.from.After(to) && len(found.found) < 40 {
+					if strings.Contains(", "+tag(xml, "alarmType")+",", ", "+what+",") && !during.to.Before(from) && !during.from.After(to) && len(found.found) < limit {
 						found.found = append(found.found, fmt.Sprintf(`<alarmVideo><fileName>x</fileName><bEncrypted>0</bEncrypted><alarmType>%s</alarmType><fileId/>%s%s</alarmVideo>`,
 							what, xmlTime("startTime", during.from), xmlTime("endTime", during.to)))
 					}
@@ -173,6 +178,11 @@ func (s *reolinkSession) recordings(command uint32, channel, kind byte, number u
 			return
 		}
 		size := map[uint32]int{15: 40, 273: 30}[command]
+		if found.rests = !found.rests; command == 273 && found.rests {
+			// It hasn't come across any yet, but it isn't finished either.
+			answer(200, fmt.Sprintf(`<alarmVideoInfo version="1.1"><channelId>0</channelId><fileHandle>%d</fileHandle><bFinished>0</bFinished><alarmVideoList></alarmVideoList></alarmVideoInfo>`, handle))
+			return
+		}
 		page := found.found[min(found.page*size, len(found.found)):min(found.page*size+size, len(found.found))]
 		found.page++
 		if command == 15 && len(page) == 0 {

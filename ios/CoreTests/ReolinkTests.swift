@@ -404,10 +404,12 @@ final class ReolinkTests: XCTestCase {
             XCTAssertLessThan(motion.first?.span.start ?? .distantFuture, day + 1800)
             XCTAssertGreaterThan(motion.last?.span.start ?? .distantPast, day + 86400 - 1800)
             if digit == 1 {
-                XCTAssertEqual(steps[0].reduce(into: Set()) { $0.formUnion($1.kinds) }, Motion.Kind.rules)
+                XCTAssertEqual(steps[0].reduce(into: Set()) { $0.formUnion($1.kinds) }, [.crossing])
+                XCTAssertEqual(steps[0].count, 24, accuracy: 1) // though it gives one at a time
+                XCTAssertEqual(steps[2].reduce(into: Set()) { $0.formUnion($1.kinds) }, Motion.Kind.rules)
                 XCTAssertEqual(motion.filter { $0.kinds == [.crossing] }.count, 24, accuracy: 1)
                 // The latest first
-                XCTAssertGreaterThan(steps[1].filter { $0.kinds.isDisjoint(with: Motion.Kind.rules) }.map(\.span.start).min() ?? .distantPast, day + 21 * 3600 - 300)
+                XCTAssertGreaterThan(steps[3].filter { $0.kinds.isDisjoint(with: Motion.Kind.rules) }.map(\.span.start).min() ?? .distantPast, day + 21 * 3600 - 300)
             }
             XCTAssertGreaterThan(motion.count, 60)
             let rules: Set<Motion.Kind> = [.crossing, .zone, .loitering, .left, .taken], basic: Set<Motion.Kind> = [.person, .vehicle, .animal, .other]
