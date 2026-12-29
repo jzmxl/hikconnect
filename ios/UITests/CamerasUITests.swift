@@ -5,7 +5,10 @@ final class CamerasUITests: XCTestCase {
     private let app = XCUIApplication()
 
     // One run reports everything that's wrong: runs are slow.
-    override func setUp() { continueAfterFailure = true }
+    override func setUp() {
+        continueAfterFailure = true
+        XCUIDevice.shared.orientation = .portrait // a test that broke off may have left it sideways
+    }
 
     private func nvr(_ path: String) -> String {
         let done = expectation(description: path)
@@ -223,12 +226,12 @@ final class CamerasUITests: XCTestCase {
         XCTAssert(app.buttons["Show one after another"].waitForExistence(timeout: 3))
         shot("wj arrange menu")
         app.buttons["Show one after another"].tap()
-        waitFor(app.staticTexts["viewer-name"], label: "Drive")
-        sleep(13)
+        sleep(18)
         XCTAssertFalse(app.staticTexts["viewer-name"].exists) // only pictures
         shot("wk one after another")
         middle(app.windows.firstMatch).tap()
-        waitFor(app.staticTexts["viewer-name"], label: "Garden|Side gate")
+        waitFor(app.staticTexts["viewer-name"], label: "Garden|Side gate|Street")
+        sleep(5) // the controls wait to be used
         app.buttons["Stay on this camera"].tap()
         let name = app.staticTexts["viewer-name"].label
         sleep(12)

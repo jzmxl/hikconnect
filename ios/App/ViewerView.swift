@@ -12,6 +12,9 @@ struct ViewerView: View {
 
     @State private var speaker = Speaker()
     @State private var wantsSound = false
+    /// The controls go once. After that they come and go with a tap, or they'd
+    /// vanish while being reached for.
+    @State private var hasCleared = false
     @State private var full: CameraStream?
     @State private var playback: Playback?
     @State private var showsBar = true
@@ -146,11 +149,14 @@ struct ViewerView: View {
     /// Waits a while, then shows the next camera with a picture.
     private func goOn() async {
         guard isTour, canTour else { return }
-        try? await Task.sleep(for: .seconds(3))
-        guard !Task.isCancelled else { return }
-        withAnimation(.easeOut(duration: 0.3)) { showsBar = false }
+        if !hasCleared {
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            hasCleared = true
+            withAnimation(.easeOut(duration: 0.3)) { showsBar = false }
+        }
         while true {
-            try? await Task.sleep(for: .seconds(7))
+            try? await Task.sleep(for: .seconds(10))
             let all = store.models
             guard !Task.isCancelled, let i = all.firstIndex(where: { $0.id == selection }) else { return }
             guard let next = (all[(i + 1)...] + all[..<i]).first(where: \.isLive) else { continue }
@@ -412,7 +418,7 @@ private struct ControlBar: View {
     var body: some View {
         VStack(spacing: 2) {
             if height == .compact {
-                HStack(spacing: 28) {
+                HStack(spacing: playback.isActive ? 12 : 28) {
                     day.frame(maxWidth: .infinity, alignment: .leading)
                     buttons
                     liveButton.frame(maxWidth: .infinity, alignment: .trailing)
@@ -487,9 +493,15 @@ private struct ControlBar: View {
                     .frame(minHeight: 44)
             }
             .accessibilityIdentifier("day")
-            Button { showsMotion = true } label: { Label("Motion", systemImage: "figure.walk.motion").frame(minHeight: 44) }
+            Button { showsMotion = true } label: {
+                // Sideways, there's only room for its picture.
+                let label = Label("Motion", systemImage: "figure.walk.motion").frame(minWidth: 30, minHeight: 44)
+                if height == .compact { label.labelStyle(.iconOnly) } else { label }
+            }
         }
         .font(.subheadline)
+        .lineLimit(1)
+        .fixedSize()
     }
 
     @ViewBuilder private var liveButton: some View {
