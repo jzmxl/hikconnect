@@ -4,6 +4,11 @@ import XCTest
 final class CamerasUITests: XCTestCase {
     private let app = XCUIApplication()
 
+    /// Set once a test has failed, for the next to begin with nothing.
+    private static var isAfresh = false
+
+    override func tearDown() { if testRun?.hasSucceeded == false { Self.isAfresh = true } }
+
     // One run reports everything that's wrong: runs are slow.
     override func setUp() {
         continueAfterFailure = true
@@ -93,17 +98,32 @@ final class CamerasUITests: XCTestCase {
         app.launchEnvironment["REOLINK_SERVER"] = "127.0.0.1"
         app.launchEnvironment["EZVIZ_SERVER"] = "http://127.0.0.1"
         app.launchEnvironment["TALK_TONE"] = "1"
+        if Self.isAfresh { app.launchEnvironment["START_AFRESH"] = "1" }
         app.launch()
+        (Self.isAfresh, app.launchEnvironment["START_AFRESH"]) = (false, nil)
         if app.textFields["address"].waitForExistence(timeout: 3) {
             type("127.0.0.1", into: app.textFields["address"])
             type("admin", into: app.textFields["user"])
             type("p@ss/w#rd:1", into: app.secureTextFields["password"])
-            app.buttons["Connect"].tap()
+            tap(app.buttons["Connect"], until: camera(1))
             let notNow = app.buttons["Not Now"]
             if notNow.waitForExistence(timeout: 8) { notNow.tap() } // it covers everything
         }
         waitFor(camera(1), label: "Drive, Live")
     }
+
+    /// Now and then this Mac loses a tap. Those are in the log, in case it's the
+    /// app that loses them.
+    private func tap(_ button: XCUIElement, until next: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        button.tap()
+        for _ in 0..<2 where !next.waitForExistence(timeout: 10) && button.isHittable {
+            print("TEST lost a tap at line \(line)")
+            button.tap()
+        }
+        XCTAssert(next.waitForExistence(timeout: 10), "nothing came of a tap", file: file, line: line)
+    }
+
+    private func openSettings(line: UInt = #line) { tap(app.buttons["Settings"], until: app.navigationBars["Settings"], line: line) }
 
     private func openFirstCamera() {
         camera(1).tap()
@@ -209,7 +229,7 @@ final class CamerasUITests: XCTestCase {
         XCTAssert(sound.waitForExistence(timeout: 5))
         waitForSound("AAC")
         sleep(3)
-        app.buttons["Show Side gate"].tap() // won't send any
+        tap(app.buttons["Show Side gate"], until: app.staticTexts.matching(NSPredicate(format: "identifier == 'viewer-name' AND label == 'Side gate'")).firstMatch) // won't send any
         waitFor(app.staticTexts["viewer-name"], label: "Side gate")
         XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
         XCTAssertFalse(sound.exists)
@@ -229,7 +249,7 @@ final class CamerasUITests: XCTestCase {
     func testLooks() {
         signIn()
         waitFor(app.staticTexts["headline"], label: "All 4 live")
-        app.buttons["Settings"].tap()
+        openSettings()
         XCTAssert(app.buttons["Glow"].waitForExistence(timeout: 5))
         XCTAssert(app.buttons["Simple"].isSelected)
         app.buttons["Glow"].tap()
@@ -273,13 +293,13 @@ final class CamerasUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         app.buttons["Larger pictures"].tap()
 
-        app.buttons["Settings"].tap()
+        openSettings()
         for theme in ["Dusk", "Black"] {
             app.buttons[theme].tap()
             app.buttons["Done"].tap()
             sleep(2)
             shot("xh glow, \(theme)")
-            app.buttons["Settings"].tap()
+            openSettings()
         }
         app.buttons["Simple"].tap()
         app.buttons["Done"].tap()
@@ -408,7 +428,7 @@ final class CamerasUITests: XCTestCase {
     func testFrigate() {
         signIn()
         func openSetup() {
-            app.buttons["Settings"].tap()
+            openSettings()
             let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Frigate'")).firstMatch
             for _ in 0..<6 where !(row.exists && row.isHittable) { app.swipeUp() }
             row.tap()
@@ -480,6 +500,11 @@ final class CamerasUITests: XCTestCase {
         XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 5))
         sleep(2)
         let car = shownTime()
+        // Skipping keeps to the kinds chosen, and there's no other vehicle.
+        app.buttons["Events"].tap()
+        XCTAssert(app.buttons["All"].waitForExistence(timeout: 5))
+        app.buttons["All"].tap()
+        app.buttons["Done"].tap()
         app.buttons["Next event"].tap()
         sleep(3)
         // From 70 minutes before the tests to 25
@@ -781,7 +806,7 @@ final class CamerasUITests: XCTestCase {
         app.buttons["Larger pictures"].tap()
 
         for (letter, theme) in [("q", "Moonlight"), ("r", "Dusk"), ("s", "Street light"), ("t", "Harbour"), ("u", "Night vision")] {
-            app.buttons["Settings"].tap()
+            openSettings()
             XCTAssert(app.buttons[theme].waitForExistence(timeout: 5))
             app.buttons[theme].tap()
             sleep(1)
@@ -810,7 +835,7 @@ final class CamerasUITests: XCTestCase {
         XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
         app.buttons["Back to all cameras"].tap()
 
-        app.buttons["Settings"].tap()
+        openSettings()
         app.switches["Match the app icon"].switches.firstMatch.tap()
         sleep(2)
         shot("y icon changed")
@@ -825,7 +850,7 @@ final class CamerasUITests: XCTestCase {
     /// Someone else's Reolink recorder goes underneath, and can be taken away.
     func testReolink() {
         signIn()
-        app.buttons["Settings"].tap()
+        openSettings()
         let add = app.buttons["Add a recorder"]
         for _ in 0..<6 where !add.isHittable { app.swipeUp() }
         add.tap()
@@ -919,8 +944,7 @@ final class CamerasUITests: XCTestCase {
         app.buttons["Larger pictures"].tap()
 
         // A second one, which won't send its cameras over one connection
-        app.buttons["Settings"].tap()
-        XCTAssert(app.staticTexts["Settings"].waitForExistence(timeout: 5))
+        openSettings()
         for _ in 0..<8 where !add.isHittable { app.swipeUp() }
         add.tap()
         XCTAssert(app.textFields["uid"].waitForExistence(timeout: 5))
@@ -942,8 +966,7 @@ final class CamerasUITests: XCTestCase {
         app.launch()
         waitFor(app.staticTexts["headline"], label: "All 10 live", 20)
 
-        app.buttons["Settings"].tap()
-        XCTAssert(app.staticTexts["Settings"].waitForExistence(timeout: 5))
+        openSettings()
         for house in ["In-laws", "Parents"] {
             for _ in 0..<8 where !add.isHittable { app.swipeUp() }
             shot("ze settings \(house)")
@@ -960,7 +983,7 @@ final class CamerasUITests: XCTestCase {
     /// The cameras on an EZVIZ account go underneath too.
     func testEzviz() {
         signIn()
-        app.buttons["Settings"].tap()
+        openSettings()
         let add = app.buttons["Add a recorder"]
         for _ in 0..<6 where !add.isHittable { app.swipeUp() }
         add.tap()
@@ -1037,7 +1060,7 @@ final class CamerasUITests: XCTestCase {
 
         // A wrong code, and the right one again
         func change(_ code: String) {
-            app.buttons["Settings"].tap()
+            openSettings()
             let codes = app.buttons["Verification codes"]
             XCTAssert(app.staticTexts["Settings"].waitForExistence(timeout: 5))
             for _ in 0..<8 where !codes.isHittable { app.swipeUp() }
@@ -1060,7 +1083,7 @@ final class CamerasUITests: XCTestCase {
         change("ABCDEF")
         waitFor(garage, label: "Garage, Live")
 
-        app.buttons["Settings"].tap()
+        openSettings()
         let remove = app.buttons["Remove EZVIZ from this phone"]
         XCTAssert(app.staticTexts["Settings"].waitForExistence(timeout: 5))
         for _ in 0..<8 where !remove.isHittable { app.swipeUp() }
@@ -1076,7 +1099,7 @@ final class CamerasUITests: XCTestCase {
 
     func testReolinkPlayback() {
         signIn()
-        app.buttons["Settings"].tap()
+        openSettings()
         let add = app.buttons["Add a recorder"]
         for _ in 0..<6 where !add.isHittable { app.swipeUp() }
         add.tap()
@@ -1110,10 +1133,14 @@ final class CamerasUITests: XCTestCase {
         app.buttons["Person"].firstMatch.tap()
         app.buttons["Vehicle"].firstMatch.tap()
         let row = app.scrollViews["kinds"], removal = row.buttons["Object removal"], crossing = row.buttons["Line crossing"]
-        for _ in 0..<5 where !removal.isHittable { row.swipeLeft() }
+        // By the names, because the row begins well above them
+        func drag(from: Double, to: Double) {
+            row.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.8)).press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.8)))
+        }
+        for _ in 0..<5 where !removal.isHittable { drag(from: 0.85, to: 0.15) }
         XCTAssert(removal.isHittable)
         shot("nba more kinds")
-        for _ in 0..<5 where !crossing.isHittable { row.swipeRight() }
+        for _ in 0..<5 where !crossing.isHittable { drag(from: 0.15, to: 0.85) }
         crossing.tap()
         sleep(1)
         shot("nbb line crossing")
@@ -1153,8 +1180,7 @@ final class CamerasUITests: XCTestCase {
         waitFor(app.staticTexts["headline"], label: "All 7 live", 20)
 
         // The other tests have only the first recorder
-        app.buttons["Settings"].tap()
-        XCTAssert(app.staticTexts["Settings"].waitForExistence(timeout: 5))
+        openSettings()
         for _ in 0..<8 where !add.isHittable { app.swipeUp() }
         app.buttons.matching(identifier: "Remove NVR from this phone").allElementsBoundByIndex.last!.tap()
         app.buttons["Remove NVR"].tap()
@@ -1232,7 +1258,7 @@ final class CamerasUITests: XCTestCase {
     func testUnlocking() {
         signIn()
         _ = nvr("face?on=1")
-        app.buttons["Settings"].tap()
+        openSettings()
         let toggle = app.switches["Ask for Face ID"]
         XCTAssert(toggle.waitForExistence(timeout: 5))
         shot("l settings")
@@ -1258,7 +1284,7 @@ final class CamerasUITests: XCTestCase {
         app.launch()
         waitFor(camera(1), label: "Drive, Live", 60)
 
-        app.buttons["Settings"].tap()
+        openSettings()
         toggle.switches.firstMatch.tap()
         let isOff = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '0'"), object: toggle)
         XCTAssertEqual(XCTWaiter.wait(for: [isOff], timeout: 60), .completed)
@@ -1383,7 +1409,7 @@ final class CamerasUITests: XCTestCase {
         XCTAssert(nvr("stats").contains("\"wrong\":1"), "one mistake must count once: \(nvr("stats"))")
 
         type("p@ss/w#rd:1", into: app.secureTextFields["password"])
-        app.buttons["Connect"].tap()
+        tap(app.buttons["Connect"], until: camera(1))
         waitFor(camera(1), label: "Drive, Live")
         waitFor(camera(2), label: "Garden, Live") // H.265
         waitFor(camera(3), label: "Side gate, Live") // has no small stream
@@ -1439,8 +1465,7 @@ final class CamerasUITests: XCTestCase {
         app.launch()
         for id in 1...4 { waitFor(camera(id), label: ".*, Live") }
 
-        app.buttons["Settings"].tap()
-        XCTAssert(app.staticTexts["Settings"].waitForExistence(timeout: 5))
+        openSettings()
         shot("8 settings")
         app.buttons["Done"].tap()
         XCTAssert(nvr("stats").contains("\"wrong\":1"), "\(nvr("stats"))")

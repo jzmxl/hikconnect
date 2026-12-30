@@ -2,11 +2,21 @@ import SwiftUI
 
 @main struct CamerasApp: App {
     @UIApplicationDelegateAdaptor private var delegate: AppDelegate
-    @State private var store = Store()
+    @State private var store = CamerasApp.begin()
     @State private var lock = Lock()
     @AppStorage("theme") private var themeID = ""
     @AppStorage("look") private var look = Look.simple
     @Environment(\.scenePhase) private var phase
+
+    private static func begin() -> Store {
+        #if DEBUG
+        // A test that broke off may have left anything behind.
+        if ProcessInfo.processInfo.environment["START_AFRESH"] != nil, let id = Bundle.main.bundleIdentifier {
+            UserDefaults.standard.removePersistentDomain(forName: id)
+        }
+        #endif
+        return Store()
+    }
 
     var body: some Scene {
         WindowGroup {
