@@ -119,7 +119,7 @@ struct GridView: View {
         return Button { withAnimation(.springy) { house = id } } label: {
             Text(name)
                 .font(.callout.weight(.semibold))
-                .lineLimit(1)
+                .fixedSize() // or it can be cut short when another is added
                 .foregroundStyle(isChosen ? .black : .white)
                 .padding(.horizontal, 18)
                 .frame(minHeight: 46)
