@@ -109,7 +109,7 @@ struct SetupView: View {
 
             if let details {
                 Section {
-                    CopyDetails(details: details)
+                    CopyDetails { details }
                 } footer: {
                     Text("Shows how far it got, without the UID, addresses or password.")
                 }
@@ -214,12 +214,12 @@ extension SetupView {
 
 /// Copies what happened while connecting, to send to whoever can help.
 struct CopyDetails: View {
-    let details: String
+    let details: () -> String?
     @State private var isCopied = false
 
     var body: some View {
         Button(isCopied ? "Copied" : "Copy connection details") {
-            UIPasteboard.general.string = details
+            UIPasteboard.general.string = details()
             isCopied = true
         }
     }

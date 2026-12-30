@@ -7,7 +7,10 @@ struct MotionList: View {
     /// Its name
     let camera: String
     @State var day: Date
+    /// What to send to whoever can help, if it takes long
+    let details: () -> String?
     let onPick: (Date) -> Void
+    @State private var isSlow = false
     @State private var isLooking = true
     @State private var clip: Clip?
     @Environment(\.theme) private var theme
@@ -35,13 +38,16 @@ struct MotionList: View {
                     HStack(spacing: 10) { ProgressView(); Text("Looking further back").foregroundStyle(Color.quiet) }
                         .listRowBackground(theme.surface)
                 }
+                if isSlow, !shown.isEmpty { CopyDetails(details: details).listRowBackground(theme.surface) }
             }
             .scrollContentBackground(.hidden)
             .background(theme.background)
             .overlay {
                 if shown.isEmpty {
                     if isLooking || isSearching {
-                        VStack(spacing: 14) { ProgressView(); Text("Looking through the day").foregroundStyle(Color.quiet) }
+                        VStack(spacing: 14) { ProgressView(); Text("Looking through the day").foregroundStyle(Color.quiet)
+                            if isSlow { CopyDetails(details: details) }
+                        }
                     } else { Text(nothing).foregroundStyle(Color.quiet) }
                 }
             }
@@ -62,6 +68,10 @@ struct MotionList: View {
         .clip($clip, from: playback, frigate: frigate)
         .presentationDetents([.medium, .large])
         .preferredColorScheme(.dark)
+        .task(id: isSearching) {
+            guard isSearching, (try? await Task.sleep(for: .seconds(10))) != nil else { return }
+            isSlow = true
+        }
         .task(id: day) {
             isLooking = true
             await playback.look(at: day)

@@ -146,7 +146,8 @@ func age(_ seconds: TimeInterval) -> String {
 
     /// What happened while connecting, for working out what went wrong.
     var connectionDetails: String? {
-        let lines = [(source as? ReolinkHub)?.trace, (source as? EzvizHub)?.trace].compactMap { $0 }.filter { !$0.isEmpty } + times.lines
+        let lines = [(source as? ReolinkHub)?.trace, (source as? EzvizHub)?.trace].compactMap { $0 }.filter { !$0.isEmpty }
+            + ((footage as? ReolinkFootage)?.report ?? []) + times.lines
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
     @ObservationIgnored private let times = PlaybackTimes()

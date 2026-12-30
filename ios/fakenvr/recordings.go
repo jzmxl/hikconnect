@@ -23,9 +23,12 @@ const fileLength = 5 * time.Minute
 
 type finding struct {
 	rests bool       // between pages
+	busy  bool       // with a page
+	ready bool       // with it
 	pages [][]string // of one that reads through everything that happened
 	found []string
 	page  int
+	asked int
 }
 
 type looking struct {
@@ -200,7 +203,24 @@ func (s *reolinkSession) recordings(command uint32, channel, kind byte, number u
 			})
 			return
 		}
-		if found.rests = !found.rests; command == 273 && found.rests {
+		if s.digit == "3" && command == 273 && !found.ready {
+			// It can only be asked for one page at a time.
+			if found.busy {
+				answer(400, "")
+				return
+			}
+			found.busy = true
+			time.AfterFunc(5*time.Millisecond, func() {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				found.busy, found.ready = false, true
+				s.recordings(command, channel, kind, number, ext, xml)
+				found.ready = false
+			})
+			return
+		}
+		found.asked++
+		if found.rests = !found.rests; command == 273 && (found.rests || s.digit == "3" && found.asked < 5) {
 			// It hasn't come across any yet, but it isn't finished either.
 			answer(200, fmt.Sprintf(`<alarmVideoInfo version="1.1"><channelId>0</channelId><fileHandle>%d</fileHandle><bFinished>0</bFinished><alarmVideoList></alarmVideoList></alarmVideoInfo>`, handle))
 			return

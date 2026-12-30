@@ -393,7 +393,7 @@ final class ReolinkTests: XCTestCase {
             let offset = await footage.clockOffset()
             XCTAssertEqual(offset ?? 0, 7200, accuracy: 3)
             // Two days ago there was no gap
-            let day = NVRTime.startOfDay(recorderNow - 86400)
+            let day = NVRTime.startOfDay(recorderNow - 2 * 86400)
             let found = await footage.footage(channel: 0, day: day)
             XCTAssertFalse(found?.isEmpty ?? true, hub.trace)
             XCTAssertGreaterThan(found?.length ?? 0, 20 * 3600)
@@ -412,10 +412,11 @@ final class ReolinkTests: XCTestCase {
             XCTAssertGreaterThan(motion.count, 60)
             let rules: Set<Motion.Kind> = [.crossing, .zone, .loitering, .left, .taken], basic: Set<Motion.Kind> = [.person, .vehicle, .animal, .other]
             XCTAssertEqual(Set(motion.flatMap(\.kinds)), rules.union(basic))
-            XCTAssertTrue(hub.trace.contains(digit == 1 ? "crossline " : "won't say"), hub.trace)
+            let report = footage.report.joined(separator: "\n")
+            XCTAssertTrue(report.contains(digit == 1 ? "crossline " : "won't say"), report)
             // Only what's new since
             var late: [Motion] = []
-            for await found in footage.motion(channel: 0, day: day, since: day + 86400 - 7200) { late = found }
+            for await found in ReolinkFootage(hub: hub).motion(channel: 0, day: day, since: day + 86400 - 7200) { late = found }
             XCTAssertEqual(late.last?.span, motion.last?.span)
             if digit == 1 { XCTAssertGreaterThan(late.first?.span.end ?? .distantPast, day + 86400 - 7201) }
             // What each camera can tell apart
@@ -433,7 +434,7 @@ final class ReolinkTests: XCTestCase {
     func testShowsLinesBeforeTheWholeDayIsRead() async throws {
         for camera in [0, 1] {
             let (hub, footage) = try footage(2)
-            let day = NVRTime.startOfDay(recorderNow - 86400), began = Date.now
+            let day = NVRTime.startOfDay(recorderNow - 2 * 86400), began = Date.now
             _ = await footage.footage(channel: camera, day: day)
             var last: [Motion] = [], times: [Int: TimeInterval] = [:]
             for await found in footage.motion(channel: camera, day: day, since: nil) {
@@ -446,7 +447,13 @@ final class ReolinkTests: XCTestCase {
             }
             let took = Date.now.timeIntervalSince(began)
             print("camera \(camera): lines after", times.sorted { $0.key < $1.key }.map { "\($0.key): \(Int($0.value * 1000)) ms" }, "all after \(took) s")
-            print(hub.trace.split(separator: "\n").filter { $0.contains("motion of") || $0.contains("why camera") }.joined(separator: "\n"))
+            print(footage.report.joined(separator: "\n"))
+            // It's there at once the next time.
+            let again = Date.now
+            var first: [Motion]?
+            for await found in footage.motion(channel: camera, day: day, since: nil) { first = first ?? found }
+            XCTAssertEqual(first?.count, last.count)
+            XCTAssertLessThan(Date.now.timeIntervalSince(again), 0.2)
             XCTAssertLessThan(times.values.min() ?? 99, 3, hub.trace)
             XCTAssertLessThan(took, 30, hub.trace)
             // When exactly, not just in which recording
@@ -460,9 +467,11 @@ final class ReolinkTests: XCTestCase {
     func testFindsRulesInRecordings() async throws {
         let (hub, footage) = try footage(3)
         var motion: [Motion] = []
-        for await found in footage.motion(channel: 0, day: NVRTime.startOfDay(recorderNow - 86400), since: nil) { motion = found }
+        for await found in footage.motion(channel: 0, day: NVRTime.startOfDay(recorderNow - 2 * 86400), since: nil) { motion = found }
         XCTAssertEqual(motion.filter { $0.kinds == [.crossing] }.count, 24, accuracy: 1, hub.trace)
         XCTAssertEqual(motion.filter { $0.kinds == [.person] }.count, 24, accuracy: 1, hub.trace)
+        // It refuses to be asked for several pages at once.
+        XCTAssertTrue(footage.report.last?.contains("1 at once") == true, "\(footage.report)")
         hub.close()
     }
 

@@ -118,6 +118,13 @@ final class ReolinkFootage: FootageSource, @unchecked Sendable {
     private var offset: TimeInterval?
     /// What each camera can tell apart, once asked.
     private var kinds: [Int: Set<Motion.Kind>] = [:]
+    /// What each day was searched for already, and until when.
+    private var looked: [Day: (motion: Set<Motion>, until: Date)] = [:]
+    /// How the searches for motion went, by camera and step, for working out
+    /// what went wrong.
+    private var reports: [(step: String, text: String)] = []
+    /// How many pages are asked for at once.
+    private var window = 4
     private var _way = Way.files
     /// Seeking stays in force, and not every recorder can.
     private var _canSeek = true
@@ -214,16 +221,41 @@ final class ReolinkFootage: FootageSource, @unchecked Sendable {
     func motion(channel: Int, day: Date, since: Date?) -> AsyncStream<[Motion]> {
         AsyncStream { continuation in
             let task = Task {
-                await self.visiting(channel) { await self.look(channel, NVRTime.startOfDay(day), since ?? .distantPast) { continuation.yield($0) } }
+                let day = NVRTime.startOfDay(day), key = Day(channel: channel, day: day, quality: .full), since = since ?? .distantPast
+                var offset = self.lock.withLock { self.offset }
+                if offset == nil { offset = await self.clockOffset() }
+                let now = offset.map { Date.now + $0 } ?? .distantPast
+                // What was found before needn't be looked for again.
+                let old = self.lock.withLock { self.looked[key] }, known = old?.motion ?? []
+                func tell(_ found: Set<Motion>) { continuation.yield(found.filter { $0.span.end >= since }.sorted { $0.span.start < $1.span.start }) }
+                if !known.isEmpty { tell(known) }
+                if old.map({ $0.until < day + 86400 }) ?? true {
+                    let from = max(since, (old?.until ?? .distantPast) - 600)
+                    let all = await self.visiting(channel) { await self.look(channel, day, from) { tell(known.union($0)) } } ?? nil
+                    if let all, old != nil || since <= day, !Task.isCancelled { self.lock.withLock { self.looked[key] = (known.union(all), now) } }
+                }
                 continuation.finish()
             }
             continuation.onTermination = { _ in task.cancel() }
         }
     }
 
-    private func look(_ channel: Int, _ day: Date, _ since: Date, _ onFound: ([Motion]) -> Void) async {
+    /// How the searches went.
+    var report: [String] { lock.withLock { reports.map { "\($0.step): \($0.text)" } } }
+
+    private func note(_ step: String, _ text: String) {
+        lock.withLock {
+            if let i = reports.firstIndex(where: { $0.step == step }) { reports[i].text = text } else { reports.append((step, text)) }
+            if reports.count > 40 { reports.removeFirst() }
+        }
+    }
+
+    /// All there is in the end, or nil if the recorder won't say.
+    private func look(_ channel: Int, _ day: Date, _ since: Date, _ onFound: ([Motion]) -> Void) async -> [Motion]? {
         var found: Set<Motion> = [], lines: Set<Motion> = [], words: [String: Int] = [:]
         var habits = Habits()
+        habits.window = lock.withLock { window }
+        defer { lock.withLock { window = habits.window } }
         var isPossible = false
         let began = Date.now
         var told = Date.distantPast
@@ -266,27 +298,31 @@ final class ReolinkFootage: FootageSource, @unchecked Sendable {
         }
         let now = lock.withLock { offset }.map { Date.now + $0 } ?? day + 86400
         /// A few hours at a time, from the latest back.
-        func addDay(_ ways: [Asking]) async {
+        func addDay(_ ways: [Asking], _ step: String) async {
             for hour in stride(from: 21.0, through: 0, by: -3) where day + hour * 3600 <= now && day + (hour + 3) * 3600 > since && !Task.isCancelled {
                 let answers = await add(Footage(start: max(day + hour * 3600, since), end: day + (hour + 3) * 3600 - 1), ways, isSure: false)
+                note(step + ", from \(Int(hour)):00")
                 if !answers, !isPossible { break }
             }
             tell()
         }
         func list(_ words: [String: Int]) -> String { words.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ") }
         func note(_ step: String) {
-            hub.note("motion of camera \(channel + 1), \(step): \(isPossible ? "\(found.count), \(list(words))" : "won't say") after \(habits) in \(Int(Date.now.timeIntervalSince(began))) s")
+            self.note("motion of camera \(channel + 1) \(NVRTime.short(day).prefix(8)), \(step.prefix { $0 != "," })", "\(step.drop { $0 != "," }.dropFirst(2)) \(isPossible ? "\(found.count), \(list(words))" : "won't say") after \(habits) in \(Int(Date.now.timeIntervalSince(began))) s")
         }
 
         tell()
-        hub.note("why camera \(channel + 1) recorded: \(files.count) for \(list(Dictionary(files.flatMap(\.reasons).map { ($0, 1) }, uniquingKeysWith: +)))")
+        let asked = Date.now
+        _ = await hub.ask(104, about: channel) { _ in (nil, "", "") }
+        self.note("camera \(channel + 1) answers", "after \(Int(Date.now.timeIntervalSince(asked) * 1000)) ms")
+        self.note("why camera \(channel + 1) recorded", "\(files.count) for \(list(Dictionary(files.flatMap(\.reasons).map { ($0, 1) }, uniquingKeysWith: +)))")
         // Lines first: where the recorder says there were some, or else everywhere.
         let crossed = ruled.filter { reasons($0).contains(.crossing) }
         for file in crossed.reversed().prefix(60) where !Task.isCancelled {
             _ = await add(Footage(start: file.start, end: file.end), Asking.lines)
             if !isPossible { break }
         }
-        if crossed.isEmpty { await addDay(Asking.lines) }
+        if crossed.isEmpty { await addDay(Asking.lines, "lines") }
         tell()
         note("lines")
         if isPossible || crossed.isEmpty {
@@ -295,23 +331,25 @@ final class ReolinkFootage: FootageSource, @unchecked Sendable {
             // It tells of the rules among the rest if it told of those lines again.
             let tellsAll = !lines.isEmpty && lines.isSubset(of: found)
             note("all")
-            if isPossible, !tellsAll { await addDay(Asking.rules); note("rules") }
+            if isPossible, !tellsAll { await addDay(Asking.rules, "rules"); note("rules") }
         }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return nil }
         // Looking only there may still find when.
         for one in missing().reversed().prefix(isPossible ? 40 : 0) where !Task.isCancelled {
             for (kind, ways) in [(Motion.Kind.crossing, Asking.lines), (.zone, Asking.zones), (.loitering, Asking.loiterers)] where one.kinds.contains(kind) {
                 _ = await add(one.span, ways)
             }
         }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return nil }
         note("end")
         // It's all there is if the recorder won't say, or leaves out the rules.
-        tell(isPossible ? missing() : files.filter { !reasons($0).isEmpty }.map { Motion(span: Footage(start: $0.start, end: $0.end), kinds: reasons($0)) })
+        let rest = isPossible ? missing() : files.filter { !reasons($0).isEmpty }.map { Motion(span: Footage(start: $0.start, end: $0.end), kinds: reasons($0)) }
+        tell(rest)
+        return isPossible ? Array(found.union(lines)) + rest : nil
 
         func addAll() async {
-            await addDay([Asking.all[0]])
-            if found.isEmpty, !files.isEmpty { await addDay([Asking.all[1]]) }
+            await addDay([Asking.all[0]], "all")
+            if found.isEmpty, !files.isEmpty { await addDay([Asking.all[1]], "all") }
         }
     }
 
@@ -369,9 +407,12 @@ final class ReolinkFootage: FootageSource, @unchecked Sendable {
         /// Pages in a row with nothing before it's taken to be stuck. It may read
         /// through everything that happened, and only send what was asked for.
         var patience = 100
+        /// Pages asked for at once, so as not to wait for each to come from far
+        var window = 1
+        var opening = 0.0, waiting = 0.0, longest = 0.0
 
         var description: String {
-            "\(searches) searches, \(pages) pages, \(empty) empty" + (stopsEarly ? ", stops early" : "") + (patience < 100 ? ", never finishes" : "")
+            "\(searches) searches (\(Int(opening * 1000) / max(searches, 1)) ms each to begin), \(pages) pages (\(Int(waiting * 1000) / max(pages, 1)) ms each, \(window) at once, longest \(Int(longest * 1000)) ms), \(empty) empty" + (stopsEarly ? ", stops early" : "") + (patience < 100 ? ", never finishes" : "")
         }
     }
 
@@ -396,6 +437,7 @@ final class ReolinkFootage: FootageSource, @unchecked Sendable {
                 }
             } ?? .none
             answers = answers || outcome != .none
+            if outcome == .again { continue }
             let hasNew = found.count > count
             if saidAll, hasNew { habits.stopsEarly = true } else if saidAll, outcome == .whole { habits.timesRight += 1 }
             saidAll = outcome == .whole
@@ -414,37 +456,59 @@ final class ReolinkFootage: FootageSource, @unchecked Sendable {
         return answers
     }
 
-    private enum Outcome { case none, cutOff, stuck, whole }
+    /// `again` is for one that can't be asked for several pages at once.
+    private enum Outcome { case none, again, cutOff, stuck, whole }
 
     /// One search, page by page.
     private func search(_ channel: Int, _ span: Footage, _ way: Asking, _ habits: inout Habits, _ onPage: ([Motion], [String]) -> Void) async -> Outcome {
         let header = "<Extension version=\"1.1\">\n<channelId>\(channel)</channelId>\n</Extension>", to = UInt8(clamping: channel + 1)
         @Sendable func body(_ inside: String) -> String { "<body>\n<findAlarmVideo version=\"1.1\">\n<channelId>\(channel)</channelId>\(inside)\n</findAlarmVideo>\n</body>" }
         habits.searches += 1
+        var asked = Date.now
         guard let opened = await hub.ask(272, about: channel, patience: 15, {
             (to, header, body("\($0.uid(channel))\n<logicChnBitmap>255</logicChnBitmap>\n<streamType>0</streamType>\n<notSearchVideo>0</notSearchVideo>\n\(NVRTime.tags(span))\n\(way.tags)"))
         }), opened.code < 300, let handle = opened.text?.int("fileHandle") else { return .none }
+        habits.opening += Date.now.timeIntervalSince(asked)
         let page = body("\n<fileHandle>\(handle)</fileHandle>")
-        var outcome = Outcome.cutOff, empty = 0
-        for _ in 0..<500 where !Task.isCancelled {
-            guard let reply = await hub.ask(273, about: channel, { _ in (to, header, page) }), reply.code < 300, let text = reply.text else { break }
-            let items = text.all("alarmVideo")
-            var words: [String] = []
-            let rows = items.compactMap { item -> Motion? in
-                guard let start = item["startTime"]?.date, let end = item["endTime"]?.date else { return nil }
-                let reasons = ReolinkFile.words(item["alarmType"]?.value ?? "")
-                words += reasons
-                let kinds = Set(reasons.compactMap(Motion.Kind.init))
-                return kinds.isEmpty ? nil : Motion(span: Footage(start: start, end: end), kinds: kinds)
+        var outcome = Outcome.cutOff, empty = 0, count = 1 // the first may be all
+        while !Task.isCancelled {
+            asked = .now
+            let replies = await withTaskGroup(of: Tags?.self) { group in
+                for _ in 0..<count {
+                    group.addTask {
+                        guard let reply = await self.hub.ask(273, about: channel, { _ in (to, header, page) }), reply.code < 300 else { return nil }
+                        return reply.text
+                    }
+                }
+                return await group.reduce(into: []) { $0.append($1) }
             }
-            habits.pages += 1
-            onPage(rows, words)
-            let isFinished = text.int("bFinished")
-            if isFinished == 1 || items.isEmpty && isFinished == nil { outcome = .whole; break }
-            // A page may have nothing while it's still looking.
-            empty = items.isEmpty ? empty + 1 : 0
-            if items.isEmpty { habits.empty += 1 }
+            let took = Date.now.timeIntervalSince(asked)
+            (habits.waiting, habits.longest) = (habits.waiting + took, max(habits.longest, took))
+            habits.pages += count
+            for text in replies.compactMap({ $0 }) {
+                let items = text.all("alarmVideo")
+                var words: [String] = []
+                let rows = items.compactMap { item -> Motion? in
+                    guard let start = item["startTime"]?.date, let end = item["endTime"]?.date else { return nil }
+                    let reasons = ReolinkFile.words(item["alarmType"]?.value ?? "")
+                    words += reasons
+                    let kinds = Set(reasons.compactMap(Motion.Kind.init))
+                    return kinds.isEmpty ? nil : Motion(span: Footage(start: start, end: end), kinds: kinds)
+                }
+                onPage(rows, words)
+                let isFinished = text.int("bFinished")
+                if isFinished == 1 || items.isEmpty && isFinished == nil { outcome = .whole }
+                // A page may have nothing while it's still looking.
+                empty = items.isEmpty ? empty + 1 : 0
+                if items.isEmpty { habits.empty += 1 }
+            }
+            if outcome == .whole { break }
+            if replies.contains(where: { $0 == nil }) {
+                if count > 1 { (outcome, habits.window) = (.again, 1) }
+                break
+            }
             if empty >= habits.patience { (outcome, habits.patience) = (.stuck, 5); break }
+            count = habits.window
         }
         _ = await hub.ask(274, about: channel, patience: 2) { _ in (to, header, page) }
         return outcome

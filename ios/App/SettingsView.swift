@@ -92,7 +92,7 @@ struct SettingsView: View {
             if isAccount {
                 NavigationLink("Verification codes") { EzvizCodes(site: site).environment(\.theme, theme) }
             }
-            if let details = site.connectionDetails { CopyDetails(details: details) }
+            if let details = site.connectionDetails { CopyDetails { details } }
             Button(isAccount ? "Remove EZVIZ from this phone" : "Remove NVR from this phone", role: .destructive) { removing = site }
         } header: {
             Text(store.sites.count > 1 ? site.name : "Cameras")

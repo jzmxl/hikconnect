@@ -219,7 +219,7 @@ struct GridView: View {
         } else if let problem = site.problem, let details = site.connectionDetails {
             VStack(spacing: 14) {
                 Text(problem.message).multilineTextAlignment(.center)
-                CopyDetails(details: details).buttonStyle(.bordered)
+                CopyDetails { details }.buttonStyle(.bordered)
             }
             .padding(24)
         }

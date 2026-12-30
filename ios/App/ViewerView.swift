@@ -140,7 +140,7 @@ struct ViewerView: View {
                     }
                     if let playback {
                         ControlBar(playback: playback, frigate: store.watcher(of: selection), recorder: store.recorder, canCapture: canCapture,
-                                   camera: current?.camera.name ?? "", talker: line == nil ? nil : talker,
+                                   camera: current?.camera.name ?? "", details: { site?.connectionDetails }, talker: line == nil ? nil : talker,
                                    onMove: moved, onLive: goLive, onPhoto: takePhoto, onRecord: record, onFloat: float, onTalk: talk)
                     }
                 }
@@ -669,6 +669,7 @@ private struct ControlBar: View {
     let recorder: Recorder
     let canCapture: Bool
     let camera: String
+    let details: () -> String?
     /// Set if the camera can be talked through.
     let talker: Talker?
     let onMove: () -> Void
@@ -729,7 +730,8 @@ private struct ControlBar: View {
             }
         }
         .sheet(isPresented: $showsMotion) {
-            MotionList(playback: playback, frigate: frigate, camera: camera, day: playback.isActive ? playback.position : playback.now) { time in
+            MotionList(playback: playback, frigate: frigate, camera: camera, day: playback.isActive ? playback.position : playback.now,
+                       details: details) { time in
                 showsMotion = false
                 go(to: time)
             }
