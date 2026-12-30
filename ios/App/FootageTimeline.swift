@@ -195,7 +195,7 @@ private final class TimelineStrip: UIView {
         // Rules someone drew matter most, so they go on top.
         for isRule in [false, true] {
             for one in motion {
-                guard let kind = one.known.first, Motion.Kind.rules.contains(kind) == isRule, let place = place(one.span, atLeast: 5) else { continue }
+                guard let kind = one.known.first, Motion.Kind.rules.contains(kind) == isRule, let place = place(one.span, atLeast: 6) else { continue }
                 // A gap around each keeps neighbours apart.
                 context.setBlendMode(.clear)
                 UIBezierPath(roundedRect: place.insetBy(dx: -1.5, dy: 0), cornerRadius: min(9, place.width / 2 + 1.5)).fill()

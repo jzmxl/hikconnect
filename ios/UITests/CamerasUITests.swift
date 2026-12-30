@@ -161,8 +161,10 @@ final class CamerasUITests: XCTestCase {
     private func middle(_ element: XCUIElement) -> XCUICoordinate { element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)) }
 
     private func isAt(_ element: XCUIElement, _ frame: CGRect, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertEqual(element.frame.midX, frame.midX, accuracy: 3, file: file, line: line)
-        XCTAssertEqual(element.frame.midY, frame.midY, accuracy: 3, file: file, line: line)
+        // The large one at the top is as tall as its own picture.
+        XCTAssertEqual(element.frame.minX, frame.minX, accuracy: 3, file: file, line: line)
+        XCTAssertEqual(element.frame.minY, frame.minY, accuracy: 3, file: file, line: line)
+        XCTAssertEqual(element.frame.width, frame.width, accuracy: 3, file: file, line: line)
     }
 
     /// The cameras' numbers in the order they're on the wall.
@@ -486,6 +488,14 @@ final class CamerasUITests: XCTestCase {
         _ = nvr("visit?on=0")
         waitFor(camera(2), label: ".*Person at .*", 25)
         XCTAssertEqual(camera(1).label, "Drive, Live")
+
+        // Who came last, played from the top of the wall
+        let last = app.buttons["last-seen"]
+        XCTAssert(last.label.hasPrefix("Person, Garden, "), last.label)
+        last.tap()
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.staticTexts["viewer-name"].label, "Garden")
+        app.buttons["Back to all cameras"].tap()
 
         camera(2).tap()
         XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
@@ -905,10 +915,20 @@ final class CamerasUITests: XCTestCase {
         waitFor(garden, label: "Back garden, Live") // has no small stream
 
         // Each house's cameras stay with it, until they're all together
-        for _ in 0..<3 where !camera(1).isHittable { app.swipeDown() }
-        hold(porch, dragTo: middle(camera(1)))
+        for _ in 0..<3 where !camera(4).isHittable { app.swipeDown() }
+        XCTAssert(porch.isHittable, "the two have to be on the screen together")
+        hold(porch, dragTo: middle(camera(4)))
         XCTAssert(app.staticTexts["To mix cameras from different recorders, choose All together in the menu at the top."].exists)
         XCTAssertGreaterThan(porch.frame.minY, camera(4).frame.maxY)
+
+        // One house at a time
+        app.buttons["Only Parents"].tap()
+        waitFor(app.staticTexts["headline"], label: "All 3 live")
+        XCTAssertFalse(camera(1).exists)
+        shot("zca one house")
+        app.buttons["All houses"].tap()
+        waitFor(app.staticTexts["headline"], label: "All 7 live")
+        for _ in 0..<3 where !camera(1).isHittable { app.swipeDown() }
         func arrange(_ how: String) {
             app.buttons["Arrange"].tap()
             app.buttons[how].tap()
