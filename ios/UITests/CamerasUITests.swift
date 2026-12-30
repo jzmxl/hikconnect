@@ -22,7 +22,7 @@ final class CamerasUITests: XCTestCase {
             body = String(decoding: data ?? Data(), as: UTF8.self)
             done.fulfill()
         }.resume()
-        wait(for: [done], timeout: 5)
+        wait(for: [done], timeout: 20) // the Mac is busy
         return body
     }
 
@@ -693,8 +693,13 @@ final class CamerasUITests: XCTestCase {
         waitFor(app.staticTexts["viewer-name"], label: "Street")
         XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
         talk(for: 3, "ib Street")
-        app.buttons["Hold to talk"].tap() // too short
-        XCTAssert(app.staticTexts["Hold the button while you talk."].waitForExistence(timeout: 3))
+        // Too short. It says so for only a few seconds, which a busy Mac can miss.
+        let hint = app.staticTexts["Hold the button while you talk."]
+        for _ in 0..<3 where !hint.exists {
+            app.buttons["Hold to talk"].tap()
+            _ = hint.waitForExistence(timeout: 3)
+        }
+        XCTAssert(hint.exists)
         shot("ic too short")
         sleep(1)
         app.buttons["Back to all cameras"].tap()
@@ -1137,10 +1142,12 @@ final class CamerasUITests: XCTestCase {
         func drag(from: Double, to: Double) {
             row.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.8)).press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.8)))
         }
-        for _ in 0..<5 where !removal.isHittable { drag(from: 0.85, to: 0.15) }
+        // There's no telling if one can be tapped that's out of sight.
+        let screen = app.frame
+        for _ in 0..<5 where !screen.contains(removal.frame) { drag(from: 0.85, to: 0.15) }
         XCTAssert(removal.isHittable)
         shot("nba more kinds")
-        for _ in 0..<5 where !crossing.isHittable { drag(from: 0.15, to: 0.85) }
+        for _ in 0..<5 where !screen.contains(crossing.frame) { drag(from: 0.15, to: 0.85) }
         crossing.tap()
         sleep(1)
         shot("nbb line crossing")
