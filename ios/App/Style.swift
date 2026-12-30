@@ -13,7 +13,7 @@ extension Animation {
 
 /// Large, tight type for the one thing a screen is about.
 private struct Display: ViewModifier {
-    @ScaledMetric(relativeTo: .largeTitle) private var size: Double
+    @ScaledMetric private var size: Double
 
     init(_ size: Double) { _size = ScaledMetric(wrappedValue: size, relativeTo: .largeTitle) }
 
