@@ -38,8 +38,10 @@ import SwiftUI
         let under = frames.first { $0.value.contains(finger) }?.key
         guard under != over else { return }
         over = under
+        // Over a gap nothing changes: it's still where it couldn't go.
+        guard let under else { return }
         isRefused = false
-        guard let under, under != lifted else { return }
+        guard under != lifted else { return }
         isRefused = !withAnimation(.snappy(duration: 0.25)) { onMove(lifted, under) }
         guard !isRefused else { return }
         movedAt = .now

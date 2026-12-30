@@ -559,7 +559,7 @@ private struct RecordingTime: View {
     var body: some View {
         TimelineView(.periodic(from: startedAt, by: 1)) { context in
             HStack(spacing: 6) {
-                Circle().fill(.red).frame(width: 9, height: 9)
+                Circle().fill(.white).frame(width: 8, height: 8)
                 Text(Duration.seconds(max(0, context.date.timeIntervalSince(startedAt))), format: .time(pattern: .minuteSecond))
                     .monospacedDigit()
             }
@@ -567,7 +567,8 @@ private struct RecordingTime: View {
         .font(.subheadline.weight(.semibold))
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .background(Color.black.opacity(0.72), in: .capsule)
+        // All one colour, as it can be partly over the picture and partly above it
+        .background(.red, in: .capsule)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("recording-time")
         .allowsHitTesting(false)

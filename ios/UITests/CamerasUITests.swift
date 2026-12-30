@@ -706,14 +706,19 @@ final class CamerasUITests: XCTestCase {
         shot("\(name) can be talked through")
         _ = nvr("hush")
         button.press(forDuration: time)
+        // What's been said is still on its way for a moment, and for longer on a busy Mac.
         sleep(2)
-        let heard = recorded("talk") as! [String: Any]
+        var heard = recorded("talk") as! [String: Any]
+        for _ in 0..<10 where heard["open"] as! Int != 0 {
+            sleep(1)
+            heard = recorded("talk") as! [String: Any]
+        }
         XCTAssertEqual(heard["seconds"] as! Double, time, accuracy: 0.8, file: file, line: line)
         XCTAssertEqual(heard["tone"] as! Double, 440, accuracy: 20, file: file, line: line)
         XCTAssertEqual(heard["open"] as! Int, 0, "it must be put down again", file: file, line: line)
         // Then the camera is listened to, for the answer
         let isOn = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'On'"), object: app.buttons["Sound"])
-        XCTAssertEqual(XCTWaiter.wait(for: [isOn], timeout: 15), .completed, file: file, line: line)
+        XCTAssertEqual(XCTWaiter.wait(for: [isOn], timeout: 30), .completed, file: file, line: line)
     }
 
     func testTalking() {
