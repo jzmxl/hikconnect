@@ -240,7 +240,7 @@ enum Kept {
         messages += 1
         let number = messages
         Task {
-            try? await Task.sleep(for: .seconds(text.count > 40 ? 7 : 3))
+            try? await Task.sleep(for: .seconds(text.count > 40 ? 7 : 4))
             if messages == number { message = nil }
         }
     }

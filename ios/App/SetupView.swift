@@ -47,6 +47,7 @@ struct SetupView: View {
                 .padding(.top, 24)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 0))
+                .listRowSeparator(.hidden)
             }
             if site == nil, !isPartWay {
                 Picker("Make", selection: $make) {
@@ -98,11 +99,13 @@ struct SetupView: View {
             Button(action: connect) {
                 HStack {
                     Text(isConnecting ? "Finding cameras" : isPartWay ? "Continue" : "Connect").fontWeight(.semibold)
-                    if isConnecting { Spacer(); ProgressView() }
+                    if isConnecting { ProgressView().padding(.leading, 6) }
                 }
+                .frame(maxWidth: .infinity)
+                .foregroundStyle(isFilled && !isConnecting ? AnyShapeStyle(.black) : AnyShapeStyle(Color.quiet))
             }
             .disabled(isConnecting || !isFilled)
-            .listRowBackground(theme.surface)
+            .listRowBackground(isFilled && !isConnecting ? theme.accent : theme.surface)
             if isPartWay {
                 Button("Start again") { signIn.startOver() }.listRowBackground(theme.surface)
             }

@@ -64,6 +64,8 @@ struct ZoomableCamera: UIViewRepresentable {
     let full: CameraStream?
     let playback: Playback?
     let isCurrent: Bool
+    /// How far up or down to show the picture, where the controls leave it room.
+    var lift = 0.0
     let onTap: () -> Void
     let onClose: () -> Void
 
@@ -81,6 +83,8 @@ struct ZoomableCamera: UIViewRepresentable {
         view.full.isHidden = !isLive || full?.state != .live
         view.recorded.source = playback
         view.recorded.isHidden = isLive || playback?.hasPicture != true || playback?.state == .nothing
+        // On its way there it's in sight, but not on its way to the screen.
+        view.lift(by: lift, isAnimated: isCurrent && view.window != nil)
         view.onTap = onTap
         view.onClose = onClose
         if !isCurrent { view.zoomScale = 1 }
@@ -96,6 +100,9 @@ final class ZoomView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDel
     var onClose = {}
     var aspect = 16.0 / 9 { didSet { if aspect != oldValue { setNeedsLayout() } } }
     private let content = UIView()
+    /// All of them, one over the other
+    private let pictures = UIView()
+    private var lifted = 0.0
     private var laidOutFor = CGSize.zero
     private var laidOutAspect = 0.0
 
@@ -108,7 +115,8 @@ final class ZoomView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDel
         contentInsetAdjustmentBehavior = .never
         still.contentMode = .scaleToFill
         addSubview(content)
-        [still, small, full, recorded].forEach(content.addSubview)
+        content.addSubview(pictures)
+        [still, small, full, recorded].forEach(pictures.addSubview)
         panGestureRecognizer.isEnabled = false // until zoomed, swipes change camera
 
         let double = UITapGestureRecognizer(target: self, action: #selector(doubleTapped))
@@ -141,6 +149,14 @@ final class ZoomView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDel
     /// sharing that would change camera while moving around a zoomed picture.
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer) -> Bool {
         gesture is UISwipeGestureRecognizer
+    }
+
+    func lift(by new: Double, isAnimated: Bool) {
+        guard new != lifted else { return }
+        lifted = new
+        let move = { self.pictures.transform = CGAffineTransform(translationX: 0, y: new) }
+        guard isAnimated, !UIAccessibility.isReduceMotionEnabled else { return move() }
+        UIView.animate(springDuration: 0.42, bounce: 0.25, options: [.allowUserInteraction, .beginFromCurrentState], animations: move)
     }
 
     @objc private func tapped() { onTap() }

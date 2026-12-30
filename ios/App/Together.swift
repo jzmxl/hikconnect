@@ -251,7 +251,7 @@ struct TogetherView: View {
 
     private var clock: some View {
         Button { picksDay = true } label: {
-            ClockFace(text: "\(TimeText.day(together.time, now: together.lead.now)) \(TimeText.time(together.time))", rolls: !together.isDragging)
+            ClockFace(text: "\(TimeText.day(together.time, now: together.lead.now)) \(TimeText.time(together.time))")
         }
         .buttonStyle(Press(depth: 0.94))
         .accessibilityIdentifier("together-time")

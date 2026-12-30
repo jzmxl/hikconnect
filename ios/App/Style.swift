@@ -157,16 +157,12 @@ struct TimePanel<Clock: View, Content: View>: View {
 struct ClockFace: View {
     let text: String
     var isLive = false
-    /// While a finger moves through time, the numbers just change.
-    var rolls = true
     @Environment(\.theme) private var theme
 
     var body: some View {
         Text(text)
             .font(.callout.weight(.bold))
             .monospacedDigit()
-            .contentTransition(.numericText())
-            .animation(rolls ? .snappy(duration: 0.25) : nil, value: text)
             .foregroundStyle(.black)
             .padding(.horizontal, 15)
             .frame(minHeight: 34)
@@ -182,10 +178,10 @@ extension Motion.Kind {
         case .crossing, .zone, .loitering: Color(hex: 0xFF7038)
         case .person: Color(hex: 0x5B8CFF)
         case .vehicle: Color(hex: 0x1FC0AB)
-        case .animal: Color(hex: 0xF5BE3D)
+        case .animal: Color(hex: 0x86D35C)
         case .visitor: Color(hex: 0xFF6E9C)
         case .package, .left, .taken: Color(hex: 0xB78BFF)
-        case .other: Color(hex: 0x92929B)
+        case .other: Color(hex: 0xF5BE3D)
         }
     }
 }

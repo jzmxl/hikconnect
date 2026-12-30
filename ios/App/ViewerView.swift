@@ -113,7 +113,7 @@ struct ViewerView: View {
                 ForEach(store.models) { model in
                     ZoomableCamera(model: model, full: full?.id == model.id ? full : nil,
                                    playback: playback?.id == model.id ? playback : nil,
-                                   isCurrent: model.id == selection,
+                                   isCurrent: model.id == selection, lift: lift,
                                    onTap: { withAnimation(.springy) { showsBar.toggle() } },
                                    onClose: onClose)
                         .ignoresSafeArea()
@@ -123,7 +123,6 @@ struct ViewerView: View {
             .tabViewStyle(.page(indexDisplayMode: .never))
             .onGeometryChange(for: Double.self) { $0.size.height } action: { tall = $0 }
             .ignoresSafeArea()
-            .offset(y: lift)
 
             Group {
                 if let playback { PlaybackMessage(playback: playback) }
@@ -487,7 +486,7 @@ private struct RecordedTime: View {
     var body: some View {
         let text = "\(TimeText.day(playback.position, now: playback.now)) \(TimeText.time(playback.position))"
         Group {
-            if isOnPanel { ClockFace(text: text, rolls: !playback.isScrubbing) } else { Text(text).monospacedDigit() }
+            if isOnPanel { ClockFace(text: text) } else { Text(text).monospacedDigit() }
         }
         .accessibilityIdentifier("recorded-time")
     }
@@ -795,15 +794,23 @@ private struct ControlBar: View {
         let size = isSmall ? 44.0 : 52.0
         beside {
             RoundButton(symbol: "camera.fill", label: "Take photo", size: size, action: onPhoto).disabled(!canCapture)
-            RoundButton(symbol: "gobackward.30", label: "Replay the last 30 seconds", size: size) { go(to: playback.now - 30) }
+            if !isBare { replay(size) }
         }
         RecordButton(isRecording: recorder.isRecording, canCapture: canCapture, size: isSmall ? 44 : 74, action: onRecord)
         beside {
+            if isBare { replay(size) }
             if let talker { TalkButton(talker: talker, size: size, onHold: onTalk) }
             if FloatingPicture.isPossible {
                 RoundButton(symbol: "pip.enter", label: "Floating picture", size: size, action: onFloat).disabled(!canCapture)
             }
         }
+    }
+
+    /// Neither a microphone nor a floating picture to go on the other side.
+    private var isBare: Bool { talker == nil && !FloatingPicture.isPossible }
+
+    private func replay(_ size: Double) -> some View {
+        RoundButton(symbol: "gobackward.30", label: "Replay the last 30 seconds", size: size) { go(to: playback.now - 30) }
     }
 
     @ViewBuilder private func beside<Buttons: View>(@ViewBuilder _ buttons: () -> Buttons) -> some View {

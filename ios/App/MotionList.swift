@@ -266,7 +266,8 @@ private struct DayChart: View {
                     onHour(hour)
                 }.onEnded { _ in withAnimation(.springy) { touched = nil } })
             }
-            .frame(height: Double(Self.most) * 12)
+            // A quiet day doesn't need the room of a busy one.
+            .frame(height: Double(min(Self.most, max(3, (hours.map(\.count).max() ?? 0) + 1))) * 12)
             HStack(spacing: 0) {
                 ForEach([0, 6, 12, 18], id: \.self) { hour in
                     Text(TimeText.hour(NVRTime.startOfDay(day) + Double(hour) * 3600)).frame(maxWidth: .infinity, alignment: .leading)
