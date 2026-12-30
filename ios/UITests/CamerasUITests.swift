@@ -310,6 +310,11 @@ final class CamerasUITests: XCTestCase {
     func testLinks() {
         signIn()
         let time = app.staticTexts["recorded-time"]
+        // However long the Mac takes over it
+        func check(_ ago: TimeInterval, since asked: Date, line: UInt = #line) {
+            XCTAssertEqual(playedAgo(), ago + Date.now.timeIntervalSince(asked), accuracy: 5, line: line)
+        }
+        var asked = Date.now
         app.open(URL(string: "cameras-viewer://camera/garden?at=\(Date.now.timeIntervalSince1970 - 1200)")!)
         waitFor(app.staticTexts["viewer-name"], label: "Garden")
         XCTAssert(time.waitForExistence(timeout: 5))
@@ -317,16 +322,18 @@ final class CamerasUITests: XCTestCase {
         sleep(3)
         shot("ya from an alert")
         XCTAssert(isGrey(colours()), "not the recording: \(colours())")
-        XCTAssertEqual(playedAgo(), 1200, accuracy: 15)
+        check(1200, since: asked)
         // Another, while that's on the screen, then the same camera live
+        asked = .now
         app.open(URL(string: "cameras-viewer://camera/1?at=\(Date.now.timeIntervalSince1970 - 600)")!)
         waitFor(app.staticTexts["viewer-name"], label: "Drive")
         sleep(3)
         XCTAssert(time.exists)
-        XCTAssertEqual(playedAgo(), 600, accuracy: 15)
+        check(600, since: asked)
+        asked = .now
         app.open(URL(string: "cameras-viewer://camera/1?at=\(Date.now.timeIntervalSince1970 - 1200)")!)
         sleep(4)
-        XCTAssertEqual(playedAgo(), 1200, accuracy: 15)
+        check(1200, since: asked)
         app.open(URL(string: "cameras-viewer://camera/1")!)
         XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
         XCTAssertFalse(time.exists)
@@ -1163,11 +1170,12 @@ final class CamerasUITests: XCTestCase {
         sleep(3)
         XCTAssertNotEqual(time.label, first, "the time must move on")
 
-        // The timeline, then the motion before that
+        // The timeline, then the motion before that. The first was up to an hour ago.
+        let crossed = playedAgo()
         dragBack(200)
         print("Reolink playing after \(wait()) s")
         XCTAssert(pause.exists)
-        XCTAssertEqual(playedAgo(), 50 * 60, accuracy: 25 * 60)
+        XCTAssertEqual(playedAgo(), crossed + 50 * 60, accuracy: 10 * 60)
         app.buttons["Previous motion"].tap()
         XCTAssertLessThan(wait(), 5)
         sleep(1)
@@ -1440,7 +1448,7 @@ final class CamerasUITests: XCTestCase {
         sleep(1)
         shot("5 zoomed")
         app.swipeLeft() // moves around the picture, not to the next camera
-        waitFor(app.staticTexts["viewer-name"], label: "Garden", 2)
+        waitFor(app.staticTexts["viewer-name"], label: "Garden")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
         sleep(1)
         XCUIDevice.shared.orientation = .landscapeLeft

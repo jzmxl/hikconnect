@@ -198,7 +198,16 @@ import UIKit
     @ObservationIgnored private var isChecked = false
     /// The connection can't keep up with full quality.
     @ObservationIgnored private var isSlow = false
-    private(set) var clockOffset = TimeInterval(TimeZone.current.secondsFromGMT())
+    /// A guess, until the recorder has said.
+    private(set) var clockOffset = TimeInterval(TimeZone.current.secondsFromGMT()) {
+        didSet {
+            // Who was seen is asked elsewhere, which may have answered first.
+            let by = clockOffset - oldValue
+            guard abs(by) >= 1, reported.contains(where: { $0.seen != nil }) else { return }
+            reported = reported.map { $0.seen == nil ? $0 : [$0].shifted(by: by)[0] }
+            motion = reported.shown(only: chosen)
+        }
+    }
     private var known: Set<Date> = [] // days whose footage has been listed
     @ObservationIgnored private var looked: Set<Date> = [] // and whose motion has
     @ObservationIgnored private var listing: [Date: Task<Void, Never>] = [:] // an NVR that refuses isn't asked again
@@ -340,8 +349,11 @@ import UIKit
     /// Fills in a day from who and what was recognised. If that's nothing, or
     /// there's no telling, it's left to what the recorder says moved.
     private func seek(_ day: Date) async -> Bool {
-        guard let watcher, let found = await watcher.sightings(from: day - clockOffset, to: day + 86400 - clockOffset), !found.isEmpty else { return false }
-        replaceMotion(of: day, with: found.motion(clockOffset: clockOffset, now: now))
+        let offset = clockOffset
+        guard let watcher, let found = await watcher.sightings(from: day - offset, to: day + 86400 - offset), !found.isEmpty else { return false }
+        // If the clock was learned meanwhile, that was another day.
+        guard abs(clockOffset - offset) < 1 else { return await seek(day) }
+        replaceMotion(of: day, with: found.motion(clockOffset: offset, now: now))
         return true
     }
 
