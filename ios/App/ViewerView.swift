@@ -31,7 +31,7 @@ struct ViewerView: View {
     /// Where the controls leave room for the picture, on the screen.
     @State private var above = 0.0
     @State private var below = 0.0
-    @State private var tall = 0.0
+    @State private var room = CGSize.zero
     @Environment(\.theme) private var theme
     @Environment(\.look) private var look
     @Environment(\.verticalSizeClass) private var height
@@ -101,9 +101,12 @@ struct ViewerView: View {
     }
 
     /// How far the picture moves to be in the middle of what the controls leave.
-    private var lift: Double {
-        guard showsBar, height != .compact, below > above, tall > 0 else { return 0 }
-        return (above + below - tall) / 2
+    private func lift(_ aspect: Double) -> Double {
+        guard showsBar, height != .compact, below > above, room.height > 0 else { return 0 }
+        let lift = (above + below - room.height) / 2
+        // One that's a little too tall for that goes under what's below it, and not over its name.
+        let top = (room.height - min(room.height, room.width / aspect)) / 2 + lift
+        return lift + min(24, max(0, above - top))
     }
 
     private var viewer: some View {
@@ -113,7 +116,7 @@ struct ViewerView: View {
                 ForEach(store.models) { model in
                     ZoomableCamera(model: model, full: full?.id == model.id ? full : nil,
                                    playback: playback?.id == model.id ? playback : nil,
-                                   isCurrent: model.id == selection, lift: lift,
+                                   isCurrent: model.id == selection, lift: lift(model.aspect),
                                    onTap: { withAnimation(.springy) { showsBar.toggle() } },
                                    onClose: onClose)
                         .ignoresSafeArea()
@@ -121,7 +124,7 @@ struct ViewerView: View {
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
-            .onGeometryChange(for: Double.self) { $0.size.height } action: { tall = $0 }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { room = $0 }
             .ignoresSafeArea()
 
             Group {
@@ -130,7 +133,7 @@ struct ViewerView: View {
             }
             .frame(maxHeight: .infinity)
             .ignoresSafeArea()
-            .offset(y: lift)
+            .offset(y: lift(current?.aspect ?? 16 / 9))
             .allowsHitTesting(false)
 
             VStack(spacing: 0) {
