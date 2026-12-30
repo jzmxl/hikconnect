@@ -403,7 +403,13 @@ final class CamerasUITests: XCTestCase {
         choose("1×")
         XCTAssertEqual(pace(), 1, accuracy: 0.4)
 
-        // Motion is 10 minutes into each hour's footage
+        // Motion is 10 minutes into each hour's footage, so this is some minutes before one. Nothing is skipped during one.
+        app.buttons["Previous motion"].tap()
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 5))
+        sleep(2)
+        dragBack(32)
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 5))
+        sleep(2)
         let before = shownTime()
         choose("Skip to motion")
         sleep(3)
@@ -1168,15 +1174,6 @@ final class CamerasUITests: XCTestCase {
         XCTAssert(app.buttons["Person"].waitForExistence(timeout: 15))
         sleep(1)
         shot("na what moved")
-        app.buttons["Person"].firstMatch.tap()
-        sleep(1)
-        shot("nb people only")
-        XCTAssert(motion.firstMatch.label.lowercased().contains("person"), motion.firstMatch.label)
-        // Two kinds together, then only one, from the far end of the row
-        app.buttons["Vehicle"].firstMatch.tap()
-        waitFor(motion.element(boundBy: 0), label: ".*(erson|ehicle).*")
-        app.buttons["Person"].firstMatch.tap()
-        app.buttons["Vehicle"].firstMatch.tap()
         let row = app.scrollViews["kinds"], removal = row.buttons["Object removal"], crossing = row.buttons["Line crossing"]
         // By the names, because the row begins well above them
         func drag(from: Double, to: Double) {
@@ -1184,6 +1181,25 @@ final class CamerasUITests: XCTestCase {
         }
         // There's no telling if one can be tapped that's out of sight.
         let screen = app.frame
+        let person = row.buttons["Person"], vehicle = row.buttons["Vehicle"]
+        func bring(_ kind: XCUIElement) {
+            for _ in 0..<8 where !screen.contains(kind.frame) {
+                if kind.frame.midX > screen.midX { drag(from: 0.7, to: 0.3) } else { drag(from: 0.3, to: 0.7) }
+            }
+        }
+        bring(person)
+        person.tap()
+        sleep(1)
+        shot("nb people only")
+        XCTAssert(motion.firstMatch.label.lowercased().contains("person"), motion.firstMatch.label)
+        // Two kinds together, then only one, from the far end of the row
+        bring(vehicle)
+        vehicle.tap()
+        waitFor(motion.element(boundBy: 0), label: ".*(erson|ehicle).*")
+        bring(person)
+        person.tap()
+        bring(vehicle)
+        vehicle.tap()
         for _ in 0..<5 where !screen.contains(removal.frame) { drag(from: 0.85, to: 0.15) }
         XCTAssert(removal.isHittable)
         shot("nba more kinds")
