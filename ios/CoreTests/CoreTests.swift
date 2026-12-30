@@ -381,3 +381,27 @@ final class SavedSitesTests: XCTestCase {
         XCTAssertEqual(list, ["d", "b", "c", "a"])
     }
 }
+
+final class DayAtAGlanceTests: XCTestCase {
+    private func motion(_ hour: Double, _ kinds: Set<Motion.Kind>) -> Motion {
+        let start = NVRTime.parse("2026-12-29T00:00:00")! + hour * 3600
+        return Motion(span: Footage(start: start, end: start + 10), kinds: kinds)
+    }
+
+    func testADotForEachUntilThereAreTooMany() {
+        let few = [motion(0, [.person]), motion(17.2, [.vehicle, .other]), motion(17.9, [.person, .crossing]), motion(23.99, [.other])]
+        let hours = few.byHour(atMost: 7)
+        XCTAssertEqual(hours.count, 24)
+        XCTAssertEqual(hours[0], [.person])
+        XCTAssertEqual(hours[17], [.crossing, .vehicle]) // what matters most is at the bottom
+        XCTAssertEqual(hours[23], [.other])
+        XCTAssertEqual(hours.joined().count, 4)
+
+        let many = few + (0..<20).map { motion(8 + Double($0) * 0.01, [$0 < 10 ? .person : .other]) }
+        let busy = many.byHour(atMost: 7) // one for every 3
+        XCTAssertEqual(busy[8].count, 7)
+        XCTAssertEqual(busy[8].filter { $0 == .person }.count, 4)
+        XCTAssertEqual(busy[0], [.person])
+        XCTAssertTrue([Motion]().byHour(atMost: 7).allSatisfy(\.isEmpty))
+    }
+}

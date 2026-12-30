@@ -2,19 +2,22 @@ import SwiftUI
 
 /// How the app is laid out. Themes give either one its colours.
 enum Look: String, CaseIterable {
-    /// Pictures edge to edge, like a wall of monitors, and nothing else.
-    case simple
-    /// Rounded pictures and glass controls, lit by what the cameras see.
+    /// Large type and rounded pictures on plain colour.
+    case bold
+    /// The same with glass controls, lit by what the cameras see.
     case glow
+    /// Pictures edge to edge, like a wall of monitors.
+    case simple
 
-    var name: String { self == .simple ? "Simple" : "Glow" }
+    static let key = "style"
+    var name: String { rawValue.capitalized }
     var gap: Double { self == .simple ? 3 : 10 }
     var margin: Double { self == .simple ? 0 : 12 }
-    var corner: Double { self == .simple ? 0 : 20 }
+    var corner: Double { self == .simple ? 0 : 24 }
 }
 
 extension EnvironmentValues {
-    @Entry var look = Look.simple
+    @Entry var look = Look.bold
 }
 
 extension View {
@@ -72,10 +75,10 @@ struct LookPicker: View {
     let theme: Theme
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             ForEach(Look.allCases, id: \.self) { look in
                 let isChosen = look == chosen
-                Button { chosen = look } label: {
+                Button { withAnimation(.springy) { chosen = look } } label: {
                     VStack(spacing: 8) {
                         drawing(look)
                             .frame(height: 132)
@@ -88,7 +91,7 @@ struct LookPicker: View {
                             .foregroundStyle(isChosen ? .white : .quiet)
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(Press(depth: 0.94))
                 .accessibilityLabel(look.name)
                 .accessibilityAddTraits(isChosen ? .isSelected : [])
             }
@@ -98,20 +101,20 @@ struct LookPicker: View {
     }
 
     private func drawing(_ look: Look) -> some View {
-        let isGlow = look == .glow
-        let picture = RoundedRectangle(cornerRadius: isGlow ? 6 : 0).fill(isGlow ? theme.accent.opacity(0.42) : theme.surface)
-        return VStack(spacing: isGlow ? 5 : 1.5) {
-            Capsule().fill(.white.opacity(0.8)).frame(width: 46, height: 5)
+        let isSimple = look == .simple
+        let picture = RoundedRectangle(cornerRadius: isSimple ? 0 : 6).fill(look == .glow ? theme.accent.opacity(0.42) : Color.white.opacity(0.2))
+        return VStack(spacing: isSimple ? 1.5 : 4) {
+            Capsule().fill(.white).frame(width: 44, height: 7)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, isGlow ? 2 : 8)
+                .padding(.horizontal, isSimple ? 8 : 2)
                 .padding(.bottom, 4)
             picture
-            if isGlow { HStack(spacing: 5) { picture; picture } } else { picture }
+            if isSimple { picture } else { HStack(spacing: 4) { picture; picture } }
         }
-        .padding(isGlow ? 8 : 0)
-        .padding(.top, isGlow ? 4 : 10)
+        .padding(isSimple ? 0 : 7)
+        .padding(.top, isSimple ? 11 : 4)
         .background {
-            LinearGradient(colors: [isGlow ? theme.accent.opacity(0.4) : .clear, .clear], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [look == .glow ? theme.accent.opacity(0.4) : .clear, .clear], startPoint: .top, endPoint: .bottom)
         }
         .background(theme.background)
     }

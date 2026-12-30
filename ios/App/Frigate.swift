@@ -84,8 +84,9 @@ final class FrigateWeb: Sendable {
     static let keychainID = -1
 
     let saved: SavedFrigate
-    /// The last to come, if that was today or so.
-    private(set) var latest: Sighting?
+    /// The last few to come, if that was today or so, latest last.
+    private(set) var recent: [Sighting] = []
+    var latest: Sighting? { recent.last }
     @ObservationIgnored private let web: FrigateWeb
     @ObservationIgnored private var watching: Task<Void, Never>?
     @ObservationIgnored private let pictures = NSCache<NSString, UIImage>()
@@ -117,7 +118,7 @@ final class FrigateWeb: Sendable {
         watching = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                if let found = await self.ask(.now - 86400, .now + 60, limit: 1), !Task.isCancelled, self.latest != found.last { self.latest = found.last }
+                if let found = await self.ask(.now - 86400, .now + 60, limit: 3), !Task.isCancelled, self.recent != found { self.recent = found }
                 try? await Task.sleep(for: .seconds(10))
             }
         }

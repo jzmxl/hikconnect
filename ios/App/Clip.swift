@@ -218,7 +218,7 @@ struct ClipSheet: View {
                 VStack(spacing: 18) {
                     picture
                         .aspectRatio(16 / 9, contentMode: .fit)
-                        .clipShape(.rect(cornerRadius: 16, style: .continuous))
+                        .clipShape(.rect(cornerRadius: 24, style: .continuous))
                     switch clip.state {
                     case .fetching(let part): fetching(part)
                     case .ready(let file): buttons(file)
@@ -260,7 +260,7 @@ struct ClipSheet: View {
             SeenPicture(seen: seen, frigate: frigate, corner: 0)
         } else {
             theme.surface.overlay {
-                Image(systemName: clip.motion.known.first?.symbol ?? "figure.walk.motion").font(.largeTitle).foregroundStyle(theme.accent)
+                KindTile(kind: clip.motion.known.first ?? .other, size: 72)
             }
         }
     }
@@ -276,17 +276,24 @@ struct ClipSheet: View {
 
     private func buttons(_ file: URL) -> some View {
         VStack(spacing: 12) {
-            ShareLink(item: file) { Label("Send", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity, minHeight: 34).foregroundStyle(.black) }
-                .buttonStyle(.borderedProminent)
+            ShareLink(item: file) { wide("Send", "square.and.arrow.up", isMain: true) }
             Button { Task { await clip.save() } } label: {
-                Label(clip.isSaved ? "Saved" : "Save to Photos", systemImage: clip.isSaved ? "checkmark" : "square.and.arrow.down").frame(maxWidth: .infinity, minHeight: 34)
+                wide(clip.isSaved ? "Saved" : "Save to Photos", clip.isSaved ? "checkmark" : "square.and.arrow.down", isMain: false)
             }
-            .buttonStyle(.bordered)
             .disabled(clip.isSaved)
             if let note = clip.note ?? (clip.isCut ? "This is the first 10 minutes." : nil) {
                 Text(note).font(.footnote).foregroundStyle(Color.quiet).multilineTextAlignment(.center)
             }
         }
+        .buttonStyle(Press(depth: 0.95))
         .fontWeight(.semibold)
+    }
+
+    private func wide(_ text: String, _ symbol: String, isMain: Bool) -> some View {
+        Label(text, systemImage: symbol)
+            .contentTransition(.symbolEffect(.replace))
+            .foregroundStyle(isMain ? .black : .white)
+            .frame(maxWidth: .infinity, minHeight: 54)
+            .background(isMain ? theme.accent : theme.surface, in: .capsule)
     }
 }

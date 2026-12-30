@@ -28,6 +28,10 @@ struct ViewerView: View {
     @State private var talker = Talker()
     /// The way to this camera's speaker, once it's known to have one.
     @State private var line: TalkLine?
+    /// Where the controls leave room for the picture, on the screen.
+    @State private var above = 0.0
+    @State private var below = 0.0
+    @State private var tall = 0.0
     @Environment(\.theme) private var theme
     @Environment(\.look) private var look
     @Environment(\.verticalSizeClass) private var height
@@ -96,6 +100,12 @@ struct ViewerView: View {
         UIApplication.shared.isIdleTimerDisabled = false
     }
 
+    /// How far the picture moves to be in the middle of what the controls leave.
+    private var lift: Double {
+        guard showsBar, height != .compact, below > above, tall > 0 else { return 0 }
+        return (above + below - tall) / 2
+    }
+
     private var viewer: some View {
         ZStack {
             if look == .glow { Glow { shown }.opacity(0.5).ignoresSafeArea() }
@@ -104,88 +114,108 @@ struct ViewerView: View {
                     ZoomableCamera(model: model, full: full?.id == model.id ? full : nil,
                                    playback: playback?.id == model.id ? playback : nil,
                                    isCurrent: model.id == selection,
-                                   onTap: { withAnimation(.easeOut(duration: 0.15)) { showsBar.toggle() } },
+                                   onTap: { withAnimation(.springy) { showsBar.toggle() } },
                                    onClose: onClose)
                         .ignoresSafeArea()
                         .tag(model.id)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
+            .onGeometryChange(for: Double.self) { $0.size.height } action: { tall = $0 }
             .ignoresSafeArea()
+            .offset(y: lift)
 
-            if let playback { PlaybackMessage(playback: playback).allowsHitTesting(false) }
-            if let full, playback?.isActive != true { LiveProblem(stream: full).allowsHitTesting(false) }
+            Group {
+                if let playback { PlaybackMessage(playback: playback) }
+                if let full, playback?.isActive != true { LiveProblem(stream: full) }
+            }
+            .frame(maxHeight: .infinity)
+            .ignoresSafeArea()
+            .offset(y: lift)
+            .allowsHitTesting(false)
 
             VStack(spacing: 0) {
-                if showsBar, let current { topBar(current) }
+                if showsBar, let current {
+                    topBar(current)
+                        .onGeometryChange(for: Double.self) { $0.frame(in: .global).maxY } action: { above = $0 }
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
                 if let startedAt = store.recorder.startedAt { RecordingTime(startedAt: startedAt).padding(.top, 8) }
                 Spacer()
                 RecorderMessage(recorder: store.recorder).padding(.bottom, 12)
                 TalkStatus(talker: talker).padding(.bottom, 12)
-                if showsBar {
-                    if height != .compact {
-                        // Live pictures don't belong next to old ones.
-                        let isLookingBack = playback?.isActive == true
-                        ZStack {
-                            if store.models.count > 1 {
-                                CameraStrip(models: store.models, selection: $selection)
-                                    .opacity(isLookingBack ? 0 : 1)
-                                    .allowsHitTesting(!isLookingBack)
-                                    .accessibilityHidden(isLookingBack)
-                            }
-                            if isLookingBack, let playback {
-                                PastButtons(playback: playback, hasOthers: store.models.count > 1, onClip: copy, onTogether: openTogether)
-                            }
-                        }
-                    }
-                    if let playback {
-                        ControlBar(playback: playback, frigate: store.watcher(of: selection), recorder: store.recorder, canCapture: canCapture,
-                                   camera: current?.camera.name ?? "", details: { site?.connectionDetails }, talker: line == nil ? nil : talker,
-                                   onMove: moved, onLive: goLive, onPhoto: takePhoto, onRecord: record, onFloat: float, onTalk: talk)
-                    }
-                }
+                if showsBar { bottom.transition(.move(edge: .bottom).combined(with: .opacity)) }
             }
         }
     }
 
-    private func topBar(_ current: CameraModel) -> some View {
-        HStack(spacing: 4) {
-            Button(action: onClose) {
-                Image(systemName: "chevron.left").font(.title3.weight(.semibold)).frame(width: 44, height: 44)
-            }
-            .accessibilityLabel("Back to all cameras")
-            Text(current.camera.name).font(.wide(.headline)).lineLimit(1).accessibilityIdentifier("viewer-name")
-            Spacer()
-            if height == .compact, let playback, playback.isActive {
-                PastButtons(playback: playback, hasOthers: store.models.count > 1, isSmall: true, onClip: copy, onTogether: openTogether)
-            }
-            Group {
-                if let playback, playback.isActive {
-                    RecordedTime(playback: playback)
-                } else {
-                    Status(model: current, isFullQuality: full?.state == .live)
+    private var bottom: some View {
+        VStack(spacing: 0) {
+            let isLookingBack = playback?.isActive == true
+            if height != .compact, store.models.count > 1 || isLookingBack {
+                // Live pictures don't belong next to old ones.
+                ZStack {
+                    if store.models.count > 1 {
+                        CameraStrip(models: store.models, selection: $selection)
+                            .opacity(isLookingBack ? 0 : 1)
+                            .scaleEffect(isLookingBack ? 0.94 : 1)
+                            .allowsHitTesting(!isLookingBack)
+                            .accessibilityHidden(isLookingBack)
+                    }
+                    if isLookingBack, let motion = playback?.moving {
+                        MotionName(motion: motion).id(motion.span.start).transition(.scale(scale: 0.6).combined(with: .opacity))
+                    }
                 }
+                .frame(minHeight: 66)
+                .padding(.bottom, 12)
+                .animation(.springy, value: playback?.moving?.span.start)
+                .animation(.springy, value: isLookingBack)
             }
-            .font(.subheadline)
-            if isTour {
-                Button { isTour = false } label: {
-                    Image(systemName: "pause.rectangle").font(.title3).foregroundStyle(theme.accent).frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("Stay on this camera")
-            }
-            if canListen, full?.hasSound == true {
-                Button { wantsSound.toggle() } label: {
-                    Image(systemName: wantsSound ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                        .font(.body)
-                        .symbolEffect(.pulse, isActive: wantsSound && !speaker.isPlaying)
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("Sound")
-                .accessibilityValue(!wantsSound ? "Off" : speaker.isPlaying ? "On" : "Starting")
+            if let playback {
+                ControlBar(playback: playback, frigate: store.watcher(of: selection), recorder: store.recorder, canCapture: canCapture,
+                           camera: current?.camera.name ?? "", details: { site?.connectionDetails }, talker: line == nil ? nil : talker,
+                           onMove: moved, onLive: goLive, onPhoto: takePhoto, onRecord: record, onFloat: float, onTalk: talk)
             }
         }
-        .padding(.leading, 4)
-        .padding(.trailing, isTour || (canListen && full?.hasSound == true) ? 6 : 16)
+        .onGeometryChange(for: Double.self) { $0.frame(in: .global).minY } action: { below = $0 }
+    }
+
+    private func topBar(_ current: CameraModel) -> some View {
+        let isLookingBack = playback?.isActive == true
+        return HStack(spacing: 8) {
+            RoundButton(symbol: "chevron.left", label: "Back to all cameras", fill: theme.surface, action: onClose)
+            // Sideways there's only room for one line.
+            let words = height == .compact ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            words {
+                Text(current.camera.name).display(height == .compact ? 20 : 27).lineLimit(1).minimumScaleFactor(0.6)
+                    .accessibilityIdentifier("viewer-name")
+                    .contentTransition(.opacity)
+                Group {
+                    if let playback, isLookingBack {
+                        if height == .compact { RecordedTime(playback: playback) } else { Text("Recorded").foregroundStyle(Color.quiet) }
+                    } else {
+                        Status(model: current, isFullQuality: full?.state == .live)
+                    }
+                }
+                .font(.subheadline)
+            }
+            .padding(.leading, 4)
+            Spacer(minLength: 0)
+            if let playback, isLookingBack {
+                PastButtons(playback: playback, hasOthers: store.models.count > 1, onClip: copy, onTogether: openTogether)
+            }
+            if isTour {
+                RoundButton(symbol: "pause.rectangle.fill", label: "Stay on this camera", fill: theme.surface) { isTour = false }.foregroundStyle(theme.accent)
+            }
+            if canListen, full?.hasSound == true {
+                RoundButton(symbol: wantsSound ? "speaker.wave.2.fill" : "speaker.slash.fill", label: "Sound", fill: theme.surface) { wantsSound.toggle() }
+                    .symbolEffect(.pulse, isActive: wantsSound && !speaker.isPlaying)
+                    .accessibilityValue(!wantsSound ? "Off" : speaker.isPlaying ? "On" : "Starting")
+            }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 12)
+        .padding(.top, 4)
         .modifier(Bar(edge: .top))
     }
 
@@ -394,26 +424,15 @@ private struct Shade: View {
     }
 }
 
-/// What the controls at the top or bottom are on.
+/// Behind the controls that are over the picture.
 struct Bar: ViewModifier {
     let edge: VerticalEdge
-    @Environment(\.look) private var look
 
     func body(content: Content) -> some View {
-        if look == .glow {
-            let shape = RoundedRectangle(cornerRadius: edge == .top ? 26 : 30, style: .continuous)
-            content
-                .padding(.vertical, edge == .top ? 4 : 8)
-                .clipShape(shape)
-                .glass(shape)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-        } else {
-            content
-                .padding(.top, edge == .top ? 0 : 12)
-                .padding(.bottom, edge == .top ? 12 : 4)
-                .background(Shade(from: edge))
-        }
+        content
+            .padding(.top, edge == .top ? 0 : 12)
+            .padding(.bottom, edge == .top ? 12 : 4)
+            .background(Shade(from: edge))
     }
 }
 
@@ -426,10 +445,10 @@ private struct CameraStrip: View {
     var body: some View {
         ScrollViewReader { reader in
             ScrollView(.horizontal) {
-                HStack(spacing: 8) {
+                HStack(spacing: 4) {
                     ForEach(models) { model in
                         let isShown = model.id == selection
-                        Button { withAnimation { selection = model.id } } label: {
+                        Button { withAnimation(.springy) { selection = model.id } } label: {
                             theme.surface
                                 .overlay {
                                     ZStack {
@@ -438,12 +457,13 @@ private struct CameraStrip: View {
                                     }
                                     .aspectRatio(model.aspect, contentMode: .fit)
                                 }
-                                .frame(width: 84, height: 50)
-                                .clipShape(.rect(cornerRadius: 8))
-                                .padding(3)
-                                .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(isShown ? theme.accent : .clear, lineWidth: 2) }
+                                .frame(width: isShown ? 98 : 78, height: isShown ? 58 : 46)
+                                .clipShape(.rect(cornerRadius: isShown ? 14 : 12, style: .continuous))
+                                .padding(4)
+                                .overlay { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(theme.accent, lineWidth: 2.5).opacity(isShown ? 1 : 0) }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(Press(depth: 0.92))
+                        .animation(.springy, value: isShown)
                         .accessibilityLabel("Show \(model.camera.name)")
                         .accessibilityAddTraits(isShown ? .isSelected : [])
                     }
@@ -462,11 +482,34 @@ private struct CameraStrip: View {
 
 private struct RecordedTime: View {
     let playback: Playback
+    var isOnPanel = false
 
     var body: some View {
-        Text("\(TimeText.day(playback.position, now: playback.now)) \(TimeText.time(playback.position))")
-            .monospacedDigit()
-            .accessibilityIdentifier("recorded-time")
+        let text = "\(TimeText.day(playback.position, now: playback.now)) \(TimeText.time(playback.position))"
+        Group {
+            if isOnPanel { ClockFace(text: text, rolls: !playback.isScrubbing) } else { Text(text).monospacedDigit() }
+        }
+        .accessibilityIdentifier("recorded-time")
+    }
+}
+
+/// What it was that's being played back, on its colour.
+private struct MotionName: View {
+    let motion: Motion
+
+    var body: some View {
+        let kind = motion.known.first ?? .other
+        Label(motion.seen?.name ?? motion.name, systemImage: kind.symbol)
+            .font(.callout.weight(.semibold))
+            .lineLimit(1)
+            .foregroundStyle(.black)
+            .padding(.horizontal, 18)
+            .frame(minHeight: 42)
+            .background(kind.hue, in: .capsule)
+            .padding(.horizontal, 16)
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("playing-motion")
     }
 }
 
@@ -481,7 +524,7 @@ private struct LiveProblem: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
-                .background(theme.surface, in: .rect(cornerRadius: 18))
+                .background(theme.surface, in: .rect(cornerRadius: 22, style: .continuous))
                 .padding(32)
                 .accessibilityIdentifier("live-problem")
         }
@@ -506,7 +549,7 @@ private struct PlaybackMessage: View {
             .multilineTextAlignment(.center)
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(theme.surface, in: .rect(cornerRadius: 18))
+            .background(theme.surface, in: .rect(cornerRadius: 22, style: .continuous))
             .padding(32)
     }
 }
@@ -538,46 +581,44 @@ struct RecorderMessage: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        if let message = recorder.message {
-            Label(message, systemImage: recorder.symbol)
-                .font(.subheadline)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(theme.surface, in: .rect(cornerRadius: 18))
-                .padding(.horizontal, 24)
-                .allowsHitTesting(false)
+        ZStack {
+            if let message = recorder.message {
+                Label(message, systemImage: recorder.symbol)
+                    .font(.subheadline.weight(.medium))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 12)
+                    .background(theme.surface, in: .rect(cornerRadius: 22, style: .continuous))
+                    .shadow(color: .black.opacity(0.5), radius: 14, y: 5)
+                    .padding(.horizontal, 24)
+                    .transition(.scale(scale: 0.7).combined(with: .opacity))
+            }
         }
-    }
-}
-
-struct BarButton: View {
-    let symbol: String
-    let label: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) { Image(systemName: symbol).font(.title2).frame(width: 48, height: 44) }
-            .accessibilityLabel(label)
+        .animation(.springy, value: recorder.message)
+        .allowsHitTesting(false)
     }
 }
 
 private struct RecordButton: View {
     let isRecording: Bool
     let canCapture: Bool
+    let size: Double
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             ZStack {
-                Circle().strokeBorder(.white, lineWidth: 2.5).frame(width: 34, height: 34)
-                RoundedRectangle(cornerRadius: isRecording ? 3 : 12)
+                Circle().strokeBorder(.white, lineWidth: size * 0.055)
+                RoundedRectangle(cornerRadius: isRecording ? size * 0.09 : size * 0.4, style: .continuous)
                     .fill(.red)
-                    .frame(width: isRecording ? 14 : 24, height: isRecording ? 14 : 24)
+                    .frame(width: size * (isRecording ? 0.4 : 0.78), height: size * (isRecording ? 0.4 : 0.78))
             }
-            .frame(width: 48, height: 44)
-            .opacity(canCapture || isRecording ? 1 : 0.35)
+            .frame(width: size, height: size)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(.rect)
+            .animation(.springy, value: isRecording)
         }
+        .buttonStyle(Press())
         .disabled(!canCapture && !isRecording)
         .accessibilityLabel(isRecording ? "Stop recording" : "Record")
     }
@@ -611,11 +652,8 @@ private struct SpeedMenu: View, Equatable {
                 Text(Self.name(ofSpeed: playback.speed)).monospacedDigit()
             }
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(playback.speed == 1 && !playback.skipsQuiet ? .white : theme.accent)
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .background(.white.opacity(0.14), in: .capsule)
-            .frame(minHeight: 44)
+            .foregroundStyle(playback.speed == 1 && !playback.skipsQuiet ? .white : .black)
+            .pill(playback.speed == 1 && !playback.skipsQuiet ? .white.opacity(0.11) : theme.accent)
         }
         .accessibilityLabel("Speed")
         .accessibilityValue(Self.name(ofSpeed: playback.speed) + (!playback.skipsQuiet ? "" : hasEvents ? ", skipping to events" : ", skipping to motion"))
@@ -628,36 +666,19 @@ private struct SpeedMenu: View, Equatable {
 private struct PastButtons: View {
     let playback: Playback
     let hasOthers: Bool
-    var isSmall = false
     let onClip: (Motion) -> Void
     let onTogether: () -> Void
+    @Environment(\.theme) private var theme
 
     var body: some View {
-        HStack(spacing: isSmall ? 0 : 10) {
+        HStack(spacing: 8) {
             if let motion = playback.moving {
-                button("Save or send", "square.and.arrow.up") { onClip(motion) }.transition(.opacity)
+                RoundButton(symbol: "square.and.arrow.up", label: "Save or send", fill: theme.surface) { onClip(motion) }
+                    .transition(.scale(scale: 0.4).combined(with: .opacity))
             }
-            if hasOthers { button("With other cameras", "rectangle.split.2x2", action: onTogether) }
+            if hasOthers { RoundButton(symbol: "rectangle.split.2x2.fill", label: "With other cameras", fill: theme.surface, action: onTogether) }
         }
-        .animation(.easeOut(duration: 0.2), value: playback.moving == nil)
-    }
-
-    @ViewBuilder private func button(_ text: String, _ symbol: String, action: @escaping () -> Void) -> some View {
-        if isSmall {
-            Button(action: action) { Image(systemName: symbol).font(.body).frame(width: 44, height: 44) }.accessibilityLabel(text)
-        } else {
-            Button(action: action) {
-                Label(text, systemImage: symbol)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                    .padding(.horizontal, 14)
-                    .frame(height: 40)
-                    .background(.black.opacity(0.6), in: .capsule)
-                    .overlay { Capsule().strokeBorder(.white.opacity(0.16)) }
-                    .contentShape(.capsule)
-            }
-            .buttonStyle(.plain)
-        }
+        .animation(.springy, value: playback.moving == nil)
     }
 }
 
@@ -694,33 +715,39 @@ private struct ControlBar: View {
     }
 
     var body: some View {
-        VStack(spacing: 2) {
-            if let frigate, height != .compact { SeenStrip(playback: playback, frigate: frigate, playing: playing, onPick: go).equatable() }
+        Group {
             if height == .compact {
-                HStack(spacing: playback.isActive ? 12 : 28) {
-                    day.frame(maxWidth: .infinity, alignment: .leading)
-                    buttons
-                    liveButton.frame(maxWidth: .infinity, alignment: .trailing)
+                VStack(spacing: 2) {
+                    HStack(spacing: playback.isActive ? 12 : 28) {
+                        day.frame(maxWidth: .infinity, alignment: .leading)
+                        HStack(spacing: 6) { buttons }
+                        liveButton.frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                    .padding(.horizontal, 16)
+                    timeline.frame(height: 64)
                 }
-                .padding(.horizontal, 16)
+                .modifier(Bar(edge: .bottom))
             } else {
-                HStack { buttons }.padding(.horizontal, 16).padding(.top, 6)
-                HStack {
-                    day
-                    Spacer()
-                    liveButton
+                VStack(spacing: 0) {
+                    if let frigate { SeenStrip(playback: playback, frigate: frigate, playing: playing, onPick: go).equatable() }
+                    TimePanel { clock } content: {
+                        timeline.frame(height: 94)
+                        HStack(spacing: 0) { buttons }
+                            .padding(.horizontal, 12)
+                            .padding(.top, 10)
+                            .animation(.springy, value: playback.isActive)
+                        HStack(spacing: 8) {
+                            day
+                            Spacer(minLength: 0)
+                            liveButton
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 10)
+                        .padding(.bottom, 2)
+                    }
                 }
-                .padding(.horizontal, 16)
             }
-
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                FootageTimeline(time: playback.isActive ? playback.position : playback.now, now: playback.now,
-                                footage: playback.footage, motion: playback.motion, theme: theme,
-                                onDrag: drag, onRelease: go)
-            }
-            .frame(height: 64)
         }
-        .modifier(Bar(edge: .bottom))
         .onChange(of: frigate?.latest) { Task { await playback.lookAgain() } }
         .onAppear { Task { await playback.lookAgain() } } // it may have been out of sight
         .sheet(isPresented: $picksDay) {
@@ -738,67 +765,109 @@ private struct ControlBar: View {
         }
     }
 
-    @ViewBuilder private var buttons: some View {
-        BarButton(symbol: "camera", label: "Take photo", action: onPhoto).disabled(!canCapture)
-        if height != .compact { Spacer() }
+    @ViewBuilder private var clock: some View {
         if playback.isActive {
-            let isPaused = ![.loading, .playing].contains(playback.state)
-            skip("backward.end.fill", hasEvents ? "Previous event" : "Previous motion", isNext: false)
-            BarButton(symbol: "gobackward.10", label: "Back 10 seconds") { go(to: playback.position - 10) }
-            BarButton(symbol: isPaused ? "play.fill" : "pause.fill", label: isPaused ? "Play" : "Pause") {
-                if isPaused { return playback.resume() }
-                recorder.stop()
-                playback.pause()
-            }
-            BarButton(symbol: "goforward.10", label: "Forward 10 seconds") { go(to: playback.position + 10) }
-            skip("forward.end.fill", hasEvents ? "Next event" : "Next motion", isNext: true)
+            RecordedTime(playback: playback, isOnPanel: true)
         } else {
-            BarButton(symbol: "gobackward.30", label: "Replay the last 30 seconds") { go(to: playback.now - 30) }
+            TimelineView(.periodic(from: .now, by: 1)) { _ in ClockFace(text: TimeText.time(playback.now), isLive: true) }
+                .accessibilityIdentifier("clock")
+        }
+    }
+
+    private var timeline: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            FootageTimeline(time: playback.isActive ? playback.position : playback.now, now: playback.now,
+                            footage: playback.footage, motion: playback.motion, line: playback.isActive ? theme.accent : .live,
+                            onDrag: drag, onRelease: go)
+        }
+        .fadingEdges()
+    }
+
+    /// Sideways they're smaller, over the picture.
+    private var isSmall: Bool { height == .compact }
+
+    @ViewBuilder private var buttons: some View {
+        if playback.isActive { pastButtons } else { liveButtons }
+    }
+
+    /// Recording is in the middle, with the rest shared out on either side.
+    @ViewBuilder private var liveButtons: some View {
+        let size = isSmall ? 44.0 : 52.0
+        beside {
+            RoundButton(symbol: "camera.fill", label: "Take photo", size: size, action: onPhoto).disabled(!canCapture)
+            RoundButton(symbol: "gobackward.30", label: "Replay the last 30 seconds", size: size) { go(to: playback.now - 30) }
+        }
+        RecordButton(isRecording: recorder.isRecording, canCapture: canCapture, size: isSmall ? 44 : 74, action: onRecord)
+        beside {
+            if let talker { TalkButton(talker: talker, size: size, onHold: onTalk) }
             if FloatingPicture.isPossible {
-                if height != .compact { Spacer() }
-                BarButton(symbol: "pip.enter", label: "Floating picture", action: onFloat).disabled(!canCapture)
-            }
-            if let talker {
-                if height != .compact { Spacer() }
-                TalkButton(talker: talker, onHold: onTalk)
+                RoundButton(symbol: "pip.enter", label: "Floating picture", size: size, action: onFloat).disabled(!canCapture)
             }
         }
-        if height != .compact { Spacer() }
-        RecordButton(isRecording: recorder.isRecording, canCapture: canCapture, action: onRecord)
     }
+
+    @ViewBuilder private func beside<Buttons: View>(@ViewBuilder _ buttons: () -> Buttons) -> some View {
+        if isSmall { buttons() } else { Evenly { buttons() }.frame(maxWidth: .infinity) }
+    }
+
+    @ViewBuilder private var pastButtons: some View {
+        let isPaused = ![.loading, .playing].contains(playback.state), size = 44.0
+        RoundButton(symbol: "camera.fill", label: "Take photo", size: size, fill: .clear, action: onPhoto).disabled(!canCapture)
+        gap
+        skip("backward.end.fill", hasEvents ? "Previous event" : "Previous motion", isNext: false)
+        gap
+        RoundButton(symbol: "gobackward.10", label: "Back 10 seconds", size: size) { go(to: playback.position - 10) }
+        gap
+        RoundButton(symbol: isPaused ? "play.fill" : "pause.fill", label: isPaused ? "Play" : "Pause", size: isSmall ? 44 : 74, fill: theme.accent) {
+            if isPaused { return playback.resume() }
+            recorder.stop()
+            playback.pause()
+        }
+        .foregroundStyle(.black)
+        gap
+        RoundButton(symbol: "goforward.10", label: "Forward 10 seconds", size: size) { go(to: playback.position + 10) }
+        gap
+        skip("forward.end.fill", hasEvents ? "Next event" : "Next motion", isNext: true)
+        gap
+        RecordButton(isRecording: recorder.isRecording, canCapture: canCapture, size: 40, action: onRecord)
+    }
+
+    @ViewBuilder private var gap: some View { if !isSmall { Spacer(minLength: 0) } }
 
     private func skip(_ symbol: String, _ label: String, isNext: Bool) -> some View {
         let time = playback.motion(isNext)
-        return Button { if let time { go(to: time) } } label: { Image(systemName: symbol).font(.body).frame(width: 36, height: 44) }
-            .accessibilityLabel(label)
-            .disabled(time == nil)
+        return RoundButton(symbol: symbol, label: label, size: 44) { if let time { go(to: time) } }.disabled(time == nil)
     }
 
     private var day: some View {
-        HStack(spacing: 20) {
+        HStack(spacing: 8) {
             Button { picksDay = true } label: {
-                Label(playback.isActive ? TimeText.day(playback.position, now: playback.now) : "Today", systemImage: "calendar")
-                    .frame(minHeight: 44)
+                // Looking back, the day is with the time already.
+                let label = Label(playback.isActive ? TimeText.day(playback.position, now: playback.now) : "Today", systemImage: "calendar")
+                if playback.isActive || isSmall { label.labelStyle(.iconOnly).pill() } else { label.pill() }
             }
             .accessibilityIdentifier("day")
             Button { showsMotion = true } label: {
+                let isPicky = !playback.chosen.isEmpty
                 // Sideways, there's only room for its picture.
-                let symbol = !playback.chosen.isEmpty ? "line.3.horizontal.decrease.circle.fill" : hasEvents ? "person.crop.rectangle.stack" : "figure.walk.motion"
-                let label = Label(hasEvents ? "Events" : "Motion", systemImage: symbol).frame(minWidth: 30, minHeight: 44)
-                if height == .compact { label.labelStyle(.iconOnly) } else { label }
+                let label = Label(hasEvents ? "Events" : "Motion", systemImage: isPicky ? "line.3.horizontal.decrease" : hasEvents ? "person.crop.rectangle.stack" : "figure.walk.motion")
+                    .foregroundStyle(isPicky ? .black : .white)
+                Group { if isSmall { label.labelStyle(.iconOnly) } else { label } }.pill(isPicky ? theme.accent : .white.opacity(0.11))
             }
             .accessibilityValue(playback.chosen.isEmpty ? "" : "Only some kinds")
         }
-        .font(.subheadline)
-        .lineLimit(1)
+        .buttonStyle(Press(depth: 0.92))
+        .font(.subheadline.weight(.semibold))
         .fixedSize()
     }
 
     @ViewBuilder private var liveButton: some View {
         if playback.isActive {
-            HStack(spacing: 14) {
+            HStack(spacing: 8) {
                 SpeedMenu(playback: playback, hasEvents: hasEvents, onMove: onMove).equatable()
-                Button("Go live", action: onLive).font(.subheadline.weight(.semibold)).foregroundStyle(theme.accent).frame(minHeight: 44)
+                Button(action: onLive) { Text("Go live").foregroundStyle(.black).pill(.live) }
+                    .buttonStyle(Press(depth: 0.92))
+                    .font(.subheadline.weight(.bold))
             }
             .fixedSize()
         } else {
@@ -818,6 +887,26 @@ private struct ControlBar: View {
         }
         onMove()
         playback.play(from: time)
+    }
+}
+
+/// The same space before, between and after.
+private struct Evenly: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let least: CGFloat = sizes.map(\.width).reduce(0, +)
+        return CGSize(width: max(least, proposal.width ?? least), height: sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let used: CGFloat = sizes.map(\.width).reduce(0, +)
+        let gap = max(0, bounds.width - used) / CGFloat(subviews.count + 1)
+        var x = bounds.minX + gap
+        for (view, size) in zip(subviews, sizes) {
+            view.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(size))
+            x += size.width + gap
+        }
     }
 }
 

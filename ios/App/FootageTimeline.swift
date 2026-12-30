@@ -1,14 +1,15 @@
 import SwiftUI
 
-/// A strip of time to drag through. Lighter stretches have footage, and bright
-/// ones have motion. The line in the middle marks the time being shown, and the
-/// right-hand end is now.
+/// A strip of time to drag through. Hatched stretches have footage, and each
+/// block is something that moved, in the colour of what it was. The line in the
+/// middle marks the time being shown, and the right-hand end is now.
 struct FootageTimeline: UIViewRepresentable {
     let time: Date
     let now: Date
     let footage: [Footage]
     let motion: [Motion]
-    let theme: Theme
+    /// The colour of the line in the middle.
+    let line: Color
     let onDrag: (Date) -> Void
     let onRelease: (Date) -> Void
 
@@ -17,7 +18,7 @@ struct FootageTimeline: UIViewRepresentable {
     func updateUIView(_ view: TimelineScroller, context _: Context) {
         view.onDrag = onDrag
         view.onRelease = onRelease
-        view.update(time: time, now: now, footage: footage, motion: motion.map(\.span), accent: UIColor(theme.accent))
+        view.update(time: time, now: now, footage: footage, motion: motion, line: UIColor(line))
     }
 }
 
@@ -66,12 +67,12 @@ final class TimelineScroller: UIView, UIScrollViewDelegate {
         follow(time)
     }
 
-    func update(time: Date, now: Date, footage: [Footage], motion: [Footage], accent: UIColor) {
+    func update(time: Date, now: Date, footage: [Footage], motion: [Motion], line: UIColor) {
         self.now = now
         strip.now = now
         strip.footage = footage
         strip.motion = motion
-        strip.accent = accent
+        strip.line = line
         if isDragging || isPinching { strip.setNeedsDisplay() } else { follow(time) }
     }
 
@@ -134,47 +135,107 @@ private final class TimelineStrip: UIView {
     var time = Date.now
     var now = Date.now
     var footage: [Footage] = []
-    var motion: [Footage] = []
-    var accent = UIColor.white
+    var motion: [Motion] = []
+    var line = UIColor.white
     var pointsPerSecond = 4.0 / 60
 
     private static let steps: [Double] = [60, 300, 600, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86400]
     private static let label: [NSAttributedString.Key: Any] = [
-        .font: UIFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular), .foregroundColor: UIColor(white: 0.7, alpha: 1),
+        .font: UIFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium), .foregroundColor: UIColor(white: 1, alpha: 0.6),
     ]
+    private static let colours = Dictionary(uniqueKeysWithValues: Motion.Kind.allCases.map { ($0, UIColor($0.hue)) })
+    private static let symbols = Dictionary(uniqueKeysWithValues: Motion.Kind.allCases.map {
+        ($0, UIImage(systemName: $0.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))?.withTintColor(.black, renderingMode: .alwaysOriginal))
+    })
+    private static let hatchSize = 7.0
+    private static let hatch: UIColor = {
+        let size = hatchSize
+        return UIColor(patternImage: UIGraphicsImageRenderer(size: CGSize(width: size, height: size)).image { _ in
+            UIColor(white: 1, alpha: 0.09).setFill()
+            UIRectFill(CGRect(x: 0, y: 0, width: size, height: size))
+            let lines = UIBezierPath()
+            for x in [-size, 0, size] {
+                lines.move(to: CGPoint(x: x - 1, y: size + 1))
+                lines.addLine(to: CGPoint(x: x + size + 1, y: -1))
+            }
+            lines.lineWidth = 1.6
+            UIColor(white: 1, alpha: 0.1).setStroke()
+            lines.stroke()
+        })
+    }()
 
     override func draw(_: CGRect) {
+        guard let context = UIGraphicsGetCurrentContext() else { return }
         let middle = bounds.midX
         func x(_ date: Date) -> Double { middle + date.timeIntervalSince(time) * pointsPerSecond }
-        let bar = CGRect(x: 0, y: 22, width: bounds.width, height: bounds.height - 30)
+        let bar = CGRect(x: 0, y: 8, width: bounds.width, height: bounds.height - 30)
 
-        UIColor(white: 1, alpha: 0.1).setFill()
-        UIRectFill(CGRect(x: 0, y: bar.minY, width: max(0, min(bounds.width, x(now))), height: bar.height))
-        func fill(_ stretch: Footage) {
-            let left = max(0, x(stretch.start)), right = min(bounds.width, x(stretch.end))
-            if right > left { UIRectFill(CGRect(x: left, y: bar.minY, width: max(1.5, right - left), height: bar.height)) }
+        // Time goes on where nothing was recorded.
+        UIColor(white: 1, alpha: 0.14).setFill()
+        UIRectFill(CGRect(x: 0, y: bar.midY - 1, width: max(0, min(bounds.width, x(now))), height: 2))
+
+        /// The part of it that's in sight, and a little more so its ends stay out of sight.
+        func place(_ span: Footage, atLeast least: Double) -> CGRect? {
+            let left = max(-30, x(span.start)), right = min(bounds.width + 30, x(span.end))
+            guard right >= left, right > -30, left < bounds.width + 30 else { return nil }
+            return CGRect(x: left, y: bar.minY, width: max(least, right - left), height: bar.height)
         }
-        accent.withAlphaComponent(0.34).setFill()
-        footage.forEach(fill)
-        accent.setFill()
-        motion.forEach(fill)
+        // The lines move with the footage.
+        context.setPatternPhase(CGSize(width: x(Date(timeIntervalSinceReferenceDate: 0)).truncatingRemainder(dividingBy: Self.hatchSize), height: 0))
+        for stretch in footage {
+            guard let place = place(stretch, atLeast: 1.5) else { continue }
+            let shape = UIBezierPath(roundedRect: place, cornerRadius: min(9, place.width / 2))
+            context.setBlendMode(.clear)
+            shape.fill()
+            context.setBlendMode(.normal)
+            Self.hatch.setFill()
+            shape.fill()
+        }
 
-        let step = Self.steps.first { $0 * pointsPerSecond >= 64 } ?? 86400
+        // Rules someone drew matter most, so they go on top.
+        for isRule in [false, true] {
+            for one in motion {
+                guard let kind = one.known.first, Motion.Kind.rules.contains(kind) == isRule, let place = place(one.span, atLeast: 5) else { continue }
+                // A gap around each keeps neighbours apart.
+                context.setBlendMode(.clear)
+                UIBezierPath(roundedRect: place.insetBy(dx: -1.5, dy: 0), cornerRadius: min(9, place.width / 2 + 1.5)).fill()
+                context.setBlendMode(.normal)
+                Self.colours[kind]?.setFill()
+                UIBezierPath(roundedRect: place, cornerRadius: min(9, place.width / 2)).fill()
+                if place.width >= 30, let symbol = Self.symbols[kind] ?? nil {
+                    symbol.draw(at: CGPoint(x: place.midX - symbol.size.width / 2, y: place.midY - symbol.size.height / 2))
+                }
+            }
+        }
+
+        let step = Self.steps.first { $0 * pointsPerSecond >= 72 } ?? 86400
         var tick = (time.timeIntervalSinceReferenceDate - middle / pointsPerSecond) / step
         tick.round(.down)
         while true {
             let date = Date(timeIntervalSinceReferenceDate: tick * step)
             let at = x(date)
             if at > bounds.width + 40 || date > now { break }
-            UIColor(white: 0, alpha: 0.5).setFill()
-            UIRectFill(CGRect(x: at, y: bar.minY, width: 1, height: bar.height))
             let isMidnight = NVRTime.startOfDay(date) == date
             let text = NSAttributedString(string: isMidnight ? TimeText.day(date, now: now) : TimeText.short(date), attributes: Self.label)
-            text.draw(at: CGPoint(x: at - text.size().width / 2, y: 4))
+            text.draw(at: CGPoint(x: at - text.size().width / 2, y: bar.maxY + 6))
             tick += 1
         }
 
-        UIColor.white.setFill()
-        UIBezierPath(roundedRect: CGRect(x: middle - 1.5, y: bar.minY - 4, width: 3, height: bar.height + 8), cornerRadius: 1.5).fill()
+        let needle = CGRect(x: middle - 1.5, y: 0, width: 3, height: bar.maxY + 3)
+        context.setBlendMode(.clear)
+        UIRectFill(needle.insetBy(dx: -1.5, dy: 0))
+        context.setBlendMode(.normal)
+        line.setFill()
+        UIBezierPath(roundedRect: needle, byRoundingCorners: [.bottomLeft, .bottomRight], cornerRadii: CGSize(width: 1.5, height: 1.5)).fill()
+    }
+}
+
+extension View {
+    /// Time runs on past both edges of the screen.
+    func fadingEdges() -> some View {
+        mask {
+            LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.07),
+                                   .init(color: .black, location: 0.93), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing)
+        }
     }
 }

@@ -28,7 +28,8 @@ struct SeenPicture: View {
             if let picture {
                 Image(uiImage: picture).resizable().scaledToFill()
             } else {
-                Image(systemName: seen.kind.symbol).foregroundStyle(theme.accent)
+                seen.kind.hue
+                Image(systemName: seen.kind.symbol).fontWeight(.semibold).foregroundStyle(.black)
             }
         }
         // The picture is cut to the shape it's given, not the other way round.
@@ -82,7 +83,7 @@ struct SeenStrip: View, Equatable {
         let all = Array(playback.motion.filter { $0.seen != nil }.suffix(80).reversed())
         if !all.isEmpty {
             ScrollView(.horizontal) {
-                LazyHStack(spacing: 10) {
+                LazyHStack(spacing: 8) {
                     ForEach(all, id: \.seen?.id) { motion in
                         if let seen = motion.seen { item(motion, seen) }
                     }
@@ -90,8 +91,8 @@ struct SeenStrip: View, Equatable {
                 .padding(.horizontal, 16)
             }
             .scrollIndicators(.hidden)
-            .frame(height: 76)
-            .padding(.top, 4)
+            .frame(height: 84)
+            .padding(.bottom, 10)
         }
     }
 
@@ -100,16 +101,17 @@ struct SeenStrip: View, Equatable {
         let time = TimeText.brief(motion.span.start, now: playback.now)
         return Button { onPick(motion.span.start - 3) } label: {
             VStack(spacing: 5) {
-                SeenPicture(seen: seen, frigate: frigate)
-                    .frame(width: 54, height: 54)
+                SeenPicture(seen: seen, frigate: frigate, corner: 18)
+                    .frame(width: 60, height: 60)
                     .overlay {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(isPlaying ? theme.accent : .white.opacity(0.14), lineWidth: isPlaying ? 2.5 : 1)
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .strokeBorder(isPlaying ? theme.accent : .white.opacity(0.14), lineWidth: isPlaying ? 3 : 1)
                     }
-                Text(time).font(.caption2).monospacedDigit().lineLimit(1).fixedSize()
+                Text(time).font(.caption2.weight(.medium)).monospacedDigit().lineLimit(1).fixedSize()
                     .foregroundStyle(isPlaying ? theme.accent : .quiet)
             }
         }
+        .buttonStyle(Press(depth: 0.9))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(seen.name) at \(time)")
         .accessibilityAddTraits(isPlaying ? [.isButton, .isSelected] : .isButton)

@@ -56,12 +56,16 @@ jobs:
       - uses: actions/upload-artifact@v6
         with: { name: Cameras-ipa, path: ios/Cameras.ipa, if-no-files-found: error }
 
-  app:
+  # The tests are shared out between four phones, or they'd take over an hour.
+  phone:
     runs-on: macos-26
-    timeout-minutes: 85
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: { part: [0, 1, 2, 3] }
     # The others needn't wait for these long tests.
     concurrency:
-      group: app-${{ github.ref }}
+      group: app-${{ github.ref }}-${{ matrix.part }}
       cancel-in-progress: false
     defaults:
       run: { working-directory: ios }
@@ -115,7 +119,11 @@ jobs:
             [ "$load" -lt "$(sysctl -n hw.ncpu)" ] && break
             sleep 5
           done
-          use -resultBundlePath result.xcresult test-without-building
+          # Every fourth of them, so a new test is always in one part or another
+          tests=$(grep -oE 'func test[A-Za-z]+\(\)' UITests/CamerasUITests.swift | tr -d '()' | awk '{print $2}' | sort |
+            awk 'NR % 4 == ${{ matrix.part }} {print "-only-testing:CamerasUITests/CamerasUITests/" $1}')
+          echo "$tests"
+          use -resultBundlePath result.xcresult $tests test-without-building
       - name: Collect screenshots and timings
         if: always()
         run: |
@@ -130,7 +138,17 @@ jobs:
           mkdir -p shots/photos
           find ~/Library/Developer/CoreSimulator/Devices/"$DEVICE"/data/Media/DCIM -newer started -type f -exec cp {} shots/photos/ \;
           ls -la shots/photos
-          test "$(find shots/photos -iname '*.mp4' | wc -l)" -eq 6
       - uses: actions/upload-artifact@v6
         if: always()
-        with: { name: screenshots, path: ios/shots }
+        with: { name: "screenshots-${{ matrix.part }}", path: ios/shots }
+
+  # Whether they all passed, and all the videos they saved are there.
+  app:
+    needs: phone
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.phone.result }}" = success
+      - uses: actions/download-artifact@v7
+        with: { pattern: screenshots-*, path: shots }
+      - run: test "$(find shots -path '*/photos/*' -iname '*.mp4' | wc -l)" -eq 6

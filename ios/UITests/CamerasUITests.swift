@@ -59,15 +59,17 @@ final class CamerasUITests: XCTestCase {
 
     /// Colours from across the middle of the screen, as red, green and blue.
     private func colours() -> [[UInt8]] {
+        // Upright, a camera on its own is above the middle, between its name and its controls.
+        let down = app.staticTexts["viewer-name"].exists && app.frame.height > app.frame.width ? 0.36 : 0.5
         let image = XCUIScreen.main.screenshot().image.cgImage!
-        return stride(from: 0.1, to: 1, by: 0.2).map { colour(of: image, at: $0) }
+        return stride(from: 0.1, to: 1, by: 0.2).map { colour(of: image, at: $0, down) }
     }
 
-    private func colour(of image: CGImage, at across: Double) -> [UInt8] {
+    private func colour(of image: CGImage, at across: Double, _ down: Double) -> [UInt8] {
         var pixel = [UInt8](repeating: 0, count: 4)
         let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
                                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        context.draw(image, in: CGRect(x: -Int(Double(image.width) * across), y: -image.height / 2, width: image.width, height: image.height))
+        context.draw(image, in: CGRect(x: -Int(Double(image.width) * across), y: -Int(Double(image.height) * (1 - down)), width: image.width, height: image.height))
         return Array(pixel[0..<3])
     }
 
@@ -251,7 +253,18 @@ final class CamerasUITests: XCTestCase {
         waitFor(app.staticTexts["headline"], label: "All 4 live")
         openSettings()
         XCTAssert(app.buttons["Glow"].waitForExistence(timeout: 5))
-        XCTAssert(app.buttons["Simple"].isSelected)
+        XCTAssert(app.buttons["Bold"].isSelected)
+        app.buttons["Simple"].tap()
+        app.buttons["Done"].tap()
+        sleep(2)
+        shot("xaa simple, large")
+        app.buttons["Smaller pictures"].tap()
+        XCTAssert(app.buttons["Larger pictures"].waitForExistence(timeout: 3))
+        sleep(1)
+        shot("xab simple, small")
+        XCTAssertEqual(camera(1).frame.width, camera(2).frame.width, accuracy: 1)
+        app.buttons["Larger pictures"].tap()
+        openSettings()
         app.buttons["Glow"].tap()
         sleep(1)
         shot("xa looks")
@@ -301,7 +314,7 @@ final class CamerasUITests: XCTestCase {
             shot("xh glow, \(theme)")
             openSettings()
         }
-        app.buttons["Simple"].tap()
+        app.buttons["Bold"].tap()
         app.buttons["Done"].tap()
         waitFor(app.staticTexts["headline"], label: "All 4 live")
     }

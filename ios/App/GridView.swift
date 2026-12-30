@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Every camera at once, edge to edge like a wall of monitors.
+/// Every camera at once.
 struct GridView: View {
     let store: Store
     let lock: Lock
@@ -9,46 +9,52 @@ struct GridView: View {
     @State private var isTour = false
     @State private var mover = Mover()
     @State private var showsSettings = false
+    /// The only house to show, or all of them.
+    @State private var house: Int?
+    /// The camera that's open, or was last. It goes back to its place on the wall.
+    @State private var grown = 0
+    @Namespace private var space
     @AppStorage("largePictures") private var isLarge = true
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.theme) private var theme
     @Environment(\.look) private var look
 
+    private var sites: [Site] { store.sites.filter { house == nil || $0.id == house } }
+    /// The cameras on the wall.
+    private var models: [CameraModel] { house == nil ? store.models : store.models.filter { store.site(of: $0)?.id == house } }
+
     var body: some View {
         VStack(spacing: 0) {
             header
             ScrollView {
                 VStack(spacing: 0) {
-                    if store.isMixed {
-                        ForEach(store.sites.filter { $0.loginRejected || $0.problem != nil }) { site in
-                            title(site)
-                            note(site)
-                        }
-                        wall(store.models)
-                    } else {
-                        ForEach(store.sites) { site in
-                            if store.sites.count > 1 { title(site) }
-                            note(site)
-                            wall(site.models)
-                        }
+                    if let frigate = store.frigate, !frigate.recent.isEmpty, let camera = models.first(where: { $0.id == frigate.saved.model }) {
+                        SeenCard(frigate: frigate, camera: camera.camera.name) { Wanted.shared.show(camera.id, at: $0) }
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, store.sites.count > 1 && !store.isMixed ? 4 : 10)
                     }
+                    walls
+                        .padding(.horizontal, look.margin)
+                        .background(HoldToMove(mover: mover))
+                        .overlay(alignment: .topLeading) { lifted }
+                        .coordinateSpace(.named("wall"))
                 }
-                .padding(.horizontal, look.margin)
-                .background(HoldToMove(mover: mover))
-                .overlay(alignment: .topLeading) { lifted }
-                .coordinateSpace(.named("wall"))
             }
             .scrollBounceBehavior(.basedOnSize)
+            .safeAreaInset(edge: .bottom, spacing: 0) { if store.sites.count > 1 { houses } }
         }
         .background { if look == .glow { light } }
         .background(theme.background)
-        .overlay(alignment: .bottom) { RecorderMessage(recorder: store.recorder).padding(.bottom, 16) }
+        .overlay(alignment: .bottom) { RecorderMessage(recorder: store.recorder).padding(.bottom, store.sites.count > 1 ? 84 : 16) }
         .fullScreenCover(isPresented: Binding { open != nil } set: { if !$0 { open = nil } }) {
             ViewerView(store: store, selection: Binding { open ?? 0 } set: { open = $0 }, isTour: $isTour) { open = nil }
                 .environment(\.theme, theme)
                 .environment(\.look, look)
+                .grown(from: grown, in: space)
         }
+        .onChange(of: open) { if let open { grown = open } }
+        .onChange(of: store.sites.map(\.id)) { _, new in if let house, !new.contains(house) { self.house = nil } }
         .onChange(of: Wanted.shared.visit, initial: true) { openWanted() }
         .onAppear {
             mover.onMove = { store.move($0, to: $1) }
@@ -58,8 +64,71 @@ struct GridView: View {
             }
         }
         // Not as each one goes: it may already be somewhere else on the wall.
-        .onChange(of: store.models.map(\.id)) { _, new in mover.frames = mover.frames.filter { new.contains($0.key) } }
+        .onChange(of: models.map(\.id)) { _, new in mover.frames = mover.frames.filter { new.contains($0.key) } }
         .sheet(isPresented: $showsSettings) { SettingsView(store: store, lock: lock) }
+    }
+
+    private var walls: some View {
+        VStack(spacing: 0) {
+            if store.isMixed {
+                ForEach(sites.filter { $0.loginRejected || $0.problem != nil }) { site in
+                    title(site)
+                    note(site)
+                }
+                wall(models)
+            } else {
+                ForEach(sites) { site in
+                    if store.sites.count > 1 { title(site) }
+                    note(site)
+                    wall(site.models)
+                }
+            }
+        }
+    }
+
+    /// Which house's cameras to show. The mark slides to the one that's chosen.
+    private var houses: some View {
+        ViewThatFits(in: .horizontal) {
+            houseNames
+            ScrollView(.horizontal) { houseNames }.scrollIndicators(.hidden)
+        }
+        .clipShape(.capsule)
+        .modifier(Floating())
+        .padding(.horizontal, 16)
+        .padding(.top, 28)
+        .padding(.bottom, 6)
+        .frame(maxWidth: .infinity)
+        .background {
+            LinearGradient(colors: [theme.background.opacity(0), theme.background.opacity(0.85)], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+        }
+        .sensoryFeedback(.selection, trigger: house)
+    }
+
+    private var houseNames: some View {
+        HStack(spacing: 0) {
+            houseName("All", nil)
+            ForEach(store.sites) { houseName($0.name, $0.id) }
+        }
+        .padding(5)
+    }
+
+    private func houseName(_ name: String, _ id: Int?) -> some View {
+        let isChosen = house == id
+        return Button { withAnimation(.springy) { house = id } } label: {
+            Text(name)
+                .font(.callout.weight(.semibold))
+                .lineLimit(1)
+                .foregroundStyle(isChosen ? .black : .white)
+                .padding(.horizontal, 18)
+                .frame(minHeight: 46)
+                .background { if isChosen { Capsule().fill(theme.accent).matchedGeometryEffect(id: "house", in: space) } }
+                .contentShape(.capsule)
+        }
+        .buttonStyle(Press(depth: 0.94))
+        .accessibilityLabel(id == nil ? "All houses" : "Only \(name)")
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 
     /// A camera chosen outside the app.
@@ -79,7 +148,7 @@ struct GridView: View {
     /// The first camera with a picture lights the top of the screen.
     private var light: some View {
         GeometryReader { place in
-            Glow { store.models.first(where: \.isLive)?.stream.picture }
+            Glow { models.first(where: \.isLive)?.stream.picture }
                 .opacity(0.6)
                 .frame(height: place.size.height * 0.55)
                 .mask { LinearGradient(colors: [.black, .black.opacity(0.7), .clear], startPoint: .top, endPoint: .bottom) }
@@ -88,7 +157,7 @@ struct GridView: View {
     }
 
     /// Whether the first camera is larger than the rest.
-    private var hasLead: Bool { look == .glow && columns == 2 && height != .compact }
+    private var hasLead: Bool { look != .simple && columns == 2 && height != .compact }
 
     private func wall(_ models: [CameraModel]) -> some View {
         Wall(columns: columns, gap: look.gap, hasLead: hasLead) {
@@ -97,9 +166,11 @@ struct GridView: View {
                     // Letting go of a camera isn't tapping it.
                     guard mover.lifted == nil else { return }
                     isTour = false
+                    grown = model.id
                     open = model.id
                 } label: { tile(model, isAlone: isAlone(model, in: models)) }
-                    .buttonStyle(TileStyle())
+                    .buttonStyle(Press(depth: look == .simple ? 0.98 : 0.95))
+                    .grows(model.id, in: space, corner: look.corner)
                     .opacity(mover.lifted == model.id ? 0 : 1)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("wall")) } action: { mover.frames[model.id] = $0 }
                     .accessibilityIdentifier("camera-\(model.id)")
@@ -131,7 +202,7 @@ struct GridView: View {
                 .frame(width: mover.size.width, height: mover.size.height)
                 .clipShape(.rect(cornerRadius: max(10, look.corner)))
                 .shadow(color: .black.opacity(0.6), radius: 18, y: 8)
-                .scaleEffect(1.04)
+                .scaleEffect(1.05)
                 .position(mover.at)
                 .transition(.identity)
                 .allowsHitTesting(false)
@@ -140,10 +211,10 @@ struct GridView: View {
     }
 
     private func title(_ site: Site) -> some View {
-        Text(site.name).font(.wide(.headline)).lineLimit(1)
+        Text(site.name).display(24).lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, look == .glow ? 6 : 16)
-            .padding(.top, site.id == store.sites.first?.id ? 4 : 24)
+            .padding(.leading, look == .simple ? 16 : 6)
+            .padding(.top, site.id == sites.first?.id ? 6 : 28)
             .padding(.bottom, 10)
             .accessibilityAddTraits(.isHeader)
     }
@@ -152,7 +223,7 @@ struct GridView: View {
         Menu {
             if store.sites.count > 1 {
                 Section {
-                    Picker("Arrange", selection: Binding { store.isTogether } set: { new in withAnimation(.snappy(duration: 0.3)) { store.isTogether = new } }) {
+                    Picker("Arrange", selection: Binding { store.isTogether } set: { new in withAnimation(.springy) { store.isTogether = new } }) {
                         Label("By recorder", systemImage: "rectangle.grid.1x2").tag(false)
                         Label("All together", systemImage: "square.grid.3x3").tag(true)
                     }
@@ -166,42 +237,34 @@ struct GridView: View {
                 } label: { Label("Show one after another", systemImage: "play.rectangle.on.rectangle") }
             }
             Section { Text("To move a camera, hold it and drag") }
-        } label: { Image(systemName: "ellipsis.circle").frame(width: 44, height: 44) }
+        } label: { RoundFace(symbol: "ellipsis", size: 44, fill: theme.surface) }
             .accessibilityLabel("Arrange")
     }
 
     private var header: some View {
-        HStack(spacing: 4) {
-            Text(headline).font(.wide(look == .glow ? .title : .title2)).lineLimit(1).minimumScaleFactor(0.7).accessibilityIdentifier("headline")
+        HStack(spacing: 8) {
+            Text(headline).display(40).lineLimit(1).minimumScaleFactor(0.5).accessibilityIdentifier("headline")
                 .contentTransition(.numericText())
-            Spacer()
-            if look == .glow { tools.padding(.horizontal, 6).glass(.capsule) } else { tools }
-        }
-        .font(.title3)
-        .padding(.leading, look == .glow ? 18 : 16)
-        .padding(.trailing, look == .glow ? 12 : 6)
-        .padding(.top, 6)
-        .padding(.bottom, look == .glow ? 14 : 6)
-    }
-
-    private var tools: some View {
-        HStack(spacing: look == .glow ? 0 : 4) {
+                .animation(.springy, value: headline)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
             if store.models.count > 1 {
-                Button { withAnimation(.snappy(duration: 0.25)) { isLarge.toggle() } } label: {
-                    Image(systemName: isLarge ? "square.grid.2x2" : "rectangle.grid.1x2").frame(width: 44, height: 44)
-                }
-                .accessibilityLabel(isLarge ? "Smaller pictures" : "Larger pictures")
+                RoundButton(symbol: isLarge ? "square.grid.2x2.fill" : "rectangle.grid.1x2.fill", label: isLarge ? "Smaller pictures" : "Larger pictures",
+                            size: 44, fill: theme.surface) { withAnimation(.springy) { isLarge.toggle() } }
                 menu
             }
-            Button { showsSettings = true } label: { Image(systemName: "gearshape").frame(width: 44, height: 44) }
-                .accessibilityLabel("Settings")
+            RoundButton(symbol: "gearshape.fill", label: "Settings", size: 44, fill: theme.surface) { showsSettings = true }
         }
+        .padding(.leading, 18)
+        .padding(.trailing, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 14)
     }
 
     private var headline: String {
         // The ones on batteries aren't meant to be.
-        let awake = store.models.filter { !$0.sleeps }, live = awake.filter(\.isLive).count, all = awake.count
-        if store.sites.allSatisfy(\.loginRejected) { return "Paused" }
+        let awake = models.filter { !$0.sleeps }, live = awake.filter(\.isLive).count, all = awake.count
+        if sites.allSatisfy(\.loginRejected) { return "Paused" }
         if all == 0 { return "Tap to watch" }
         if live == all { return all == 1 ? "Live" : "All \(all) live" }
         return live == 0 ? "Connecting" : "\(live) of \(all) live"
@@ -236,14 +299,83 @@ struct GridView: View {
     }
 }
 
-private struct TileStyle: ButtonStyle {
+/// What floats over the pictures: glass where there's light, plain colour otherwise.
+struct Floating: ViewModifier {
+    @Environment(\.theme) private var theme
     @Environment(\.look) private var look
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(configuration.isPressed ? 0.7 : 1)
-            .scaleEffect(configuration.isPressed && look == .glow ? 0.97 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    func body(content: Content) -> some View {
+        if look == .glow {
+            content.glass(.capsule)
+        } else {
+            content.background(theme.surface, in: .capsule).shadow(color: .black.opacity(0.5), radius: 16, y: 6)
+        }
+    }
+}
+
+/// Who or what came last to the camera Frigate watches, with those before behind
+/// it. Tapping plays it.
+private struct SeenCard: View {
+    let frigate: Frigate
+    let camera: String
+    let onPlay: (Date) -> Void
+    @Environment(\.theme) private var theme
+    @Environment(\.look) private var look
+
+    var body: some View {
+        if let last = frigate.latest {
+            Button { onPlay(last.start - 3) } label: {
+                HStack(spacing: 16) {
+                    pictures.frame(width: 104, height: 66, alignment: .leading)
+                    TimelineView(.periodic(from: .now, by: 20)) { _ in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(last.name).font(.title3.weight(.bold)).lineLimit(1)
+                            Text("\(camera), \(when(last))").font(.subheadline).foregroundStyle(Color.quiet).lineLimit(2).multilineTextAlignment(.leading)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "play.fill").font(.body).foregroundStyle(.black)
+                        .frame(width: 46, height: 46)
+                        .background(theme.accent, in: .circle)
+                }
+                .padding(.leading, 16)
+                .padding(.trailing, 14)
+                .padding(.vertical, 13)
+                .background {
+                    let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    if look == .glow { Color.clear.glass(shape) } else { shape.fill(theme.surface) }
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(Press(depth: 0.96))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(last.name), \(camera), \(when(last))")
+            .accessibilityHint("Plays it")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("last-seen")
+        }
+    }
+
+    private func when(_ seen: Sighting) -> String {
+        if seen.end == nil { return "there now" }
+        if Date.now.timeIntervalSince(seen.start) < 60 { return "just now" }
+        return seen.start.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
+    }
+
+    /// Fanned out, the latest on top. A new one pushes the others along.
+    private var pictures: some View {
+        ZStack(alignment: .leading) {
+            ForEach(Array(frigate.recent.suffix(3).reversed().enumerated()), id: \.element.id) { i, seen in
+                SeenPicture(seen: seen, frigate: frigate, corner: 15)
+                    .frame(width: 58, height: 62)
+                    .overlay { RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(theme.surface, lineWidth: 2.5) }
+                    .rotationEffect(.degrees([-6, 3, 9][min(i, 2)]))
+                    .offset(x: Double(i) * 21)
+                    .zIndex(Double(-i))
+                    .transition(.scale(scale: 0.4).combined(with: .opacity))
+            }
+        }
+        .animation(.springy, value: frigate.recent.map(\.id))
     }
 }
 
@@ -272,15 +404,15 @@ private struct Tile: View {
                 HStack(alignment: .lastTextBaseline, spacing: 8) {
                     VStack(alignment: .leading, spacing: 1) {
                         if let house { Text(house).font(.caption).opacity(0.8).lineLimit(1) }
-                        Text(model.camera.name).fontWeight(.semibold).lineLimit(1)
+                        Text(model.camera.name).font(isAlone ? .headline : .subheadline.weight(.semibold)).lineLimit(1)
                     }
                     Spacer(minLength: 0)
                     Status(model: model, isBrief: true)
                 }
                 .font(.subheadline)
                 .foregroundStyle(.white)
-                .padding(.horizontal, isAlone ? 16 : 10)
-                .padding(.bottom, isAlone ? 12 : 8)
+                .padding(.horizontal, isAlone ? 16 : 13)
+                .padding(.bottom, isAlone ? 13 : 10)
                 .padding(.top, 28)
                 .background(LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom))
             }

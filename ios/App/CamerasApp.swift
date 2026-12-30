@@ -5,7 +5,7 @@ import SwiftUI
     @State private var store = CamerasApp.begin()
     @State private var lock = Lock()
     @AppStorage("theme") private var themeID = ""
-    @AppStorage("look") private var look = Look.simple
+    @AppStorage(Look.key) private var look = Look.bold
     @Environment(\.scenePhase) private var phase
 
     private static func begin() -> Store {

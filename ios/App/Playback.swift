@@ -748,9 +748,13 @@ enum TimeText {
         return formatter
     }
 
-    private static let seconds = formatter("jmmss"), minutes = formatter("jmm"), days = formatter("EEEdMMM"), weekdays = formatter("EEE")
+    private static let seconds = formatter("jmmss"), minutes = formatter("jmm"), days = formatter("EEEdMMM"), weekdays = formatter("EEE"), hours = formatter("j"), numbers = formatter("d")
 
     static func time(_ date: Date) -> String { seconds.string(from: date) }
+    /// Only the hour.
+    static func hour(_ date: Date) -> String { hours.string(from: date) }
+    static func number(ofDay date: Date) -> String { numbers.string(from: date) }
+    static func weekday(_ date: Date) -> String { weekdays.string(from: date) }
     static func short(_ date: Date) -> String { minutes.string(from: date) }
 
     /// Without the seconds, and with the day if it isn't today.

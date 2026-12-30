@@ -55,7 +55,13 @@ struct LockView: View {
     var body: some View {
         VStack(spacing: 32) {
             Lens(theme: theme, size: 96)
-            Button("Unlock") { Task { await lock.unlock() } }.buttonStyle(.bordered).controlSize(.large)
+            Button { Task { await lock.unlock() } } label: {
+                Text("Unlock").font(.headline).foregroundStyle(.black)
+                    .padding(.horizontal, 34)
+                    .frame(minHeight: 54)
+                    .background(theme.accent, in: .capsule)
+            }
+            .buttonStyle(Press(depth: 0.93))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.background)

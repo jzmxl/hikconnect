@@ -42,7 +42,7 @@ struct SetupView: View {
             if isFirst {
                 VStack(alignment: .leading, spacing: 20) {
                     Lens(theme: theme, size: 64)
-                    Text("See your cameras").font(.wide(.title))
+                    Text("See your\ncameras").display(46).lineSpacing(-6)
                 }
                 .padding(.top, 24)
                 .listRowBackground(Color.clear)

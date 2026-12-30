@@ -95,6 +95,15 @@ struct Motion: Hashable {
 }
 
 extension Array where Element == Motion {
+    /// How a day went, as what to draw a dot for in each of its 24 hours. A busy
+    /// day has a dot for every few, so that no hour needs more than there's room for.
+    func byHour(atMost most: Int) -> [[Motion.Kind]] {
+        var hours = [[Motion.Kind]](repeating: [], count: 24)
+        for motion in self { hours[NVRTime.calendar.component(.hour, from: motion.span.start)].append(motion.known.first ?? .other) }
+        let each = Swift.max(1, ((hours.map(\.count).max() ?? 0) + most - 1) / most)
+        return hours.map { hour in stride(from: 0, to: hour.count, by: each).map { hour.sorted()[$0] } }
+    }
+
     /// In order, as one where they're close together.
     func joined(within gap: TimeInterval = 15) -> [Motion] {
         var result: [Motion] = []

@@ -6,7 +6,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var removing: Site?
     @AppStorage("theme") private var themeID = ""
-    @AppStorage("look") private var look = Look.simple
+    @AppStorage(Look.key) private var look = Look.bold
     @AppStorage("matchesIcon") private var matchesIcon = false
 
     private var theme: Theme { .named(themeID) }
@@ -128,7 +128,7 @@ private struct ThemePicker: View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 14) {
             ForEach(Theme.all) { theme in
                 let isChosen = theme == .named(chosen)
-                Button { chosen = theme.id } label: {
+                Button { withAnimation(.springy) { chosen = theme.id } } label: {
                     VStack(spacing: 8) {
                         RoundedRectangle(cornerRadius: 12)
                             .fill(theme.background)
@@ -142,7 +142,7 @@ private struct ThemePicker: View {
                             .foregroundStyle(isChosen ? .white : .quiet)
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(Press(depth: 0.94))
                 .accessibilityLabel(theme.name)
                 .accessibilityAddTraits(isChosen ? .isSelected : [])
             }

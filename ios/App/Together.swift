@@ -211,7 +211,7 @@ struct TogetherView: View {
         VStack(spacing: 0) {
             topBar
             GeometryReader { place in pictures(in: place.size) }
-                .padding(.horizontal, look.margin / 2)
+                .padding(.horizontal, look == .simple ? 0 : 8)
                 .padding(.vertical, 6)
             controls
         }
@@ -224,27 +224,37 @@ struct TogetherView: View {
     }
 
     private var topBar: some View {
-        HStack(spacing: 4) {
-            Button { onClose(nil) } label: { Image(systemName: "chevron.left").font(.title3.weight(.semibold)).frame(width: 44, height: 44) }
-                .accessibilityLabel("Back to one camera")
-            Button { picksDay = true } label: {
-                Text("\(TimeText.day(together.time, now: together.lead.now)) \(TimeText.time(together.time))")
-                    .font(.wide(.headline)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+        HStack(spacing: 12) {
+            RoundButton(symbol: "chevron.left", label: "Back to one camera", fill: theme.surface) { onClose(nil) }
+            if height == .compact { clock } else {
+                let count = together.screens.count
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(count == 1 ? "1 camera" : "\(count) cameras").display(27).lineLimit(1)
+                        .contentTransition(.numericText()).animation(.springy, value: count)
+                    Text("At the same moment").font(.subheadline).foregroundStyle(Color.quiet)
+                }
             }
-            .accessibilityIdentifier("together-time")
             Spacer()
             if height == .compact {
                 Menu {
                     ForEach(store.models) { model in
                         Toggle(model.camera.name, isOn: Binding { together.contains(model.id) } set: { _ in together.toggle(model.id) }).disabled(!canToggle(model))
                     }
-                } label: { Image(systemName: "rectangle.split.2x2").font(.title3).frame(width: 44, height: 44) }
+                } label: { RoundFace(symbol: "rectangle.split.2x2.fill", fill: theme.surface) }
                     .accessibilityLabel("Choose cameras")
             }
         }
-        .padding(.leading, 4)
-        .padding(.trailing, 10)
+        .padding(.horizontal, 12)
+        .padding(.top, 4)
         .modifier(Bar(edge: .top))
+    }
+
+    private var clock: some View {
+        Button { picksDay = true } label: {
+            ClockFace(text: "\(TimeText.day(together.time, now: together.lead.now)) \(TimeText.time(together.time))", rolls: !together.isDragging)
+        }
+        .buttonStyle(Press(depth: 0.94))
+        .accessibilityIdentifier("together-time")
     }
 
     // MARK: Pictures
@@ -256,7 +266,7 @@ struct TogetherView: View {
             ForEach(Array(together.screens.enumerated()), id: \.element.id) { i, screen in
                 if places.indices.contains(i) {
                     Button { onClose(screen.id) } label: { TogetherTile(screen: screen, moment: together.moment, isWaiting: together.isDragging && i > 0) }
-                        .buttonStyle(.plain)
+                        .buttonStyle(Press(depth: 0.96))
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(screen.model.camera.name)
                         .accessibilityValue(state(of: screen.playback))
@@ -268,7 +278,7 @@ struct TogetherView: View {
                 }
             }
         }
-        .animation(.snappy(duration: 0.3), value: together.screens.map(\.id))
+        .animation(.springy, value: together.screens.map(\.id))
     }
 
     private func state(of playback: Playback) -> String {
@@ -302,35 +312,52 @@ struct TogetherView: View {
 
     // MARK: Controls
 
-    private var controls: some View {
-        VStack(spacing: 2) {
-            if height != .compact { chooser }
-            HStack {
-                skip("backward.end.fill", "Previous on any camera", to: together.motion.previous(before: together.time))
-                Spacer()
-                BarButton(symbol: "gobackward.10", label: "Back 10 seconds") { together.play(at: together.moment - 10) }
-                Spacer()
-                BarButton(symbol: together.isPlaying ? "pause.fill" : "play.fill", label: together.isPlaying ? "Pause" : "Play") {
-                    if together.isPlaying { together.pause() } else { together.play(at: together.moment) }
-                }
-                Spacer()
-                BarButton(symbol: "goforward.10", label: "Forward 10 seconds") { together.play(at: together.moment + 10) }
-                Spacer()
-                skip("forward.end.fill", "Next on any camera", to: together.motion.next(after: together.time))
+    @ViewBuilder private var controls: some View {
+        if height == .compact {
+            VStack(spacing: 2) {
+                HStack(spacing: 24) { buttons(44) }
+                timeline.frame(height: 64)
             }
-            .padding(.horizontal, 28)
-            .padding(.vertical, height == .compact ? 0 : 4)
-            FootageTimeline(time: together.time, now: together.lead.now, footage: together.footage, motion: together.motion, theme: theme,
-                            onDrag: { together.drag(to: $0) }, onRelease: { together.play(from: $0) })
-                .frame(height: 64)
+            .modifier(Bar(edge: .bottom))
+        } else {
+            VStack(spacing: 14) {
+                chooser
+                TimePanel { clock } content: {
+                    timeline.frame(height: 94)
+                    HStack { buttons(74) }
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 24)
+                        .padding(.top, 10)
+                        .padding(.bottom, 10)
+                }
+            }
         }
-        .modifier(Bar(edge: .bottom))
+    }
+
+    private var timeline: some View {
+        FootageTimeline(time: together.time, now: together.lead.now, footage: together.footage, motion: together.motion, line: theme.accent,
+                        onDrag: { together.drag(to: $0) }, onRelease: { together.play(from: $0) })
+            .fadingEdges()
+    }
+
+    @ViewBuilder private func buttons(_ size: Double) -> some View {
+        let isSmall = size < 50
+        skip("backward.end.fill", "Previous on any camera", to: together.motion.previous(before: together.time))
+        if !isSmall { Spacer(minLength: 0) }
+        RoundButton(symbol: "gobackward.10", label: "Back 10 seconds", size: isSmall ? 44 : 52) { together.play(at: together.moment - 10) }
+        if !isSmall { Spacer(minLength: 0) }
+        RoundButton(symbol: together.isPlaying ? "pause.fill" : "play.fill", label: together.isPlaying ? "Pause" : "Play", size: size, fill: theme.accent) {
+            if together.isPlaying { together.pause() } else { together.play(at: together.moment) }
+        }
+        .foregroundStyle(.black)
+        if !isSmall { Spacer(minLength: 0) }
+        RoundButton(symbol: "goforward.10", label: "Forward 10 seconds", size: isSmall ? 44 : 52) { together.play(at: together.moment + 10) }
+        if !isSmall { Spacer(minLength: 0) }
+        skip("forward.end.fill", "Next on any camera", to: together.motion.next(after: together.time))
     }
 
     private func skip(_ symbol: String, _ label: String, to motion: Motion?) -> some View {
-        Button { if let motion { together.play(from: motion.span.start - 3) } } label: { Image(systemName: symbol).font(.body).frame(width: 44, height: 44) }
-            .accessibilityLabel(label)
-            .disabled(motion == nil)
+        RoundButton(symbol: symbol, label: label, size: 44) { if let motion { together.play(from: motion.span.start - 3) } }.disabled(motion == nil)
     }
 
     private func canToggle(_ model: CameraModel) -> Bool {
@@ -351,10 +378,10 @@ struct TogetherView: View {
                         .foregroundStyle(isOn ? .black : .white)
                         .padding(.horizontal, 14)
                         .frame(minHeight: 40)
-                        .background(isOn ? AnyShapeStyle(theme.accent) : AnyShapeStyle(.white.opacity(0.12)), in: .capsule)
-                        .opacity(isOn || canToggle(model) ? 1 : 0.4)
+                        .background(isOn ? theme.accent : theme.surface, in: .capsule)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(Press(depth: 0.92))
+                    .animation(.springy, value: isOn)
                     .disabled(!canToggle(model))
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
@@ -365,7 +392,6 @@ struct TogetherView: View {
         }
         .scrollIndicators(.hidden)
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.top, 4)
     }
 }
 
@@ -379,7 +405,7 @@ private struct TogetherTile: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        let playback = screen.playback, shape = RoundedRectangle(cornerRadius: look.corner * 0.6, style: .continuous)
+        let playback = screen.playback, shape = RoundedRectangle(cornerRadius: look.corner * 0.8, style: .continuous)
         let isMoving = !playback.motion.isEmpty && !playback.motion.isQuiet(at: playback.time(of: moment))
         let isShown = playback.hasPicture && playback.state != .nothing
         theme.surface

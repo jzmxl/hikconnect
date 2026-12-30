@@ -145,17 +145,18 @@ private final class Microphone: @unchecked Sendable {
 
 struct TalkButton: View {
     let talker: Talker
+    var size = 52.0
     let onHold: (Bool) -> Void
     @Environment(\.theme) private var theme
 
     var body: some View {
         Image(systemName: "mic.fill")
-            .font(.title2)
+            .font(.system(size: size * 0.4, weight: .semibold))
             .foregroundStyle(talker.isHeld ? .black : .white)
-            .frame(width: 48, height: 44)
-            .background(talker.isHeld ? theme.accent : .clear, in: .capsule)
-            .scaleEffect(talker.isHeld ? 1.15 : 1)
-            .animation(.snappy(duration: 0.15), value: talker.isHeld)
+            .frame(width: size, height: size)
+            .background(talker.isHeld ? AnyShapeStyle(theme.accent) : AnyShapeStyle(.white.opacity(0.11)), in: .circle)
+            .scaleEffect(talker.isHeld ? 1.25 : 1)
+            .animation(.springy, value: talker.isHeld)
             .contentShape(.rect)
             .onLongPressGesture(minimumDuration: 600, maximumDistance: 400, perform: {}, onPressingChanged: onHold)
             .sensoryFeedback(.impact, trigger: talker.isHeld)
