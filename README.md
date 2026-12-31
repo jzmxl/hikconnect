@@ -206,8 +206,7 @@ There are four looks in Settings. **Bold** has rounded pictures and a larger fir
 with a background lit by what the cameras see. **Simple** is pictures edge to edge and nothing else. The
 controls are Liquid Glass in all of them, on iOS 26 or later.
 
-**Monitor** is a guard's desk: two across, with the number, name and time
-written on each.
+**Monitor** is a guard's desk: two across, with the number, name and time written on each.
 
 Settings has twelve dark themes, and one made from any colour you choose. The
 app icon can match. Under **Colour**, choose any accent for the buttons, and **Hint of colour** puts a little,
@@ -219,7 +218,7 @@ top, and the row of houses at the bottom.
 
 **Ask for Face ID** in Settings locks the app each time you leave it. Widgets then show no pictures.
 
-## Make it yours
+## Everything else you can change
 
 **Settings → Ready-made setups** changes everything at once: Control room, TV remote, Clear glass and others. Save your
 own there, and send one to someone else as text. It has no cameras, addresses or passwords in it.
