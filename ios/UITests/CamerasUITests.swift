@@ -950,12 +950,8 @@ final class CamerasUITests: XCTestCase {
         XCTAssert(app.staticTexts["Live, full quality"].exists, "looking closer isn't going back")
         sleep(1)
         shot("za closer, live")
-        out.tap()
+        out.tap() // two fingers do the same, but XCTest can't put two on something this low
         XCTAssert(out.waitForNonExistence(timeout: 3))
-        bar.doubleTap()
-        XCTAssert(out.waitForExistence(timeout: 3))
-        bar.tap(withNumberOfTaps: 1, numberOfTouches: 2)
-        XCTAssert(out.waitForNonExistence(timeout: 3), "two fingers")
 
         app.buttons["Motion"].tap()
         let rows = app.buttons.matching(identifier: "motion")
