@@ -100,6 +100,7 @@ final class NVRWeb: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
 final class HikvisionFootage: FootageSource {
     /// Small pictures aren't usually kept.
     let hasSmall = false
+    let canPeek = true
     private let login: NVRLogin
     private let web: NVRWeb
 

@@ -475,6 +475,78 @@ final class CamerasUITests: XCTestCase {
     }
 
     /// Who and what Frigate saw, on the one camera it's set up for.
+    /// None of the buttons may be over another, or partly off the screen.
+    private func checkButtons(_ names: [String], _ when: String) {
+        let screen = app.windows.firstMatch.frame
+        let found = names.map { name in (name, app.buttons[name].firstMatch) }
+        for (name, button) in found { XCTAssert(button.exists, "\(when): no \(name)") }
+        let frames = found.filter { $0.1.exists }.map { ($0.0, $0.1.frame) }
+        for (i, one) in frames.enumerated() {
+            XCTAssert(screen.contains(one.1), "\(when): \(one.0) is off the screen at \(one.1)")
+            for other in frames[(i + 1)...] {
+                let both = one.1.intersection(other.1)
+                XCTAssert(both.isNull || both.width < 1 || both.height < 1, "\(when): \(one.0) and \(other.0) are over each other")
+            }
+        }
+    }
+
+    func testSliderStyles() {
+        signIn()
+        // Chosen in Settings
+        openSettings()
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Slider style'")).firstMatch
+        for _ in 0..<8 where !(row.exists && row.isHittable) { app.swipeUp() }
+        row.tap()
+        XCTAssert(app.buttons["bar-drum"].waitForExistence(timeout: 5))
+        XCTAssert(app.buttons["bar-drum"].isSelected)
+        sleep(2)
+        shot("sl a styles")
+        app.swipeUp()
+        sleep(1)
+        shot("sl b more styles")
+        app.buttons["bar-sky"].tap()
+        XCTAssert(app.buttons["bar-sky"].isSelected)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssert(row.waitForExistence(timeout: 5))
+        XCTAssert(row.label.contains("Sky"), row.label)
+        app.buttons["Done"].tap()
+
+        let bar = app.descendants(matching: .any)["timeline"].firstMatch
+        for style in ["drum", "glassDrum", "dial", "lens", "liquid", "pulse", "filmstrip", "ribbon", "pills", "badges", "sky", "wave", "flat"] {
+            app.terminate()
+            app.launchArguments = ["-barStyle", style]
+            app.launch()
+            waitFor(camera(1), label: "Drive, Live")
+            openFirstCamera()
+            XCTAssert(bar.waitForExistence(timeout: 10))
+            sleep(1)
+            shot("sl \(style) live")
+            checkButtons(["Take photo", "Record", "Replay the last 30 seconds"], "\(style) live")
+            // The dial turns, and the others are dragged.
+            let from = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)), before = bar.value as? String
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 60, dy: style == "dial" ? 30 : 0)), withVelocity: .default, thenHoldForDuration: 0.3)
+            XCTAssert(app.buttons["Go live"].waitForExistence(timeout: 10), style)
+            XCTAssertNotEqual(bar.value as? String, before, style)
+            XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 10), style)
+            sleep(style == "filmstrip" ? 14 : 3)
+            shot("sl \(style)")
+            checkButtons(["Take photo", "Record", "Back 10 seconds", "Forward 10 seconds", "Previous motion", "Next motion", "Pause", "Go live", "day"], style)
+            if ["dial", "lens"].contains(style) {
+                app.buttons["Pause"].tap()
+                XCTAssert(app.buttons["Play"].waitForExistence(timeout: 5))
+                app.buttons["Play"].tap()
+                XCUIDevice.shared.orientation = .landscapeLeft
+                sleep(3)
+                shot("sl \(style) sideways")
+                XCUIDevice.shared.orientation = .portrait
+                sleep(2)
+            }
+            app.buttons["Go live"].tap()
+            app.buttons["Back to all cameras"].tap()
+        }
+        app.launchArguments = []
+    }
+
     /// How many devices are in the pretend Tailscale account at the moment. Home always is.
     private func devicesOnTailscale() -> String {
         let done = expectation(description: "account")
