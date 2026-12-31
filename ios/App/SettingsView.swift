@@ -1,5 +1,10 @@
 import SwiftUI
 
+/// What can be left off the main screen.
+enum MainScreen {
+    static let latestKey = "showsLatest", filterKey = "showsFilter"
+}
+
 struct SettingsView: View {
     let store: Store
     let lock: Lock
@@ -8,10 +13,13 @@ struct SettingsView: View {
     @AppStorage("theme") private var themeID = ""
     @AppStorage(Accent.key) private var accent = ""
     @AppStorage(Hint.key) private var hint = Hint.off
+    @AppStorage(Theme.personKey) private var person = ""
+    @AppStorage(MainScreen.latestKey) private var showsLatest = true
+    @AppStorage(MainScreen.filterKey) private var showsFilter = true
     @AppStorage(Look.key) private var look = Look.bold
     @AppStorage("matchesIcon") private var matchesIcon = false
 
-    private var theme: Theme { .named(themeID).wearing(accent, hint) }
+    private var theme: Theme { .named(themeID).wearing(accent, hint, person: person) }
     /// The camera that Frigate watches too.
     private var watched: String? { store.models.first { $0.id == store.frigate?.saved.model }?.camera.name }
 
@@ -26,7 +34,7 @@ struct SettingsView: View {
                 }
                 .listRowBackground(theme.surface)
                 Section {
-                    AccentPicker(chosen: $accent, own: .named(themeID))
+                    Swatches(chosen: $accent, own: Theme.named(themeID).accent, ownName: "Theme’s own", kind: "accent")
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Hint of colour")
                         Picker("Hint of colour", selection: $hint.animation(.settle)) {
@@ -41,6 +49,22 @@ struct SettingsView: View {
                     Text("The accent is for buttons and whatever’s chosen. A hint of colour puts a little of it in the glass and the background too.")
                 }
                 .listRowBackground(theme.surface)
+                Section {
+                    Swatches(chosen: $person, own: Color(hex: Theme.blue.hex), ownName: "Usual blue", kind: "person colour")
+                } header: {
+                    Text("People")
+                } footer: {
+                    Text("Their colour on the playback bar, on the Person label and in the list of events.")
+                }
+                .listRowBackground(theme.surface)
+                if store.frigate != nil || store.sites.count > 1 {
+                    Section("Main screen") {
+                        if store.frigate != nil { Toggle("Latest event at the top", isOn: $showsLatest.animation(.settle)) }
+                        if store.sites.count > 1 { Toggle("House filter at the bottom", isOn: $showsFilter.animation(.settle)) }
+                    }
+                    .tint(theme.switchTint)
+                    .listRowBackground(theme.surface)
+                }
                 Section {
                     Toggle("Ask for Face ID", isOn: Binding { lock.isOn } set: { on in Task { await lock.turn(on: on) } })
                         .tint(theme.switchTint)
@@ -139,17 +163,20 @@ struct SettingsView: View {
     }
 }
 
-/// The theme's own accent, the others, and any colour at all.
-private struct AccentPicker: View {
+/// What it is if nothing's chosen, the accents, and any colour at all.
+private struct Swatches: View {
     @Binding var chosen: String
-    let own: Theme
+    let own: Color
+    let ownName: String
+    /// What the colour is for.
+    let kind: String
 
     /// Whatever was chosen that isn't one of these.
     private var custom: Paint? { Accent.all.contains { $0.id == chosen } ? nil : Paint(text: chosen) }
 
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 8)], spacing: 10) {
-            swatch("Theme’s own", own.accent, "", symbol: "circle.lefthalf.filled")
+            swatch(ownName, own, "", symbol: "circle.lefthalf.filled")
             ForEach(Accent.all) { swatch($0.name, Color(hex: $0.paint.hex), $0.id) }
         }
         .padding(.vertical, 8)
@@ -178,7 +205,7 @@ private struct AccentPicker: View {
                 .contentShape(.rect)
         }
         .buttonStyle(Press())
-        .accessibilityLabel("\(name) accent")
+        .accessibilityLabel("\(name) \(kind)")
         .accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 }

@@ -31,7 +31,7 @@ struct SeenPicture: View {
             if let picture {
                 Image(uiImage: picture).resizable().scaledToFill()
             } else if hasNone {
-                seen.kind.hue
+                theme.hue(of: seen.kind)
                 Image(systemName: seen.kind.symbol).fontWeight(.semibold).foregroundStyle(.black)
             }
         }
@@ -75,7 +75,7 @@ struct SeenStrip: View, Equatable {
     let frigate: Frigate
     /// Which one is being played back.
     let playing: String?
-    let onPick: (Date) -> Void
+    let onPick: (Motion) -> Void
     @Environment(\.theme) private var theme
 
     nonisolated static func == (a: SeenStrip, b: SeenStrip) -> Bool {
@@ -102,7 +102,7 @@ struct SeenStrip: View, Equatable {
     private func item(_ motion: Motion, _ seen: Sighting) -> some View {
         let isPlaying = seen.id == playing
         let time = TimeText.brief(motion.span.start, now: playback.now)
-        return Button { onPick(motion.span.start - 3) } label: {
+        return Button { onPick(motion) } label: {
             VStack(spacing: 5) {
                 SeenPicture(seen: seen, frigate: frigate, corner: 18)
                     .frame(width: 60, height: 60)

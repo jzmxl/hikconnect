@@ -203,6 +203,7 @@ struct TogetherView: View {
     /// Back to one camera: the one before if it's nil.
     let onClose: (Int?) -> Void
     @State private var picksDay = false
+    @State private var zoom = BarZoom.normal
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.theme) private var theme
     @Environment(\.look) private var look
@@ -235,6 +236,10 @@ struct TogetherView: View {
                 }
             }
             Spacer()
+            if BarZoom.isClose(zoom) {
+                RoundButton(symbol: "minus.magnifyingglass", label: "Zoom out", fill: nil) { zoom = BarZoom.normal }
+                    .transition(.scale(scale: 0.4).combined(with: .opacity))
+            }
             if height == .compact {
                 Menu {
                     ForEach(store.models) { model in
@@ -245,6 +250,7 @@ struct TogetherView: View {
                     .accessibilityLabel("Choose cameras")
             }
         }
+        .animation(.settle, value: BarZoom.isClose(zoom))
         .padding(.horizontal, 12)
         .padding(.top, 4)
         .modifier(Bar(edge: .top))
@@ -336,8 +342,11 @@ struct TogetherView: View {
     }
 
     private var timeline: some View {
-        FootageTimeline(time: together.time, now: together.lead.now, footage: together.footage, motion: together.motion, line: theme.accent,
-                        onDrag: { together.drag(to: $0) }, onRelease: { together.play(from: $0) })
+        FootageTimeline(time: together.time, now: together.lead.now, footage: together.footage, motion: together.motion, line: theme.accent, zoom: $zoom,
+                        onDrag: { together.drag(to: $0) }, onRelease: { together.play(from: $0) }, onPick: { motion in
+                            zoom = BarZoom.fitting(motion.span.end.timeIntervalSince(motion.span.start))
+                            together.play(from: motion.span.start - 3)
+                        })
             .fadingEdges()
     }
 

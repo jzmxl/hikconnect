@@ -25,6 +25,8 @@ struct ViewerView: View {
     /// Where the next camera is to begin.
     @State private var resumeAt: Date?
     @State private var clip: Clip?
+    /// How closely the playback bar is looked at.
+    @State private var zoom = BarZoom.normal
     @State private var talker = Talker()
     /// The way to this camera's speaker, once it's known to have one.
     @State private var line: TalkLine?
@@ -174,7 +176,7 @@ struct ViewerView: View {
                 .animation(.springy, value: isLookingBack)
             }
             if let playback {
-                ControlBar(playback: playback, frigate: store.watcher(of: selection), recorder: store.recorder, canCapture: canCapture,
+                ControlBar(playback: playback, frigate: store.watcher(of: selection), recorder: store.recorder, zoom: $zoom, canCapture: canCapture,
                            camera: current?.camera.name ?? "", details: { site?.connectionDetails }, talker: line == nil ? nil : talker,
                            onMove: moved, onLive: goLive, onPhoto: takePhoto, onRecord: record, onFloat: float, onTalk: talk)
             }
@@ -310,6 +312,7 @@ struct ViewerView: View {
         resumeAt = nil
         let old = playback
         let time = old?.isActive == true && visit == nil ? old?.position : nil
+        if let visit { look(at: visit) } else if time == nil, moment == nil { zoom = BarZoom.normal }
         old?.stop()
         full?.stop()
         full = nil
@@ -362,8 +365,12 @@ struct ViewerView: View {
     private func go(to visit: Wanted.Visit) {
         let wasTogether = together != nil
         endTogether()
+        look(at: visit)
         if let moment = visit.moment, moment < .now - 5 { go(to: moment) } else if wasTogether || playback?.isActive == true { goLive() }
     }
+
+    /// Something that happened is looked at closely.
+    private func look(at visit: Wanted.Visit) { zoom = visit.moment == nil ? BarZoom.normal : BarZoom.fitting(visit.length ?? 30) }
 
     private func go(to moment: Date) {
         guard moment < .now - 5, let playback else { return }
@@ -383,6 +390,7 @@ struct ViewerView: View {
         store.recorder.stop()
         playback?.settleDown()
         playback?.stop()
+        zoom = BarZoom.normal
         sharpen()
     }
 
@@ -499,6 +507,7 @@ private struct RecordedTime: View {
 /// What it was that's being played back, on its colour.
 private struct MotionName: View {
     let motion: Motion
+    @Environment(\.theme) private var theme
 
     var body: some View {
         let kind = motion.known.first ?? .other
@@ -508,7 +517,7 @@ private struct MotionName: View {
             .foregroundStyle(.black)
             .padding(.horizontal, 18)
             .frame(minHeight: 42)
-            .background(kind.hue, in: .capsule)
+            .background(theme.hue(of: kind), in: .capsule)
             .padding(.horizontal, 16)
             .allowsHitTesting(false)
             .accessibilityElement(children: .combine)
@@ -687,6 +696,7 @@ private struct ControlBar: View {
     let playback: Playback
     let frigate: Frigate?
     let recorder: Recorder
+    @Binding var zoom: Double
     let canCapture: Bool
     let camera: String
     let details: () -> String?
@@ -718,7 +728,7 @@ private struct ControlBar: View {
             if height == .compact {
                 VStack(spacing: 2) {
                     HStack(spacing: playback.isActive ? 12 : 28) {
-                        day.frame(maxWidth: .infinity, alignment: .leading)
+                        HStack(spacing: 8) { day; ZoomOut(zoom: $zoom) }.frame(maxWidth: .infinity, alignment: .leading)
                         HStack(spacing: 6) { buttons }
                         liveButton.frame(maxWidth: .infinity, alignment: .trailing)
                     }
@@ -728,7 +738,7 @@ private struct ControlBar: View {
                 .modifier(Bar(edge: .bottom))
             } else {
                 VStack(spacing: 0) {
-                    if let frigate { SeenStrip(playback: playback, frigate: frigate, playing: playing, onPick: go).equatable() }
+                    if let frigate { SeenStrip(playback: playback, frigate: frigate, playing: playing, onPick: open).equatable() }
                     TimePanel { clock } content: {
                         timeline.frame(height: 94)
                         HStack(spacing: 0) { buttons }
@@ -737,9 +747,11 @@ private struct ControlBar: View {
                             .animation(.springy, value: playback.isActive)
                         HStack(spacing: 8) {
                             day
+                            ZoomOut(zoom: $zoom)
                             Spacer(minLength: 0)
                             liveButton
                         }
+                        .animation(.settle, value: BarZoom.isClose(zoom))
                         .padding(.horizontal, 16)
                         .padding(.top, 10)
                         .padding(.bottom, 2)
@@ -757,9 +769,9 @@ private struct ControlBar: View {
         }
         .sheet(isPresented: $showsMotion) {
             MotionList(playback: playback, frigate: frigate, camera: camera, day: playback.isActive ? playback.position : playback.now,
-                       details: details) { time in
+                       details: details) { motion in
                 showsMotion = false
-                go(to: time)
+                open(motion)
             }
         }
     }
@@ -777,7 +789,7 @@ private struct ControlBar: View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
             FootageTimeline(time: playback.isActive ? playback.position : playback.now, now: playback.now,
                             footage: playback.footage, motion: playback.motion, line: playback.isActive ? theme.accent : .live,
-                            onDrag: drag, onRelease: go)
+                            zoom: $zoom, onDrag: drag, onRelease: go, onPick: open)
         }
         .fadingEdges()
     }
@@ -877,7 +889,7 @@ private struct ControlBar: View {
                     .font(.subheadline.weight(.bold))
             }
             .fixedSize()
-        } else {
+        } else if !BarZoom.isClose(zoom) {
             Text("Drag to look back").font(.subheadline).foregroundStyle(Color.quiet)
         }
     }
@@ -885,6 +897,12 @@ private struct ControlBar: View {
     private func drag(_ time: Date) {
         onMove()
         playback.scrub(to: time)
+    }
+
+    /// From a little before, to see how it began.
+    private func open(_ motion: Motion) {
+        zoom = BarZoom.fitting(motion.span.end.timeIntervalSince(motion.span.start))
+        go(to: motion.span.start - 3)
     }
 
     private func go(to time: Date) {

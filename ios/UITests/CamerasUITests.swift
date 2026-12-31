@@ -547,6 +547,27 @@ final class CamerasUITests: XCTestCase {
         XCTAssertEqual(Double(shownTime() - car), 2700, accuracy: 15)
         app.buttons["Back to all cameras"].tap()
 
+        // People in another colour, and nothing at the top of the wall
+        openSettings()
+        choose(app.buttons["Pink person colour"])
+        XCTAssert(app.buttons["Pink person colour"].isSelected)
+        sleep(1)
+        shot("ff people in pink")
+        choose(app.switches["Latest event at the top"].switches.firstMatch)
+        sleep(1)
+        shot("fg main screen settings")
+        app.buttons["Done"].tap()
+        XCTAssert(last.waitForNonExistence(timeout: 5))
+        shot("fh nothing at the top")
+        camera(2).tap()
+        XCTAssert(seen.firstMatch.waitForExistence(timeout: 10))
+        seen.firstMatch.tap()
+        XCTAssert(app.staticTexts["playing-motion"].waitForExistence(timeout: 15) || app.descendants(matching: .any)["playing-motion"].exists)
+        XCTAssert(app.buttons["Zoom out"].exists)
+        sleep(1)
+        shot("fi a person in pink")
+        app.buttons["Back to all cameras"].tap()
+
         openFirstCamera()
         sleep(3)
         XCTAssertFalse(seen.firstMatch.exists, "on a camera that Frigate doesn't watch")
@@ -912,6 +933,58 @@ final class CamerasUITests: XCTestCase {
         waitFor(app.staticTexts["headline"], label: "All 4 live")
     }
 
+    /// Something that's scrolled to in Settings.
+    private func choose(_ element: XCUIElement) {
+        for _ in 0..<6 where !(element.exists && element.isHittable) { app.swipeUp() }
+        element.tap()
+    }
+
+    /// Two taps look closer, and so does choosing something that happened.
+    func testLookingCloselyAtThePlaybackBar() {
+        signIn()
+        openFirstCamera()
+        let bar = app.descendants(matching: .any)["timeline"], out = app.buttons["Zoom out"]
+        XCTAssertFalse(out.exists)
+        bar.doubleTap()
+        XCTAssert(out.waitForExistence(timeout: 3))
+        XCTAssert(app.staticTexts["Live, full quality"].exists, "looking closer isn't going back")
+        sleep(1)
+        shot("za closer, live")
+        out.tap()
+        XCTAssert(out.waitForNonExistence(timeout: 3))
+        bar.doubleTap()
+        XCTAssert(out.waitForExistence(timeout: 3))
+        bar.tap(withNumberOfTaps: 1, numberOfTouches: 2)
+        XCTAssert(out.waitForNonExistence(timeout: 3), "two fingers")
+
+        app.buttons["Motion"].tap()
+        let rows = app.buttons.matching(identifier: "motion")
+        XCTAssert(rows.element(boundBy: 1).waitForExistence(timeout: 15))
+        rows.element(boundBy: 1).tap()
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 5))
+        XCTAssert(out.waitForExistence(timeout: 3))
+        sleep(1)
+        shot("zb closer, from the list")
+        // From further away again, the same one is just right of the middle.
+        out.tap()
+        XCTAssert(out.waitForNonExistence(timeout: 3))
+        sleep(1)
+        shot("zc as it was")
+        bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).withOffset(CGVector(dx: 4, dy: 0)).tap()
+        XCTAssert(out.waitForExistence(timeout: 5))
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 5))
+        sleep(1)
+        shot("zd closer, from the bar")
+        // Closer still, a drag goes back only seconds
+        let before = shownTime()
+        dragBack(60)
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 10))
+        XCTAssertLessThan(abs(shownTime() - before), 400)
+        app.buttons["Go live"].tap()
+        XCTAssert(out.waitForNonExistence(timeout: 3))
+        XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
+    }
+
     /// Thumbs never go quite straight down, so the swipe that closes a camera is
     /// partly the one that goes to the next.
     func testSwipingACameraAway() {
@@ -1016,6 +1089,18 @@ final class CamerasUITests: XCTestCase {
         waitFor(app.staticTexts["headline"], label: "All 3 live")
         XCTAssertFalse(camera(1).exists)
         shot("zca one house")
+        // Without the names to choose from, every house is there
+        let filter = app.switches["House filter at the bottom"]
+        openSettings()
+        choose(filter.switches.firstMatch)
+        app.buttons["Done"].tap()
+        waitFor(app.staticTexts["headline"], label: "All 7 live")
+        XCTAssertFalse(app.buttons["All houses"].exists)
+        shot("zcb no filter")
+        openSettings()
+        choose(filter.switches.firstMatch)
+        app.buttons["Done"].tap()
+        XCTAssert(app.buttons["Only Parents"].waitForExistence(timeout: 5))
         app.buttons["All houses"].tap()
         waitFor(app.staticTexts["headline"], label: "All 7 live")
         for _ in 0..<3 where !camera(1).isHittable { app.swipeDown() }
@@ -1305,6 +1390,9 @@ final class CamerasUITests: XCTestCase {
         XCTAssertNotEqual(time.label, first, "the time must move on")
 
         // The timeline, then the motion before that. The first was up to an hour ago.
+        app.buttons["Zoom out"].tap()
+        XCTAssert(app.buttons["Zoom out"].waitForNonExistence(timeout: 3))
+        sleep(1)
         let crossed = playedAgo()
         dragBack(200)
         print("Reolink playing after \(wait()) s")

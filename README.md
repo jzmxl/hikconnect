@@ -87,8 +87,10 @@ Reolink recorder, with its own UID and password.
 ## Look back
 
 In full screen, drag the timeline at the bottom to the right to go back. Lighter stretches have
-footage, and bright ones have motion, if the NVR can tell them apart. Pinch the timeline to see
-more or less time, or tap the day to jump further. The buttons beside play go to the motion before
+footage, and bright ones have motion, if the NVR can tell them apart. Double-tap the
+timeline for a closer look, and tap it with two fingers or use the magnifying glass to zoom out again. Pinching works too.
+Playing an event zooms in on it, whether you choose it from a list, from the main screen or on the timeline
+itself. Tap the day to jump further. The buttons beside play go to the motion before
 and after. **Go live** returns to now, and from live, the **30** button replays the last half
 minute. Swiping to another camera shows the same moment there.
 
@@ -199,7 +201,9 @@ controls are Liquid Glass in all of them, on iOS 26 or later.
 
 Settings has six dark themes: Black, Moonlight, Dusk, Street light, Harbour and Night vision. The
 app icon can match. Under **Colour**, choose any accent for the buttons, and **Hint of colour** puts a little,
-more or a lot of it in the glass and the background too. Widgets follow.
+more or a lot of it in the glass and the background too. Widgets follow. Under **People**, choose the colour that marks
+people on the timeline and wherever else they're named. **Main screen** can leave out Frigate's latest event at the
+top, and the row of houses at the bottom.
 
 ## Keep it private
 

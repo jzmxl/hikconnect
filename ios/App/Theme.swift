@@ -7,6 +7,9 @@ struct Theme: Identifiable, Equatable {
     /// What the colours are made of.
     private var base: Paint, raised: Paint, bright: Paint
     private(set) var hint = Hint.off
+    /// People on the playback bar, and wherever else they're marked.
+    private(set) var person = Theme.blue
+    static let blue = Paint(hex: 0x5B8CFF), personKey = "personColour"
 
     private init(_ id: String, _ name: String, _ background: UInt32, _ surface: UInt32, _ accent: UInt32) {
         (self.id, self.name) = (id, name)
@@ -20,9 +23,11 @@ struct Theme: Identifiable, Equatable {
     var glass: Color? { hint == .off ? nil : accent.opacity(hint.glass) }
 
     /// The same theme with an accent someone chose, as `Paint` writes it, and some
-    /// of it in everything else. No accent leaves the theme's own.
-    func wearing(_ chosen: String, _ hint: Hint) -> Theme {
+    /// of it in everything else. No accent leaves the theme's own, and people are
+    /// blue unless they're given a colour too.
+    func wearing(_ chosen: String, _ hint: Hint, person: String = "") -> Theme {
         var new = self
+        if let person = Paint(text: person) { new.person = person.bright }
         if let chosen = Paint(text: chosen) { new.bright = chosen.bright }
         new.hint = hint
         new.base = base.mixed(with: new.bright, by: hint.background)

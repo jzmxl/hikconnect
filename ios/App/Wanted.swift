@@ -11,11 +11,13 @@ import UIKit
         let camera: Int
         /// To play from, by the phone's clock. Live if there's none.
         var moment: Date?
+        /// How long what happened then took, if that's known.
+        var length: TimeInterval?
         /// Each is a new one, even to the same camera.
         fileprivate let id = UUID()
     }
 
-    func show(_ camera: Int, at moment: Date? = nil) { visit = Visit(camera: camera, moment: moment) }
+    func show(_ camera: Int, at moment: Date? = nil, length: TimeInterval? = nil) { visit = Visit(camera: camera, moment: moment, length: length) }
 
     /// The visit, if it's to this camera. It's over once taken.
     func take(_ camera: Int) -> Visit? {

@@ -173,12 +173,12 @@ struct ClockFace: View {
     }
 }
 
-extension Motion.Kind {
+extension Theme {
     /// The same everywhere, so a colour on the timeline can be looked for in the list.
-    var hue: Color {
-        switch self {
+    func hue(of kind: Motion.Kind) -> Color {
+        switch kind {
         case .crossing, .zone, .loitering: Color(hex: 0xFF7038)
-        case .person: Color(hex: 0x5B8CFF)
+        case .person: Color(hex: person.hex)
         case .vehicle: Color(hex: 0x1FC0AB)
         case .animal: Color(hex: 0x86D35C)
         case .visitor: Color(hex: 0xFF6E9C)
@@ -188,17 +188,33 @@ extension Motion.Kind {
     }
 }
 
+/// Goes back to the whole evening after a closer look. Only there while it's of use.
+struct ZoomOut: View {
+    @Binding var zoom: Double
+
+    var body: some View {
+        if BarZoom.isClose(zoom) {
+            Button { zoom = BarZoom.normal } label: { Image(systemName: "minus.magnifyingglass").pill() }
+                .buttonStyle(Press(depth: 0.92))
+                .font(.subheadline.weight(.semibold))
+                .accessibilityLabel("Zoom out")
+                .transition(.scale(scale: 0.4).combined(with: .opacity))
+        }
+    }
+}
+
 /// What it was, as a symbol on its colour.
 struct KindTile: View {
     let kind: Motion.Kind
     var size = 46.0
+    @Environment(\.theme) private var theme
 
     var body: some View {
         Image(systemName: kind.symbol)
             .font(.system(size: size * 0.42, weight: .semibold))
             .foregroundStyle(.black)
             .frame(width: size, height: size)
-            .background(kind.hue, in: .rect(cornerRadius: size * 0.32, style: .continuous))
+            .background(theme.hue(of: kind), in: .rect(cornerRadius: size * 0.32, style: .continuous))
             .accessibilityHidden(true)
     }
 }

@@ -2,7 +2,8 @@ import SwiftUI
 
 /// A strip of time to drag through. Hatched stretches have footage, and each
 /// block is something that moved, in the colour of what it was. The line in the
-/// middle marks the time being shown, and the right-hand end is now.
+/// middle marks the time being shown, and the right-hand end is now. A double tap
+/// looks closer, and a tap with two fingers further away.
 struct FootageTimeline: UIViewRepresentable {
     let time: Date
     let now: Date
@@ -10,14 +11,22 @@ struct FootageTimeline: UIViewRepresentable {
     let motion: [Motion]
     /// The colour of the line in the middle.
     let line: Color
+    /// Points for each second
+    @Binding var zoom: Double
     let onDrag: (Date) -> Void
     let onRelease: (Date) -> Void
+    /// One of the blocks was tapped.
+    let onPick: (Motion) -> Void
 
     func makeUIView(context _: Context) -> TimelineScroller { TimelineScroller(now: now) }
 
-    func updateUIView(_ view: TimelineScroller, context _: Context) {
+    func updateUIView(_ view: TimelineScroller, context: Context) {
         view.onDrag = onDrag
         view.onRelease = onRelease
+        view.onPick = onPick
+        view.onZoom = { zoom = $0 }
+        view.wear(context.environment.theme)
+        view.zoom(to: zoom)
         view.update(time: time, now: now, footage: footage, motion: motion, line: UIColor(line))
     }
 }
@@ -27,6 +36,8 @@ final class TimelineScroller: UIView, UIScrollViewDelegate {
 
     var onDrag: (Date) -> Void = { _ in }
     var onRelease: (Date) -> Void = { _ in }
+    var onPick: (Motion) -> Void = { _ in }
+    var onZoom: (Double) -> Void = { _ in }
     private let scroll = UIScrollView()
     private let strip = TimelineStrip()
     private let origin: Date
@@ -34,6 +45,9 @@ final class TimelineScroller: UIView, UIScrollViewDelegate {
     private var isFollowing = false // moved by us, not by a finger
     private var isDragging = false
     private var isPinching = false
+    /// How close it is, or will be once it has moved there.
+    private var goal = BarZoom.normal
+    private var movement: (link: CADisplayLink, from: Double, began: CFTimeInterval)?
 
     init(now: Date) {
         self.now = now
@@ -49,11 +63,22 @@ final class TimelineScroller: UIView, UIScrollViewDelegate {
         addSubview(strip)
         addSubview(scroll)
         addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinched)))
+        let closer = UITapGestureRecognizer(target: self, action: #selector(tappedTwice))
+        closer.numberOfTapsRequired = 2
+        let wider = UITapGestureRecognizer(target: self, action: #selector(tappedWithTwo))
+        wider.numberOfTouchesRequired = 2
+        let pick = UITapGestureRecognizer(target: self, action: #selector(tapped))
+        pick.require(toFail: closer)
+        for tap in [closer, wider, pick] { addGestureRecognizer(tap) }
         isAccessibilityElement = true
         accessibilityIdentifier = "timeline"
         accessibilityLabel = "Recordings"
         accessibilityHint = "Swipe up or down to move five minutes"
         accessibilityTraits = .adjustable
+        accessibilityCustomActions = [
+            UIAccessibilityCustomAction(name: "Zoom in") { [weak self] _ in self?.tappedTwice(); return true },
+            UIAccessibilityCustomAction(name: "Zoom out") { [weak self] _ in self?.tappedWithTwo(); return true },
+        ]
     }
 
     @available(*, unavailable) required init?(coder _: NSCoder) { fatalError() }
@@ -76,6 +101,56 @@ final class TimelineScroller: UIView, UIScrollViewDelegate {
         if isDragging || isPinching { strip.setNeedsDisplay() } else { follow(time) }
     }
 
+    func wear(_ theme: Theme) { if strip.theme != theme { strip.theme = theme } }
+
+    // MARK: Closer and further away
+
+    /// Goes there smoothly, with the time in the middle staying where it is.
+    func zoom(to new: Double) {
+        guard new != goal, !isPinching else { return }
+        goal = new
+        movement?.link.invalidate()
+        movement = nil
+        if isDragging { // it was still gliding
+            isFollowing = true
+            scroll.setContentOffset(scroll.contentOffset, animated: false)
+            (isFollowing, isDragging) = (false, false)
+        }
+        guard window != nil, bounds.width > 0, !UIAccessibility.isReduceMotionEnabled else {
+            strip.pointsPerSecond = new
+            return follow(strip.time)
+        }
+        let link = CADisplayLink(target: self, selector: #selector(zoomOn))
+        movement = (link, strip.pointsPerSecond, CACurrentMediaTime())
+        link.add(to: .main, forMode: .common)
+    }
+
+    @objc private func zoomOn() {
+        guard let movement else { return }
+        let part = min(1, (CACurrentMediaTime() - movement.began) / 0.4), eased = 1 - pow(1 - part, 3)
+        strip.pointsPerSecond = part < 1 ? movement.from * pow(goal / movement.from, eased) : goal
+        if part == 1 { stopZooming() }
+        follow(strip.time)
+    }
+
+    private func stopZooming() {
+        movement?.link.invalidate()
+        movement = nil
+    }
+
+    /// Wherever it had got to, a finger has taken over.
+    private func keepZoom() {
+        stopZooming()
+        goal = strip.pointsPerSecond
+        onZoom(goal)
+    }
+
+    @objc private func tappedTwice() { onZoom(BarZoom.closer(than: goal)) }
+    @objc private func tappedWithTwo() { onZoom(BarZoom.wider(than: goal)) }
+    @objc private func tapped(_ tap: UITapGestureRecognizer) {
+        if let motion = strip.motion(at: tap.location(in: strip).x) { onPick(motion) }
+    }
+
     private func follow(_ time: Date) {
         isFollowing = true
         scroll.contentSize = CGSize(width: now.timeIntervalSince(origin) * strip.pointsPerSecond + bounds.width, height: bounds.height)
@@ -90,7 +165,11 @@ final class TimelineScroller: UIView, UIScrollViewDelegate {
         accessibilityValue = "\(TimeText.day(time, now: now)), \(TimeText.time(time))"
     }
 
-    func scrollViewWillBeginDragging(_: UIScrollView) { if !isPinching { isDragging = true } }
+    func scrollViewWillBeginDragging(_: UIScrollView) {
+        guard !isPinching else { return }
+        if movement != nil { keepZoom() }
+        isDragging = true
+    }
 
     func scrollViewDidScroll(_: UIScrollView) {
         guard !isFollowing, !isPinching, isDragging else { return }
@@ -111,15 +190,17 @@ final class TimelineScroller: UIView, UIScrollViewDelegate {
     @objc private func pinched(_ pinch: UIPinchGestureRecognizer) {
         switch pinch.state {
         case .began:
+            stopZooming()
             isPinching = true
             scroll.panGestureRecognizer.isEnabled = false
         case .changed:
-            strip.pointsPerSecond = min(2, max(0.008, strip.pointsPerSecond * pinch.scale))
+            strip.pointsPerSecond = min(BarZoom.all.upperBound, max(BarZoom.all.lowerBound, strip.pointsPerSecond * pinch.scale))
             pinch.scale = 1
             follow(strip.time)
         default:
             scroll.panGestureRecognizer.isEnabled = true
             isPinching = false
+            keepZoom()
             if isDragging {
                 isDragging = false
                 onRelease(strip.time)
@@ -137,13 +218,19 @@ private final class TimelineStrip: UIView {
     var footage: [Footage] = []
     var motion: [Motion] = []
     var line = UIColor.white
-    var pointsPerSecond = 4.0 / 60
+    var pointsPerSecond = BarZoom.normal
+    var theme = Theme.named("") {
+        didSet { colours = Self.colours(theme) }
+    }
+    private var colours = TimelineStrip.colours(.named(""))
 
     private static let steps: [Double] = [60, 300, 600, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86400]
     private static let label: [NSAttributedString.Key: Any] = [
         .font: UIFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium), .foregroundColor: UIColor(white: 1, alpha: 0.6),
     ]
-    private static let colours = Dictionary(uniqueKeysWithValues: Motion.Kind.allCases.map { ($0, UIColor($0.hue)) })
+    private static func colours(_ theme: Theme) -> [Motion.Kind: UIColor] {
+        Dictionary(uniqueKeysWithValues: Motion.Kind.allCases.map { ($0, UIColor(theme.hue(of: $0))) })
+    }
     private static let symbols = Dictionary(uniqueKeysWithValues: Motion.Kind.allCases.map {
         ($0, UIImage(systemName: $0.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))?.withTintColor(.black, renderingMode: .alwaysOriginal))
     })
@@ -163,6 +250,17 @@ private final class TimelineStrip: UIView {
             lines.stroke()
         })
     }()
+
+    /// The block at a place, or beside it: most are narrower than a finger.
+    func motion(at place: Double) -> Motion? {
+        func distance(_ one: Motion) -> Double {
+            let left: Double = bounds.midX + one.span.start.timeIntervalSince(time) * pointsPerSecond
+            let right: Double = max(left + 6, bounds.midX + one.span.end.timeIntervalSince(time) * pointsPerSecond)
+            return max(0, left - place, place - right)
+        }
+        // Of two under the finger, the later one is drawn on top.
+        return motion.reversed().min { distance($0) < distance($1) }.flatMap { distance($0) <= 16 ? $0 : nil }
+    }
 
     override func draw(_: CGRect) {
         guard let context = UIGraphicsGetCurrentContext() else { return }
@@ -200,7 +298,7 @@ private final class TimelineStrip: UIView {
                 context.setBlendMode(.clear)
                 UIBezierPath(roundedRect: place.insetBy(dx: -1.5, dy: 0), cornerRadius: min(9, place.width / 2 + 1.5)).fill()
                 context.setBlendMode(.normal)
-                Self.colours[kind]?.setFill()
+                colours[kind]?.setFill()
                 UIBezierPath(roundedRect: place, cornerRadius: min(9, place.width / 2)).fill()
                 if place.width >= 30, let symbol = Self.symbols[kind] ?? nil {
                     symbol.draw(at: CGPoint(x: place.midX - symbol.size.width / 2, y: place.midY - symbol.size.height / 2))

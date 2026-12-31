@@ -18,11 +18,14 @@ struct GridView: View {
     @State private var headerEnd = 0.0
     @Namespace private var space
     @AppStorage("largePictures") private var isLarge = true
+    @AppStorage(MainScreen.latestKey) private var showsLatest = true
+    @AppStorage(MainScreen.filterKey) private var showsFilter = true
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.theme) private var theme
     @Environment(\.look) private var look
 
+    private var hasFilter: Bool { showsFilter && store.sites.count > 1 }
     private var sites: [Site] { store.sites.filter { house == nil || $0.id == house } }
     /// The cameras on the wall.
     private var models: [CameraModel] { house == nil ? store.models : store.models.filter { store.site(of: $0)?.id == house } }
@@ -31,8 +34,8 @@ struct GridView: View {
         ScrollViewReader { reader in
             ScrollView {
                 VStack(spacing: 0) {
-                    if let frigate = store.frigate, !frigate.recent.isEmpty, let camera = models.first(where: { $0.id == frigate.saved.model }) {
-                        SeenCard(frigate: frigate, camera: camera.camera.name) { Wanted.shared.show(camera.id, at: $0) }
+                    if showsLatest, let frigate = store.frigate, !frigate.recent.isEmpty, let camera = models.first(where: { $0.id == frigate.saved.model }) {
+                        SeenCard(frigate: frigate, camera: camera.camera.name) { Wanted.shared.show(camera.id, at: $0, length: $1) }
                             .padding(.horizontal, 12)
                             .padding(.bottom, store.sites.count > 1 && !store.isMixed ? 4 : 10)
                     }
@@ -50,13 +53,13 @@ struct GridView: View {
             .scrollBounceBehavior(.basedOnSize)
             // The pictures go under the glass.
             .safeAreaInset(edge: .top, spacing: 0) { header }
-            .safeAreaInset(edge: .bottom, spacing: 0) { if store.sites.count > 1 { houses } }
+            .safeAreaInset(edge: .bottom, spacing: 0) { if hasFilter { houses } }
             // Another house's cameras are shown from the first.
             .onChange(of: house) { reader.scrollTo("top", anchor: .top) }
         }
         .background { if look == .glow { light } }
         .background { Backdrop() }
-        .overlay(alignment: .bottom) { RecorderMessage(recorder: store.recorder).padding(.bottom, store.sites.count > 1 ? 84 : 16) }
+        .overlay(alignment: .bottom) { RecorderMessage(recorder: store.recorder).padding(.bottom, hasFilter ? 84 : 16) }
         .fullScreenCover(isPresented: Binding { open != nil } set: { if !$0 { open = nil } }) {
             // Going from camera to camera can end just after closing, and mustn't open it again.
             ViewerView(store: store, selection: Binding { open ?? grown } set: { if open != nil { open = $0 } }, isTour: $isTour) { open = nil }
@@ -66,6 +69,7 @@ struct GridView: View {
         }
         .onChange(of: open) { if let open { grown = open } }
         .onChange(of: store.sites.map(\.id)) { _, new in if let house, !new.contains(house) { self.house = nil } }
+        .onChange(of: showsFilter) { house = nil } // or there'd be no way back to the others
         .onChange(of: Wanted.shared.visit, initial: true) { openWanted() }
         .onAppear {
             mover.onMove = { store.move($0, to: $1) }
@@ -365,13 +369,14 @@ private struct Headline: View {
 private struct SeenCard: View {
     let frigate: Frigate
     let camera: String
-    let onPlay: (Date) -> Void
+    /// When it began, and how long it took if it's over.
+    let onPlay: (Date, TimeInterval?) -> Void
     @Environment(\.theme) private var theme
     @Environment(\.look) private var look
 
     var body: some View {
         if let last = frigate.latest {
-            Button { onPlay(last.start - 3) } label: {
+            Button { onPlay(last.start - 3, last.end?.timeIntervalSince(last.start)) } label: {
                 HStack(spacing: 16) {
                     pictures.frame(width: 104, height: 66, alignment: .leading)
                     TimelineView(.periodic(from: .now, by: 20)) { _ in
