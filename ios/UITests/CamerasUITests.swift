@@ -1174,7 +1174,8 @@ final class CamerasUITests: XCTestCase {
             // Its text is at the right, and deleting begins where it's tapped.
             field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12) + code)
-            XCTAssertEqual(field.value as? String, code)
+            let isTyped = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", code), object: field)
+            XCTAssertEqual(XCTWaiter.wait(for: [isTyped], timeout: 10), .completed, "\(field.value ?? "nothing")")
             shot("ei codes \(code)")
             app.buttons["Save"].tap()
             let done = app.buttons["Done"]
