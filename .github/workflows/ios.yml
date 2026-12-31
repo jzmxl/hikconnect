@@ -1,154 +1,53 @@
-name: iPhone app
-on:
-  push:
-    paths: ["ios/**", ".github/workflows/ios.yml"]
-  workflow_dispatch:
-permissions:
-  contents: read
-
+name: Swipe check
+on: { push: { branches: [claude/swipe-check] } }
+permissions: { contents: read }
 jobs:
-  engine:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    container: swift:6.3
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
-        with: { go-version: stable, cache: false }
-      - name: Test the streaming engine
-        working-directory: ios
-        run: |
-          (cd fakenvr && go build -buildvcs=false -o /tmp/fakenvr .)
-          /tmp/fakenvr -rtsp 127.0.0.1:8554 -http 127.0.0.1:8080 &
-          RTSP_TEST=127.0.0.1:8554 REOLINK_TEST=127.0.0.1:9999 WEB_TEST=127.0.0.1:8080 swift test
-
-  # Separate from the tests, and on an Intel Mac, because GitHub often has no others free.
-  ipa:
-    runs-on: macos-15-intel
-    timeout-minutes: 30
-    defaults:
-      run: { working-directory: ios }
-    steps:
-      - uses: actions/checkout@v6
-      - name: Make the project
-        run: |
-          xcode=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
-          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
-          brew install --quiet xcodegen
-          xcodegen
-      - name: Build the IPA
-        run: |
-          set -o pipefail
-          xcodebuild -version
-          xcodebuild -project Cameras.xcodeproj -scheme Cameras -configuration Release \
-            -destination 'generic/platform=iOS' -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO build | grep -E 'error:|warning:|BUILD' 
-          mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/Cameras.app Payload/
-          # Tools that sign the app for a phone look here for what it shares with its widgets.
-          for part in Payload/Cameras.app/PlugIns/CamerasWidget.appex Payload/Cameras.app; do
-            codesign --force --sign - --entitlements Cameras.entitlements "$part"
-            codesign --display --entitlements - "$part"
-          done
-          zip -qry Cameras.ipa Payload
-          lipo -info Payload/Cameras.app/Cameras
-          plutil -p Payload/Cameras.app/Info.plist
-      - uses: actions/upload-artifact@v6
-        with: { name: Cameras-ipa, path: ios/Cameras.ipa, if-no-files-found: error }
-
-  # The tests are shared out between four phones, or they'd take over an hour.
-  phone:
+  swipe:
     runs-on: macos-26
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix: { part: [0, 1, 2, 3] }
-    # The others needn't wait for these long tests.
-    concurrency:
-      group: app-${{ github.ref }}-${{ matrix.part }}
-      cancel-in-progress: false
-    defaults:
-      run: { working-directory: ios }
+    timeout-minutes: 45
+    strategy: { fail-fast: false, matrix: { code: [before, after] } }
+    defaults: { run: { working-directory: ios } }
     steps:
       - uses: actions/checkout@v6
+        with: { fetch-depth: 0 }
       - uses: actions/setup-go@v6
         with: { go-version: stable, cache: false }
-      - name: Make the project
+      - name: Choose the code
         run: |
+          if [ ${{ matrix.code }} = before ]; then
+            git show 0cee775:ios/App/GridView.swift > App/GridView.swift
+            git show 0cee775:ios/App/VideoView.swift > App/VideoView.swift
+          fi
+          python3 - <<'P'
+          import re
+          p='App/GridView.swift'; s=open(p).read()
+          s,n=re.subn(r'set: \{ (open = \$0|if open != nil \{ open = \$0 \}) \}, isTour', lambda m: 'set: { log.notice("SWIPE pages say \\($0) while open is \\(open ?? -1)"); '+m[1]+' }, isTour', s); assert n==1
+          s,n=re.subn(r'isTour: \$isTour\) \{ open = nil \}','isTour: $isTour) { log.notice("SWIPE close"); open = nil }',s); assert n==1
+          s=s.replace('.onChange(of: open) { if','.onChange(of: open) { log.notice("SWIPE open is now \\(open ?? -1)"); if'); open(p,'w').write(s)
+          P
+          grep -n SWIPE App/GridView.swift
           brew install --quiet xcodegen
           xcodegen
-          touch started
-      - name: Use the app on a simulated iPhone
+      - name: Swipe
         run: |
-          set -o pipefail
           (cd fakenvr && go build -buildvcs=false -o /tmp/fakenvr .)
-          # The afternoon, by its clock: soon after midnight there's little to list.
           ahead=$(( (16 - 10#$(date -u +%H) + 36) % 24 - 12 ))
           sudo /tmp/fakenvr -rtsp 127.0.0.1:554 -http 127.0.0.1:80 -ahead $ahead &
           device=$(xcrun simctl list devices available | grep -oE 'iPhone 1[0-9] Pro \([0-9A-F-]{36}\)' | tail -1 | grep -oE '[0-9A-F-]{36}')
           echo "DEVICE=$device" >> "$GITHUB_ENV"
-          xcrun simctl boot "$device" # booted here, it stays up for its log to be read
-          # A Face ID that recognises someone whenever the test asks for it
-          xcrun simctl bootstatus "$device"
-          xcrun simctl spawn "$device" notifyutil -s com.apple.BiometricKit.enrollmentChanged 1
-          xcrun simctl spawn "$device" notifyutil -p com.apple.BiometricKit.enrollmentChanged
-          while sleep 1; do
-            # Something is always sent, because the first time can take most of a minute.
-            what=nothing
-            if curl -s -m 5 127.0.0.1/test/stats | grep -q '"face":true'; then
-              what=com.apple.BiometricKit_Sim.pearl.match
-              date +"%T showing a face" >> faces.txt
-            fi
-            xcrun simctl spawn "$device" notifyutil -p $what >> faces.txt 2>&1 || true
-          done &
-          mkdir -p shots
-          while sleep 0.4; do
-            if curl -s -m 5 127.0.0.1/test/stats | grep -q '"shoot":true'; then
-              xcrun simctl io "$device" screenshot "shots/busy-$(date +%H%M%S).png" >/dev/null 2>&1 || true
-            fi
-          done &
-          use() {
-            xcodebuild -project Cameras.xcodeproj -scheme Cameras -destination "id=$device" \
-              -derivedDataPath build CODE_SIGN_IDENTITY=- "$@" | grep --line-buffered -E 'error:|TEST|Test Case|\*\*'
-          }
+          xcrun simctl boot "$device"; xcrun simctl bootstatus "$device"
+          use() { xcodebuild -project Cameras.xcodeproj -scheme Cameras -destination "id=$device" -derivedDataPath build CODE_SIGN_IDENTITY=- "$@" | grep --line-buffered -E 'error:|Test Case|\*\*'; }
           use build-for-testing
-          # Straight after building and starting the phone, the Mac is too busy to launch an app or type.
-          for _ in $(seq 72); do
-            load=$(sysctl -n vm.loadavg | awk '{print int($2)}')
-            echo "load $load of $(sysctl -n hw.ncpu)"
-            [ "$load" -lt "$(sysctl -n hw.ncpu)" ] && break
-            sleep 5
-          done
-          # Every fourth of them, so a new test is always in one part or another
-          tests=$(grep -oE 'func test[A-Za-z]+\(\)' UITests/CamerasUITests.swift | tr -d '()' | awk '{print $2}' | sort |
-            awk 'NR % 4 == ${{ matrix.part }} {print "-only-testing:CamerasUITests/CamerasUITests/" $1}')
-          echo "$tests"
-          use -resultBundlePath result.xcresult $tests test-without-building
-      - name: Collect screenshots and timings
-        if: always()
-        run: |
+          for _ in $(seq 72); do [ "$(sysctl -n vm.loadavg | awk '{print int($2)}')" -lt "$(sysctl -n hw.ncpu)" ] && break; sleep 5; done
           mkdir -p shots
-          xcrun xcresulttool export attachments --path result.xcresult --output-path shots || true
-          xcrun simctl spawn "$DEVICE" log show --last 85m --style compact --info \
-            --predicate 'subsystem == "app.cameras.viewer"' > shots/timings.txt || true
-          cat shots/timings.txt
-          cat faces.txt || true
-          xcrun simctl spawn "$DEVICE" log show --last 15m --style compact \
-            --predicate 'process == "biometrickitd" OR process == "coreauthd"' | tail -400 > shots/faces.txt || true
-          mkdir -p shots/photos
-          find ~/Library/Developer/CoreSimulator/Devices/"$DEVICE"/data/Media/DCIM -newer started -type f -exec cp {} shots/photos/ \;
-          ls -la shots/photos
+          xcrun simctl io "$device" recordVideo --codec h264 --force shots/swipe.mov & film=$!
+          use -resultBundlePath result.xcresult -only-testing:CamerasUITests/CamerasUITests/testSwipingACameraAway test-without-building || true
+          kill -INT $film; wait $film || true
+          if [ ${{ matrix.code }} = after ]; then
+            use -resultBundlePath colours.xcresult -only-testing:CamerasUITests/CamerasUITests/testColours -only-testing:CamerasUITests/CamerasUITests/testReolink test-without-building || true
+            xcrun xcresulttool export attachments --path colours.xcresult --output-path shots || true
+          fi
+          xcrun simctl spawn "$device" log show --last 20m --style compact --info --predicate 'subsystem == "app.cameras.viewer" AND eventMessage CONTAINS "SWIPE"' | tee shots/log.txt
       - uses: actions/upload-artifact@v6
         if: always()
-        with: { name: "screenshots-${{ matrix.part }}", path: ios/shots }
-
-  # Whether they all passed, and all the videos they saved are there.
-  app:
-    needs: phone
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - run: test "${{ needs.phone.result }}" = success
-      - uses: actions/download-artifact@v7
-        with: { pattern: screenshots-*, path: shots }
-      - run: test "$(find shots -path '*/photos/*' -iname '*.mp4' | wc -l)" -eq 6
+        with: { name: "swipe-${{ matrix.code }}", path: ios/shots }
