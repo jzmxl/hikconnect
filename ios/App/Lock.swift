@@ -38,13 +38,19 @@ import SwiftUI
         guard !isAsking else { return false }
         isAsking = true
         defer { isAsking = false }
-        do {
-            return try await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "See your cameras")
-        } catch {
-            log.notice("unlocking: \(error)")
-            // With no passcode on the phone any more, nobody could ever unlock it.
-            return isLocked && (error as? LAError)?.code == .passcodeNotSet
+        for attempt in 0...1 {
+            do {
+                return try await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "See your cameras")
+            } catch {
+                log.notice("unlocking: \(error)")
+                let code = (error as? LAError)?.code
+                // iOS itself broke off, before anyone could answer. Its part of this starts again by then.
+                if attempt == 0, code == .invalidContext { continue }
+                // With no passcode on the phone any more, nobody could ever unlock it.
+                return isLocked && code == .passcodeNotSet
+            }
         }
+        return false
     }
 }
 
