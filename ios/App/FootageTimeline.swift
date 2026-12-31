@@ -301,7 +301,7 @@ private final class TimelineStrip: UIView {
     }
     private var colours = TimelineStrip.colours(.named(""))
 
-    private static let steps: [Double] = [60, 300, 600, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86400]
+    private static let steps: [Double] = [60, 120, 300, 600, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86400]
     private static let label: [NSAttributedString.Key: Any] = [
         .font: UIFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium), .foregroundColor: UIColor(white: 1, alpha: 0.6),
     ]
