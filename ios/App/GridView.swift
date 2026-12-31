@@ -9,6 +9,8 @@ struct GridView: View {
     @State private var isTour = false
     @State private var mover = Mover()
     @State private var showsSettings = false
+    @State private var page: Page?
+    @State private var isBedside = false
     /// The only house to show, or all of them.
     @State private var house: Int?
     /// The camera that's open, or was last. It goes back to its place on the wall.
@@ -25,6 +27,12 @@ struct GridView: View {
     @Environment(\.theme) private var theme
     @Environment(\.look) private var look
 
+    /// What opens over the wall
+    private enum Page: String, Identifiable {
+        case events, moments, health
+        var id: String { rawValue }
+    }
+
     private var hasFilter: Bool { showsFilter && store.sites.count > 1 }
     private var sites: [Site] { store.sites.filter { house == nil || $0.id == house } }
     /// The cameras on the wall.
@@ -34,6 +42,12 @@ struct GridView: View {
         ScrollViewReader { reader in
             ScrollView {
                 VStack(spacing: 0) {
+                    if Taste.now.showsAway, let since = Away.shared.since {
+                        AwayCard(store: store, since: since) { page = .events }
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 10)
+                            .transition(.opacity)
+                    }
                     if showsLatest, let frigate = store.frigate, !frigate.recent.isEmpty, let camera = models.first(where: { $0.id == frigate.saved.model }) {
                         SeenCard(frigate: frigate, camera: camera.camera.name) { Wanted.shared.show(camera.id, at: $0, length: $1) }
                             .padding(.horizontal, 12)
@@ -71,7 +85,9 @@ struct GridView: View {
         .onChange(of: store.sites.map(\.id)) { _, new in if let house, !new.contains(house) { self.house = nil } }
         .onChange(of: showsFilter) { house = nil } // or there'd be no way back to the others
         .onChange(of: Wanted.shared.visit, initial: true) { openWanted() }
+        .onChange(of: Taste.now.staysAwake, initial: true) { _, isOn in if open == nil { UIApplication.shared.isIdleTimerDisabled = isOn } }
         .onAppear {
+            beginSomewhere()
             mover.onMove = { store.move($0, to: $1) }
             mover.onDrop = { wasRefused in
                 store.keepOrder()
@@ -80,7 +96,19 @@ struct GridView: View {
         }
         // Not as each one goes: it may already be somewhere else on the wall.
         .onChange(of: models.map(\.id)) { _, new in mover.frames = mover.frames.filter { new.contains($0.key) } }
-        .sheet(isPresented: $showsSettings) { SettingsView(store: store, lock: lock) }
+        .sheet(isPresented: $showsSettings) { SettingsView(store: store, lock: lock).environment(\.look, look) }
+        .sheet(item: $page) { which in
+            Group {
+                switch which {
+                case .events: EverythingView(store: store) { Wanted.shared.show($0.camera, at: $0.moment - Double(Taste.now.leadIn), length: $0.motion.span.end.timeIntervalSince($0.motion.span.start)) }
+                case .moments: MomentsView(store: store) { Wanted.shared.show($0.camera, at: $0.at) }
+                case .health: HealthView(store: store)
+                }
+            }
+            .environment(\.theme, theme)
+            .environment(\.look, look)
+        }
+        .fullScreenCover(isPresented: $isBedside) { BedsideView(store: store).environment(\.theme, theme).environment(\.look, look) }
     }
 
     private var walls: some View {
@@ -165,14 +193,23 @@ struct GridView: View {
         .accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 
+    private static var hasBegun = false
+
+    /// The camera to begin with, once each time the app starts.
+    private func beginSomewhere() {
+        guard !Self.hasBegun else { return }
+        Self.hasBegun = true
+        if let id = Taste.now.opens, Wanted.shared.visit == nil, store.models.contains(where: { $0.id == id }) { Wanted.shared.show(id) }
+    }
+
     /// A camera chosen outside the app.
     private func openWanted() {
         guard let id = Wanted.shared.visit?.camera else { return }
         guard store.models.contains(where: { $0.id == id }) else { return Wanted.shared.forget() }
         isTour = false
         guard open != id else { return } // and it goes where it's wanted by itself
-        guard showsSettings else { return open = id }
-        showsSettings = false
+        guard showsSettings || page != nil || isBedside else { return open = id }
+        (showsSettings, page, isBedside) = (false, nil, false)
         Task { // one screen can't open while another closes
             try? await Task.sleep(for: .seconds(0.7))
             open = id
@@ -191,7 +228,14 @@ struct GridView: View {
     }
 
     /// Whether the first camera is larger than the rest.
-    private var hasLead: Bool { look != .simple && columns == 2 && height != .compact }
+    private var hasLead: Bool {
+        guard columns > 1, height != .compact else { return false }
+        return switch Taste.now.lead {
+        case .look: !look.isWhole && columns == 2
+        case .on: true
+        case .off: false
+        }
+    }
 
     private func wall(_ models: [CameraModel]) -> some View {
         Wall(columns: columns, gap: look.gap, hasLead: hasLead) {
@@ -203,7 +247,7 @@ struct GridView: View {
                     grown = model.id
                     open = model.id
                 } label: { tile(model, isAlone: isAlone(model, in: models)) }
-                    .buttonStyle(Press(depth: look == .simple ? 0.98 : 0.95))
+                    .buttonStyle(Press(depth: look.isWhole ? 0.98 : 0.95))
                     .grows(model.id, in: space, corner: look.corner)
                     .geometryGroup() // or its words go ahead of its picture as it changes size
                     .opacity(mover.lifted == model.id ? 0 : 1)
@@ -249,9 +293,9 @@ struct GridView: View {
     }
 
     private func title(_ site: Site) -> some View {
-        Text(site.name).display(24).lineLimit(1)
+        Text(site.name).display(look == .monitor ? 17 : 24).lineLimit(1).textCase(look == .monitor ? .uppercase : nil)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, look == .simple ? 16 : 6)
+            .padding(.leading, look.isWhole ? 16 : 6)
             .padding(.top, site.id == sites.first?.id ? 6 : 28)
             .padding(.bottom, 10)
             .accessibilityAddTraits(.isHeader)
@@ -268,30 +312,38 @@ struct GridView: View {
                     .pickerStyle(.inline)
                 }
             }
-            Section {
+            if store.models.count > 1 { Section {
                 Button {
                     isTour = true
                     open = store.models.first(where: \.isLive)?.id ?? store.models.first?.id
                 } label: { Label("Show one after another", systemImage: "play.rectangle.on.rectangle") }
+            } }
+            Section {
+                Button { page = .events } label: { Label("Events on every camera", systemImage: "list.bullet.rectangle") }
+                Button { page = .moments } label: { Label("Saved moments", systemImage: "star") }
+                Button { isBedside = true } label: { Label("Bedside", systemImage: "moon.zzz") }
+                Button { page = .health } label: { Label("Camera health", systemImage: "stethoscope") }
             }
-            Section { Text("To move a camera, hold it and drag") }
-        } label: { RoundFace(symbol: "ellipsis", size: 44, fill: .clear) }
-            .glass(.circle) // around it, since the label itself becomes the menu
+            if store.models.count > 1 { Section { Text("To move a camera, hold it and drag") } }
+        } label: { RoundFace(symbol: "ellipsis", size: 44, part: .bare) }
+            .made(.floating, in: Circle()) // around it, since the label itself becomes the menu
             .accessibilityLabel("Arrange")
     }
 
     private var header: some View {
         HStack(spacing: 8) {
-            Headline(text: headline)
+            heading
             Spacer(minLength: 0)
             GlassGroup {
                 HStack(spacing: 8) {
                     if store.models.count > 1 {
-                        RoundButton(symbol: isLarge ? "square.grid.2x2.fill" : "rectangle.grid.1x2.fill", label: isLarge ? "Smaller pictures" : "Larger pictures",
-                                    size: 44, fill: nil) { withAnimation(.settle) { isLarge.toggle() } }
-                        menu
+                        if Taste.now.columns == 0 {
+                            RoundButton(symbol: isLarge ? "square.grid.2x2.fill" : "rectangle.grid.1x2.fill", label: isLarge ? "Smaller pictures" : "Larger pictures",
+                                        size: 44, part: .floating) { withAnimation(.settle) { isLarge.toggle() } }
+                        }
                     }
-                    RoundButton(symbol: "gearshape.fill", label: "Settings", size: 44, fill: nil) { showsSettings = true }
+                    menu
+                    RoundButton(symbol: "gearshape.fill", label: "Settings", size: 44, part: .floating) { showsSettings = true }
                 }
             }
         }
@@ -301,6 +353,28 @@ struct GridView: View {
         .padding(.bottom, 14)
         .onGeometryChange(for: Double.self) { $0.frame(in: .global).maxY } action: { headerEnd = $0 }
         .background { Shade(from: .top).padding(.bottom, -14).opacity(isUnder ? 1 : 0).animation(.easeOut(duration: 0.2), value: isUnder).allowsHitTesting(false) }
+    }
+
+    /// The large words at the top, and smaller ones under them if there's more to say.
+    @ViewBuilder private var heading: some View {
+        let taste = Taste.now
+        VStack(alignment: .leading, spacing: 1) {
+            switch taste.headline {
+            case .cameras: LargeWords(text: headline, isScreen: look == .monitor)
+            case .time: TimelineView(.everyMinute) { moment in LargeWords(text: TimeText.here(moment.date), isScreen: look == .monitor) }
+            case .own: LargeWords(text: taste.ownHeadline.isEmpty ? headline : taste.ownHeadline, isScreen: look == .monitor)
+            case .nothing: EmptyView()
+            }
+            if taste.headline == .own, !taste.ownHeadline.isEmpty {
+                small(headline)
+            } else if taste.headline == .time || look == .monitor && taste.headline == .cameras {
+                TimelineView(.everyMinute) { moment in small(TimeText.today(moment.date)) }
+            }
+        }
+    }
+
+    private func small(_ text: String) -> some View {
+        Text(text).font(.footnote.weight(.medium)).foregroundStyle(Color.quiet).lineLimit(1).textCase(look == .monitor ? .uppercase : nil)
     }
 
     private var headline: String {
@@ -342,6 +416,7 @@ struct GridView: View {
 
     private var columns: Int {
         if store.models.count < 2 { return 1 }
+        if Taste.now.columns > 0 { return Taste.now.columns }
         let isRoomy = width == .regular || height == .compact
         return (isRoomy ? 2 : 1) + (isLarge ? 0 : 1)
     }
@@ -349,13 +424,15 @@ struct GridView: View {
 
 /// How many are live. A number rolls over to the next, but only within the same
 /// words: other words take over at once, or their letters would be mixed up.
-private struct Headline: View {
+private struct LargeWords: View {
     let text: String
+    /// As on a recorder's screen
+    var isScreen = false
 
     var body: some View {
         let words = text.filter { !$0.isNumber }
         ZStack(alignment: .leading) {
-            Text(text).display(40).lineLimit(1).minimumScaleFactor(0.5)
+            Text(isScreen ? text.uppercased() : text).display(isScreen ? 25 : 40).lineLimit(1).minimumScaleFactor(0.5)
                 // While they connect, it changes faster than a number can roll.
                 .contentTransition(words.contains("of") ? .identity : .numericText())
                 .animation(.settle, value: text)
@@ -381,7 +458,7 @@ private struct SeenCard: View {
 
     var body: some View {
         if let last = frigate.latest {
-            Button { onPlay(last.start - 3, last.end?.timeIntervalSince(last.start)) } label: {
+            Button { onPlay(last.start - Double(Taste.now.leadIn), last.end?.timeIntervalSince(last.start)) } label: {
                 HStack(spacing: 16) {
                     pictures.frame(width: 104, height: 66, alignment: .leading)
                     TimelineView(.periodic(from: .now, by: 20)) { _ in
@@ -391,15 +468,15 @@ private struct SeenCard: View {
                         }
                     }
                     Spacer(minLength: 0)
-                    Image(systemName: "play.fill").font(.body).foregroundStyle(.black)
+                    Image(systemName: "play.fill").font(.body)
                         .frame(width: 46, height: 46)
-                        .background(theme.accent, in: .circle)
+                        .made(.main, in: Circle())
                 }
                 .padding(.leading, 16)
                 .padding(.trailing, 14)
                 .padding(.vertical, 13)
                 .background {
-                    let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    let shape = RoundedRectangle(cornerRadius: look.corner(of: 26), style: .continuous)
                     if look == .glow { Color.clear.glass(shape) } else { shape.fill(theme.surface) }
                 }
                 .contentShape(.rect)
@@ -433,55 +510,6 @@ private struct SeenCard: View {
             }
         }
         .animation(.springy, value: frigate.recent.map(\.id))
-    }
-}
-
-private struct Tile: View {
-    let model: CameraModel
-    let isAlone: Bool
-    let frigate: Frigate?
-    /// Whose it is, when that isn't plain from where it is.
-    var house: String?
-    @Environment(\.theme) private var theme
-    @Environment(\.look) private var look
-
-    var body: some View {
-        theme.surface
-            // Side by side they match. Alone, a camera gets its own shape.
-            .aspectRatio(isAlone ? min(2.4, max(4 / 3, model.aspect)) : 16 / 9, contentMode: .fit)
-            .overlay {
-                ZStack {
-                    // A picture that isn't live has no colour, so it can't be mistaken.
-                    if let still = model.still { Image(uiImage: still).resizable().saturation(0).opacity(0.6) }
-                    LiveVideo(stream: model.stream).opacity(model.isLive ? 1 : 0)
-                }
-                .aspectRatio(model.aspect, contentMode: .fit)
-            }
-            .overlay(alignment: .bottom) {
-                HStack(alignment: .lastTextBaseline, spacing: 8) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        if let house { Text(house).font(.caption).opacity(0.8).lineLimit(1) }
-                        Text(model.camera.name).font(isAlone ? .headline : .subheadline.weight(.semibold)).lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                    Status(model: model, isBrief: true)
-                }
-                .font(.subheadline)
-                .foregroundStyle(.white)
-                .padding(.horizontal, isAlone ? 16 : 13)
-                .padding(.bottom, isAlone ? 13 : 10)
-                .padding(.top, 28)
-                .background(LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom))
-            }
-            .overlay(alignment: .topLeading) {
-                if let seen = frigate?.latest { SeenBadge(seen: seen).padding(isAlone ? 12 : 8) }
-            }
-            .clipShape(.rect(cornerRadius: look.corner, style: .continuous))
-            .overlay {
-                // The edge catches a little light.
-                if look == .glow { RoundedRectangle(cornerRadius: look.corner, style: .continuous).strokeBorder(.white.opacity(0.12)) }
-            }
-            .contentShape(.rect)
     }
 }
 

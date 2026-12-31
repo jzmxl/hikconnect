@@ -24,7 +24,8 @@ private struct Display: ViewModifier {
     init(_ size: Double) { _size = ScaledMetric(wrappedValue: size, relativeTo: .largeTitle) }
 
     func body(content: Content) -> some View {
-        content.font(.system(size: size, weight: .bold)).tracking(size * -0.035)
+        // Letters that are all as wide have too much room already, and look odd with less.
+        content.font(.system(size: size * Taste.now.headings, weight: .bold)).tracking(size * -0.035)
     }
 }
 
@@ -56,10 +57,12 @@ struct Press: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        let clicks = Taste.now.clicks
+        return configuration.label
             .opacity(isEnabled ? 1 : 0.35)
             .scaleEffect(configuration.isPressed ? depth : 1)
             .animation(.springy, value: configuration.isPressed)
+            .sensoryFeedback(.impact(weight: .light), trigger: configuration.isPressed) { _, new in new && clicks }
     }
 }
 
@@ -67,17 +70,14 @@ struct Press: ButtonStyle {
 struct RoundFace: View {
     let symbol: String
     var size = 46.0
-    /// Plain, for a button that's on glass already. None is glass itself.
-    var fill: Color? = Color.white.opacity(0.11)
+    var part = ButtonPart.usual
 
     var body: some View {
-        let face = Image(systemName: symbol)
+        Image(systemName: symbol)
             .font(.system(size: size * 0.4, weight: .semibold))
             .contentTransition(.symbolEffect(.replace))
             .frame(width: size, height: size)
-        Group {
-            if let fill { face.background(fill, in: .circle) } else { face.glass(.circle, isInteractive: true) }
-        }
+            .made(part, in: Circle())
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(.rect)
     }
@@ -87,22 +87,34 @@ struct RoundButton: View {
     let symbol: String
     let label: String
     var size = 46.0
-    var fill: Color? = Color.white.opacity(0.11)
+    var part = ButtonPart.usual
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) { RoundFace(symbol: symbol, size: size, fill: fill) }
+        Button(action: action) { RoundFace(symbol: symbol, size: size, part: part) }
             .buttonStyle(Press())
             .accessibilityLabel(label)
     }
 }
 
 extension View {
-    /// A short word or two on a rounded button.
-    func pill(_ fill: Color = .white.opacity(0.11), height: Double = 38) -> some View {
+    private func pilled(height: Double) -> some View {
         lineLimit(1)
             .padding(.horizontal, 14)
             .frame(minHeight: height)
+    }
+
+    /// A short word or two on a rounded button.
+    func pill(_ part: ButtonPart = .usual, height: Double = 38) -> some View {
+        pilled(height: height)
+            .made(part, in: Capsule())
+            .frame(minHeight: 44)
+            .contentShape(.rect)
+    }
+
+    /// The same, in a colour that means something.
+    func pill(coloured fill: Color, height: Double = 38) -> some View {
+        pilled(height: height)
             .background(fill, in: .capsule)
             .frame(minHeight: 44)
             .contentShape(.rect)
@@ -182,16 +194,9 @@ struct ClockFace: View {
 
 extension Theme {
     /// The same everywhere, so a colour on the timeline can be looked for in the list.
-    func hue(of kind: Motion.Kind) -> Color {
-        switch kind {
-        case .crossing, .zone, .loitering: Color(hex: 0xFF7038)
-        case .person: Color(hex: person.hex)
-        case .vehicle: Color(hex: 0x1FC0AB)
-        case .animal: Color(hex: 0x86D35C)
-        case .visitor: Color(hex: 0xFF6E9C)
-        case .package, .left, .taken: Color(hex: 0xB78BFF)
-        case .other: Color(hex: 0xF5BE3D)
-        }
+    @MainActor func hue(of kind: Motion.Kind) -> Color {
+        guard let colour = EventColour(kind) else { return Color(hex: person.hex) }
+        return Color(hex: (Taste.now.colours[colour.rawValue].flatMap(Paint.init(text:))?.bright ?? colour.usual).hex)
     }
 }
 

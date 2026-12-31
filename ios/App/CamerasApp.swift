@@ -35,6 +35,7 @@ import SwiftUI
                     GridView(store: store, lock: lock)
                 }
             }
+            .lettered(look)
             .preferredColorScheme(.dark)
             .foregroundStyle(.white)
             .tint(theme.accent)
@@ -45,14 +46,17 @@ import SwiftUI
                 store.share()
             }
             .onOpenURL { Wanted.shared.open($0) }
+            .onChange(of: phase, initial: true) { _, phase in PrivacyWindow.shared.isOn = phase != .active && Taste.now.hidesInSwitcher }
         }
         .onChange(of: phase, initial: true) {
             switch phase {
             case .active:
+                Away.shared.cameBack()
                 Tailnet.shared.wake()
                 if !lock.isLocked { store.start() }
                 Task { await lock.opened() }
             case .background:
+                Away.shared.left()
                 store.recorder.stop()
                 store.pause()
                 lock.close()

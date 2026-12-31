@@ -91,10 +91,10 @@ import UIKit
     }
 }
 
-private enum Peeked: @unchecked Sendable { case picture(CVPixelBuffer), nothing, refused }
+enum Peeked: @unchecked Sendable { case picture(CVPixelBuffer), nothing, refused }
 
 /// Opens a recording for just the first picture.
-private func peek(_ source: FootageSource, channel: Int, at time: Date) async -> Peeked {
+func peek(_ source: FootageSource, channel: Int, at time: Date) async -> Peeked {
     /// Used only on the queue.
     final class Look: @unchecked Sendable {
         let decoder = Decoder()

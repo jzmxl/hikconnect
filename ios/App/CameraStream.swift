@@ -32,6 +32,10 @@ import UIKit
     /// Whether the camera has a microphone that's on.
     private(set) var hasSound = false
     @ObservationIgnored private(set) var picture: CVPixelBuffer?
+    /// How many pictures there have been, how much they were, and how often they broke off.
+    @ObservationIgnored private(set) var count = 0
+    @ObservationIgnored private(set) var bytes = 0
+    @ObservationIgnored private(set) var breaks = 0
     @ObservationIgnored var onStateChange: () -> Void = {}
     @ObservationIgnored var onFailure: (StreamFailure) -> Void = { _ in }
 
@@ -120,7 +124,8 @@ import UIKit
                 case .frame(let frame):
                     if let picture = decoder.decode(frame) {
                         tape.add(frame)
-                        onMain { $0.arrived(picture) }
+                        let size = frame.data.count
+                        onMain { $0.arrived(picture, size) }
                     }
                 case .sound(let sound):
                     player?.play(sound)
@@ -138,7 +143,9 @@ import UIKit
         Task { await source.requestKeyframe(channel: channel, quality: quality) }
     }
 
-    private func arrived(_ picture: CVPixelBuffer) {
+    private func arrived(_ picture: CVPixelBuffer, _ size: Int) {
+        count += 1
+        bytes += size
         self.picture = picture
         silence.heard(at: Self.now)
         for case let view as PictureView in views.allObjects { view.show(picture) }
@@ -165,6 +172,7 @@ import UIKit
         log.notice("camera \(self.id) quality \(self.quality.rawValue): \(String(describing: failure))")
         attempt?.stop()
         attempt = nil
+        if state == .live || state == .stalled { breaks += 1 }
         if state == .connecting, failure == .lost || failure == .refused { asksForSound = false }
         if failure == .noSuchStream, quality == .small {
             quality = .full // some cameras have no small stream

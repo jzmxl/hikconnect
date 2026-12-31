@@ -16,7 +16,7 @@ struct BarTicks {
         (10, 60), (30, 300), (60, 300), (300, 3600), (900, 3600), (3600, 6 * 3600), (6 * 3600, 86400), (86400, 7 * 86400),
     ]
     /// Closer together than this, in points, they'd be a buzz.
-    private static let apart = 12.0
+    var apart = 12.0
     /// The phone can't do them any faster.
     private static let rest = 0.03
 
@@ -24,7 +24,7 @@ struct BarTicks {
     private var isAtEnd = true
 
     /// Seconds between two of them
-    static func step(at zoom: Double) -> (small: Double, large: Double) {
+    static func step(at zoom: Double, apart: Double = 12) -> (small: Double, large: Double) {
         steps.first { $0.small * zoom >= apart } ?? steps[steps.count - 1]
     }
 
@@ -39,7 +39,7 @@ struct BarTicks {
         }
         isAtEnd = false
         guard old != new, clock - last >= Self.rest else { return nil }
-        let (small, large) = Self.step(at: zoom)
+        let (small, large) = Self.step(at: zoom, apart: apart)
         let a = min(old, new), b = max(old, new)
         func passes(_ step: Double) -> Bool {
             (a.timeIntervalSinceReferenceDate / step).rounded(.down) != (b.timeIntervalSinceReferenceDate / step).rounded(.down)

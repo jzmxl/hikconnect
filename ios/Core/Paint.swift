@@ -42,6 +42,12 @@ struct Paint: Hashable, Sendable {
         return (0...20).lazy.map { mixed(with: white, by: Double($0) / 20) }.first { $0.luminance >= 0.23 } ?? white
     }
 
+    /// The same colour, made dark enough to be behind everything if it isn't.
+    var dark: Paint {
+        let black = Paint(hex: 0)
+        return (0...40).lazy.map { mixed(with: black, by: Double($0) / 40) }.first { $0.luminance <= 0.02 } ?? black
+    }
+
     /// White, or nearly.
     var isWhite: Bool { min(red, green, blue) > 0.85 }
 }

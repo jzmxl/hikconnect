@@ -207,7 +207,7 @@ final class BarFace: UIView {
     }
 
     private func label(_ text: String, _ alpha: Double, size: Double = 11) -> NSAttributedString {
-        NSAttributedString(string: text, attributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: size, weight: .medium), .foregroundColor: white(alpha)])
+        NSAttributedString(string: text, attributes: [.font: UIFont.time(size, .medium), .foregroundColor: white(alpha)])
     }
 
     private static var symbols: [String: UIImage] = [:]
@@ -525,7 +525,7 @@ final class BarFace: UIView {
                 symbol(main.kind, radius * 0.95, x: x, y: centre)
             } else {
                 let text = NSAttributedString(string: "\(group.places.count)", attributes: [
-                    .font: UIFont.monospacedDigitSystemFont(ofSize: radius * 1.05, weight: .bold), .foregroundColor: UIColor.black,
+                    .font: UIFont.time(radius * 1.05, .bold), .foregroundColor: UIColor.black,
                 ]), wide: Double = text.size().width, tall: Double = text.size().height
                 text.draw(at: CGPoint(x: x - wide / 2, y: centre - tall / 2))
             }
@@ -572,19 +572,12 @@ final class BarFace: UIView {
     // MARK: Sky
 
     /// Roughly where the phone is, going by its clock. It needn't ask for more than that.
-    private static let place: (latitude: Double, longitude: Double) = {
-        let zone = TimeZone.current.identifier
-        if ["Europe/London", "Europe/Dublin"].contains(zone) { return (52.9, -1.2) }
-        let winter = TimeZone.current.secondsFromGMT(for: Date(timeIntervalSince1970: 1_736_000_000))
-        return (42, Double(winter) / 240)
-    }()
-
     private func sky() {
         UIBezierPath(roundedRect: CGRect(x: 6, y: top, width: width - 12, height: room), cornerRadius: 18).addClip()
         let time = face.time.timeIntervalSinceReferenceDate
         let days = NVRTime.calendar.ordinality(of: .day, in: .year, for: face.time) ?? 1
         let ahead = Double(TimeZone.current.secondsFromGMT(for: face.time)) / 3600
-        let sun = Sun.hours(on: days, latitude: Self.place.latitude, longitude: Self.place.longitude, ahead: ahead) ?? (6, 18)
+        let sun = Sun.hours(on: days, latitude: Sun.place.latitude, longitude: Sun.place.longitude, ahead: ahead) ?? (6, 18)
         func hour(_ round: Double) -> Double {
             let hour = ((time + round / zoom) / 3600).truncatingRemainder(dividingBy: 24)
             return hour < 0 ? hour + 24 : hour

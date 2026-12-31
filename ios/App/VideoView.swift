@@ -67,6 +67,8 @@ struct ZoomableCamera: UIViewRepresentable {
     /// How far up or down to show the picture, where the controls leave it room.
     var lift = 0.0
     let onTap: () -> Void
+    /// Tapped twice, if that isn't to zoom
+    var onDouble: (DoubleTap) -> Void = { _ in }
     let onClose: () -> Void
 
     func makeUIView(context _: Context) -> ZoomView { ZoomView() }
@@ -85,7 +87,11 @@ struct ZoomableCamera: UIViewRepresentable {
         view.recorded.isHidden = isLive || playback?.hasPicture != true || playback?.state == .nothing
         // On its way there it's in sight, but not on its way to the screen.
         view.lift(by: lift, isAnimated: isCurrent && view.window != nil)
+        let taste = Tastes.shared.picture(of: model.id)
+        view.flip = (taste.isMirrored != taste.isUpsideDown, taste.isUpsideDown)
+        view.set(Taste.now)
         view.onTap = onTap
+        view.onDouble = onDouble
         view.onClose = onClose
         if !isCurrent { view.zoomScale = 1 }
     }
@@ -97,7 +103,13 @@ final class ZoomView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDel
     let full = VideoView()
     let recorded = VideoView()
     var onTap = {}
+    var onDouble: (DoubleTap) -> Void = { _ in }
     var onClose = {}
+    /// Across and down
+    var flip = (false, false) { didSet { if flip != oldValue { turnOver() } } }
+    private var twice = DoubleTap.zoom
+    private var enlarges = 3.0
+    private let double = UITapGestureRecognizer(), down = UISwipeGestureRecognizer()
     var aspect = 16.0 / 9 { didSet { if aspect != oldValue { setNeedsLayout() } } }
     private let content = UIView()
     /// All of them, one over the other
@@ -119,11 +131,11 @@ final class ZoomView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDel
         [still, small, full, recorded].forEach(pictures.addSubview)
         panGestureRecognizer.isEnabled = false // until zoomed, swipes change camera
 
-        let double = UITapGestureRecognizer(target: self, action: #selector(doubleTapped))
+        double.addTarget(self, action: #selector(doubleTapped))
         double.numberOfTapsRequired = 2
         let single = UITapGestureRecognizer(target: self, action: #selector(tapped))
         single.require(toFail: double)
-        let down = UISwipeGestureRecognizer(target: self, action: #selector(swipedDown))
+        down.addTarget(self, action: #selector(swipedDown))
         down.direction = .down
         down.delegate = self
         [double, single, down].forEach(addGestureRecognizer)
@@ -139,7 +151,22 @@ final class ZoomView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDel
         content.frame = CGRect(origin: .zero, size: bounds.size)
         contentSize = bounds.size
         let picture = AVMakeRect(aspectRatio: CGSize(width: aspect, height: 1), insideRect: content.bounds)
-        [still, small, full, recorded].forEach { $0.frame = picture }
+        for view in [still, small, full, recorded] {
+            view.transform = .identity // or its frame means nothing
+            view.frame = picture
+        }
+        turnOver()
+    }
+
+    private func turnOver() {
+        for view in [still, small, full, recorded] { view.transform = CGAffineTransform(scaleX: flip.0 ? -1 : 1, y: flip.1 ? -1 : 1) }
+    }
+
+    func set(_ taste: Taste) {
+        (twice, enlarges) = (taste.doubleTap, taste.enlarges)
+        // With nothing to wait for, one tap is quicker.
+        double.isEnabled = twice != .nothing
+        down.isEnabled = taste.closesOnSwipe
     }
 
     func viewForZooming(in _: UIScrollView) -> UIView? { content }
@@ -181,8 +208,9 @@ final class ZoomView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDel
 
     @objc private func doubleTapped(_ tap: UITapGestureRecognizer) {
         if zoomScale > 1.01 { return setZoomScale(1, animated: true) }
+        guard twice == .zoom else { return onDouble(twice) }
         let at = tap.location(in: content)
-        let size = CGSize(width: bounds.width / 3, height: bounds.height / 3)
+        let size = CGSize(width: bounds.width / enlarges, height: bounds.height / enlarges)
         zoom(to: CGRect(x: at.x - size.width / 2, y: at.y - size.height / 2, width: size.width, height: size.height), animated: true)
     }
 }

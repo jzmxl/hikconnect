@@ -213,7 +213,7 @@ struct TogetherView: View {
         VStack(spacing: 0) {
             topBar
             GeometryReader { place in pictures(in: place.size) }
-                .padding(.horizontal, look == .simple ? 0 : 8)
+                .padding(.horizontal, look.isWhole ? 0 : 8)
                 .padding(.vertical, 6)
             controls
         }
@@ -227,7 +227,7 @@ struct TogetherView: View {
 
     private var topBar: some View {
         HStack(spacing: 12) {
-            RoundButton(symbol: "chevron.left", label: "Back to one camera", fill: nil) { onClose(nil) }
+            RoundButton(symbol: "chevron.left", label: "Back to one camera", part: .floating) { onClose(nil) }
             if height == .compact { clock } else {
                 let count = together.screens.count
                 VStack(alignment: .leading, spacing: 0) {
@@ -238,7 +238,7 @@ struct TogetherView: View {
             }
             Spacer()
             if BarZoom.isClose(zoom) {
-                RoundButton(symbol: "minus.magnifyingglass", label: "Zoom out", fill: nil) { zoom = BarZoom.normal }
+                RoundButton(symbol: "minus.magnifyingglass", label: "Zoom out", part: .floating) { zoom = BarZoom.normal }
                     .transition(.scale(scale: 0.4).combined(with: .opacity))
             }
             if height == .compact {
@@ -246,8 +246,8 @@ struct TogetherView: View {
                     ForEach(store.models) { model in
                         Toggle(model.camera.name, isOn: Binding { together.contains(model.id) } set: { _ in together.toggle(model.id) }).disabled(!canToggle(model))
                     }
-                } label: { RoundFace(symbol: "rectangle.split.2x2.fill", fill: .clear) }
-                    .glass(.circle)
+                } label: { RoundFace(symbol: "rectangle.split.2x2.fill", part: .bare) }
+                    .made(.floating, in: Circle())
                     .accessibilityLabel("Choose cameras")
             }
         }
@@ -343,15 +343,15 @@ struct TogetherView: View {
                         timeline.frame(height: style.height)
                         ButtonCapsule {
                             Spacer(minLength: 0)
-                            skip("backward.end.fill", "Previous on any camera", to: previous, fill: .clear)
+                            skip("backward.end.fill", "Previous on any camera", to: previous, part: .bare)
                             Spacer(minLength: 0)
-                            back(48, fill: .clear)
+                            back(48, part: .bare)
                             Spacer(minLength: 0)
                             CapsulePlay(symbol: playSymbol, label: playLabel, action: playOrPause)
                             Spacer(minLength: 0)
-                            forward(48, fill: .clear)
+                            forward(48, part: .bare)
                             Spacer(minLength: 0)
-                            skip("forward.end.fill", "Next on any camera", to: next, fill: .clear)
+                            skip("forward.end.fill", "Next on any camera", to: next, part: .bare)
                             Spacer(minLength: 0)
                         }
                         .padding(.horizontal, 24)
@@ -378,7 +378,7 @@ struct TogetherView: View {
                                                 style: style, shelf: together.lead.shelf, zoom: $zoom,
                                                 onDrag: { together.drag(to: $0) }, onRelease: { together.play(from: $0) }, onPick: { motion in
                                                     zoom = BarZoom.fitting(motion.span.end.timeIntervalSince(motion.span.start))
-                                                    together.play(from: motion.span.start - 3)
+                                                    together.play(from: motion.span.start - Double(Taste.now.leadIn))
                                                 }), style: style)
     }
 
@@ -389,12 +389,12 @@ struct TogetherView: View {
 
     private func playOrPause() { if together.isPlaying { together.pause() } else { together.play(at: together.moment) } }
 
-    private func back(_ size: Double, fill: Color = .white.opacity(0.11)) -> some View {
-        RoundButton(symbol: "gobackward.10", label: "Back 10 seconds", size: size, fill: fill) { together.play(at: together.moment - 10) }
+    private func back(_ size: Double, part: ButtonPart = .usual) -> some View {
+        RoundButton(symbol: "gobackward.\(Taste.now.back)", label: "Back \(Taste.now.back) seconds", size: size, part: part) { together.play(at: together.moment - Double(Taste.now.back)) }
     }
 
-    private func forward(_ size: Double, fill: Color = .white.opacity(0.11)) -> some View {
-        RoundButton(symbol: "goforward.10", label: "Forward 10 seconds", size: size, fill: fill) { together.play(at: together.moment + 10) }
+    private func forward(_ size: Double, part: ButtonPart = .usual) -> some View {
+        RoundButton(symbol: "goforward.\(Taste.now.forward)", label: "Forward \(Taste.now.forward) seconds", size: size, part: part) { together.play(at: together.moment + Double(Taste.now.forward)) }
     }
 
     @ViewBuilder private func buttons(_ size: Double) -> some View {
@@ -403,16 +403,15 @@ struct TogetherView: View {
         if !isSmall { Spacer(minLength: 0) }
         back(isSmall ? 44 : 52)
         if !isSmall { Spacer(minLength: 0) }
-        RoundButton(symbol: playSymbol, label: playLabel, size: size, fill: theme.accent, action: playOrPause)
-            .foregroundStyle(.black)
+        RoundButton(symbol: playSymbol, label: playLabel, size: size, part: .main, action: playOrPause)
         if !isSmall { Spacer(minLength: 0) }
         forward(isSmall ? 44 : 52)
         if !isSmall { Spacer(minLength: 0) }
         skip("forward.end.fill", "Next on any camera", to: next)
     }
 
-    private func skip(_ symbol: String, _ label: String, to motion: Motion?, size: Double = 44, fill: Color = .white.opacity(0.11)) -> some View {
-        RoundButton(symbol: symbol, label: label, size: size, fill: fill) { if let motion { together.play(from: motion.span.start - 3) } }.disabled(motion == nil)
+    private func skip(_ symbol: String, _ label: String, to motion: Motion?, size: Double = 44, part: ButtonPart = .usual) -> some View {
+        RoundButton(symbol: symbol, label: label, size: size, part: part) { if let motion { together.play(from: motion.span.start - Double(Taste.now.leadIn)) } }.disabled(motion == nil)
     }
 
     private func canToggle(_ model: CameraModel) -> Bool {
@@ -467,6 +466,7 @@ private struct TogetherTile: View {
             .overlay {
                 RecordedVideo(playback: playback)
                     .aspectRatio(screen.model.aspect, contentMode: .fit)
+                    .tuned(screen.id)
                     .opacity(!isShown ? 0 : isWaiting ? 0.35 : 1)
             }
             .overlay {

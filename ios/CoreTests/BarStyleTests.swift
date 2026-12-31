@@ -2,6 +2,13 @@ import XCTest
 @testable import Core
 
 final class BarStyleTests: XCTestCase {
+    func testTheSkyOutside() throws {
+        let zone = try XCTUnwrap(TimeZone(identifier: "Europe/London")), start = Date(timeIntervalSince1970: 1_782_000_000) // 21 June 2026
+        func bright(_ hour: Double) -> Double { let sky = Sun.sky(on: start + (hour - 1) * 3600, in: zone).low; return sky.0 + sky.1 + sky.2 }
+        XCTAssertGreaterThan(bright(13), 1.7)
+        XCTAssertLessThan(bright(1.5), 0.5)
+    }
+
     func testTheGlassAlwaysFits() {
         for style in BarStyle.allCases {
             for room in [style.height - 22, 42.0] {

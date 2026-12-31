@@ -42,13 +42,33 @@ struct Theme: Identifiable, Equatable {
         Theme("StreetLight", "Street light", 0x1A1108, 0x2C2012, 0xFFB84D),
         Theme("Harbour", "Harbour", 0x06191F, 0x0F2A33, 0x74D2D6),
         Theme("NightVision", "Night vision", 0x08140D, 0x13261A, 0x9BE0A8),
+        Theme("Phosphor", "Phosphor", 0x010602, 0x0A1A0F, 0x4DFF88),
+        Theme("Ember", "Ember", 0x120706, 0x26110F, 0xFF6B57),
+        Theme("DeepSea", "Deep sea", 0x050B1E, 0x101B3B, 0x8FAEFF),
+        Theme("Orchid", "Orchid", 0x170B18, 0x2A172C, 0xF29BDC),
+        Theme("Sand", "Sand", 0x17130C, 0x2A2418, 0xEBD6A4),
+        Theme("Steel", "Steel", 0x0E1012, 0x20242A, 0xC3CFDB),
     ]
 
-    static func named(_ id: String) -> Theme { all.first { $0.id == id } ?? all[0] }
+    static func named(_ id: String) -> Theme {
+        all.first { $0.id == id } ?? Paint(text: String(id.dropFirst(ownMark.count))).map { id.hasPrefix(ownMark) ? own($0) : all[0] } ?? all[0]
+    }
+
+    // MARK: One's own
+
+    private static let ownMark = "own:"
+    static func id(own paint: Paint) -> String { ownMark + paint.text }
+    var isOwn: Bool { id.hasPrefix(Self.ownMark) }
+
+    /// Made from one colour, which is behind everything.
+    private static func own(_ paint: Paint) -> Theme {
+        let base = paint.dark, white = Paint(hex: 0xFFFFFF)
+        return Theme(id(own: paint), "Your own", base.hex, base.mixed(with: white, by: 0.1).hex, paint.mixed(with: white, by: 0.72).hex)
+    }
 
     /// A white switch has no visible knob.
     var switchTint: Color { bright.isWhite ? .live : accent }
-    var icon: String? { id == "Black" ? nil : "Icon\(id)" }
+    var icon: String? { id == "Black" || isOwn ? nil : "Icon\(id)" }
 }
 
 /// How much of the accent gets into everything else. All of it stays dark.

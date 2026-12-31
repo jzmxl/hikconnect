@@ -146,15 +146,14 @@ private final class Microphone: @unchecked Sendable {
 struct TalkButton: View {
     let talker: Talker
     var size = 52.0
+    var part = ButtonPart.usual
     let onHold: (Bool) -> Void
-    @Environment(\.theme) private var theme
 
     var body: some View {
         Image(systemName: "mic.fill")
             .font(.system(size: size * 0.4, weight: .semibold))
-            .foregroundStyle(talker.isHeld ? .black : .white)
             .frame(width: size, height: size)
-            .background(talker.isHeld ? AnyShapeStyle(theme.accent) : AnyShapeStyle(.white.opacity(0.11)), in: .circle)
+            .made(talker.isHeld ? .chosen : part, in: Circle())
             .scaleEffect(talker.isHeld ? 1.25 : 1)
             .animation(.springy, value: talker.isHeld)
             .contentShape(.rect)

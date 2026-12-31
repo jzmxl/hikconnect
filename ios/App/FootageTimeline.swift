@@ -35,6 +35,8 @@ struct FootageTimeline: UIViewRepresentable {
         view.onZoom = { zoom = $0 }
         view.choose(BarTaps.Choices(twice: twice, thrice: thrice, slides: slides))
         view.ticks = ticks ? view.ticks ?? BarTicks() : nil
+        view.ticks?.apart = Taste.now.tickGap.apart
+        view.feel = Taste.now.tickFeel
         view.wear(context.environment.theme, style, shelf)
         view.zoom(to: zoom)
         view.update(time: time, now: now, footage: footage, motion: motion, line: UIColor(line))
@@ -61,6 +63,7 @@ final class TimelineScroller: UIView, UIScrollViewDelegate {
     private var slidFrom = BarZoom.normal
     /// None if they aren't wanted
     var ticks: BarTicks? { didSet { if ticks == nil { knocks = [] } } }
+    var feel = TickFeel.usual
     /// From the lightest to the firmest, kept ready while the bar moves
     private var knocks: [UIImpactFeedbackGenerator] = []
     private let taps = TapReader(target: nil, action: nil)
@@ -326,12 +329,18 @@ final class TimelineScroller: UIView, UIScrollViewDelegate {
     private func feel(from old: Date, to new: Date) {
         guard knocks.count == 4, let tick = ticks?.moved(from: old, to: new, zoom: face.pointsPerSecond, end: now, events: face.motion.map(\.span.start),
                                                          clock: CACurrentMediaTime()) else { return }
-        let (knock, strength) = switch tick {
-        case .small: (knocks[0], 0.55)
-        case .large: (knocks[1], 0.8)
-        case .event: (knocks[2], 1.0)
-        case .end: (knocks[3], 1.0)
+        var (which, strength) = switch tick {
+        case .small: (0, 0.55)
+        case .large: (1, 0.8)
+        case .event: (2, 1.0)
+        case .end: (3, 1.0)
         }
+        switch feel {
+        case .soft: strength *= 0.55
+        case .usual: break
+        case .strong: (which, strength) = (min(3, which + 1), 1)
+        }
+        let knock = knocks[which]
         knock.impactOccurred(intensity: strength)
         knock.prepare()
     }
