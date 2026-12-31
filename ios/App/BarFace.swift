@@ -175,10 +175,10 @@ final class BarFace: UIView {
     /// Where now is, after which there's nothing.
     private var end: Double { face.now.timeIntervalSince(face.time) * zoom }
 
+    private static let spacings: [Double] = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 28800, 86400]
+
     /// The least of these that leaves so many points between two.
-    private func spacing(_ apart: Double) -> Double {
-        [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 4 * 3600, 8 * 3600, 86400].first { $0 * zoom >= apart } ?? 86400
-    }
+    private func spacing(_ apart: Double) -> Double { Self.spacings.first { $0 * zoom >= apart } ?? 86400 }
 
     /// Each whole step in sight, with which one it is and how far it is from the middle.
     private func each(_ step: Double, within reach: Double, _ body: (_ index: Double, _ round: Double) -> Void) {
