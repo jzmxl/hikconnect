@@ -1531,8 +1531,8 @@ final class CamerasUITests: XCTestCase {
         XCUIDevice.shared.press(.home)
         sleep(2)
         app.activate()
-        waitFor(camera(1), label: "Drive, Live")
-        waitFor(camera(2), label: "Garden, Live")
+        waitFor(camera(1), label: "Drive, Live", 30)
+        waitFor(camera(2), label: "Garden, Live", 30)
 
         // Opening afresh: the login is remembered, and stills come first
         app.terminate()

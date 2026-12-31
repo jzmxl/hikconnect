@@ -113,7 +113,7 @@ jobs:
           }
           use build-for-testing
           # Straight after building and starting the phone, the Mac is too busy to launch an app or type.
-          for _ in $(seq 24); do
+          for _ in $(seq 72); do
             load=$(sysctl -n vm.loadavg | awk '{print int($2)}')
             echo "load $load of $(sysctl -n hw.ncpu)"
             [ "$load" -lt "$(sysctl -n hw.ncpu)" ] && break
