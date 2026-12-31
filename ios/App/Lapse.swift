@@ -22,7 +22,9 @@ import SwiftUI
     func start() {
         guard work == nil else { return }
         // From coarse to fine, so the whole day is there early on
-        let order = stride(from: 0, to: times.count, by: 4).map { $0 } + stride(from: 2, to: times.count, by: 4) + stride(from: 1, to: times.count, by: 2)
+        var order = Array(stride(from: 0, to: times.count, by: 4))
+        order += Array(stride(from: 2, to: times.count, by: 4))
+        order += Array(stride(from: 1, to: times.count, by: 2))
         work = Task { [weak self] in
             for i in order {
                 guard let self, !Task.isCancelled else { return }

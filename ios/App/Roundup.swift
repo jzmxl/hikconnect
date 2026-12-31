@@ -61,9 +61,15 @@ import SwiftUI
 
     /// Latest first
     func items(on days: [Date]) -> [Item] {
-        sites.joined().flatMap { model, playback in
-            days.flatMap { playback.motion(on: $0) }.map { Item(camera: model.id, name: model.camera.name, motion: $0, moment: playback.moment(of: $0.span.start)) }
-        }.sorted { $0.moment > $1.moment }
+        var all: [Item] = []
+        for (model, playback) in sites.joined() {
+            for day in days {
+                for motion in playback.motion(on: day) {
+                    all.append(Item(camera: model.id, name: model.camera.name, motion: motion, moment: playback.moment(of: motion.span.start)))
+                }
+            }
+        }
+        return all.sorted { $0.moment > $1.moment }
     }
 }
 
@@ -138,8 +144,10 @@ struct AwayCard: View {
     private func detail(_ items: [Roundup.Item], _ isDone: Bool) -> String {
         let from = "Since \(TimeText.brief(since + Double(TimeZone.current.secondsFromGMT()), now: Roundup.now))"
         guard !items.isEmpty else { return from }
-        let each = Dictionary(grouping: items, by: \.name).mapValues(\.count).sorted { ($0.value, $1.key) > ($1.value, $0.key) }
-        return each.prefix(3).map { "\($0.key) \($0.value)" }.joined(separator: ", ") + (each.count > 3 ? " and more" : "") + (isDone ? "" : "…")
+        let counts: [String: Int] = Dictionary(grouping: items, by: \.name).mapValues(\.count)
+        let names: [String] = counts.keys.sorted { a, b in counts[a] == counts[b] ? a < b : counts[a]! > counts[b]! }
+        let first = names.prefix(3).map { "\($0) \(counts[$0]!)" }.joined(separator: ", "), rest = names.count > 3 ? " and more" : ""
+        return first + rest + (isDone ? "" : "…")
     }
 }
 
