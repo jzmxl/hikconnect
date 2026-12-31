@@ -1338,6 +1338,10 @@ final class CamerasUITests: XCTestCase {
         app.buttons["Motion"].tap()
         let motion = app.buttons.matching(identifier: "motion")
         XCTAssert(app.buttons["Person"].waitForExistence(timeout: 15))
+        if notNow.waitForExistence(timeout: 2) { // its offer came late
+            notNow.tap()
+            XCTAssert(notNow.waitForNonExistence(timeout: 5))
+        }
         sleep(1)
         shot("na what moved")
         let row = app.scrollViews["kinds"], removal = row.buttons["Object removal"], crossing = row.buttons["Line crossing"]
