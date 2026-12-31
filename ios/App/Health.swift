@@ -93,10 +93,13 @@ struct HealthView: View {
 
     private func recorded(_ spans: [Footage], since start: Date, now: Date, isKnown: Bool) -> String {
         guard !spans.isEmpty else { return isKnown ? "Nothing recorded today" : "Looking at today’s recordings" }
-        let length = spans.reduce(0) { $0 + min($1.end, now).timeIntervalSince(max($1.start, start)) }, passed = max(1, now.timeIntervalSince(start))
+        var length = 0.0
+        for span in spans { length += min(span.end, now).timeIntervalSince(max(span.start, start)) }
+        let passed: Double = max(1, now.timeIntervalSince(start))
         let latest = spans.map(\.end).max() ?? start
         let ago = now.timeIntervalSince(latest) < 1800 ? "" : ", the last at \(TimeText.short(latest))"
-        return "\(Int(min(100, (length / passed * 100).rounded())))% of today is recorded\(ago)"
+        let part = Int(min(100, (length / passed * 100).rounded()))
+        return "\(part)% of today is recorded\(ago)"
     }
 }
 

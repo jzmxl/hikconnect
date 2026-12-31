@@ -313,8 +313,10 @@ import UIKit
     func lapse(of day: Date) -> Lapse? {
         guard canLapse else { return nil }
         let start = NVRTime.startOfDay(day), latest = now - 60
-        let times = (0..<96).map { start + (Double($0) + 0.5) * 900 }.filter { time in
-            time < latest && footage.contains { $0.start <= time && time < $0.end - 5 }
+        var times: [Date] = []
+        for part in 0..<96 {
+            let time: Date = start.addingTimeInterval(Double(part) * 900 + 450), end = time.addingTimeInterval(5)
+            if time < latest, footage.contains(where: { $0.start <= time && end < $0.end }) { times.append(time) }
         }
         return Lapse(source: source, channel: channel, times: times)
     }
