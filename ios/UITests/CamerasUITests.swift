@@ -540,6 +540,12 @@ final class CamerasUITests: XCTestCase {
                 shot("sl \(style) sideways")
                 XCUIDevice.shared.orientation = .portrait
                 sleep(2)
+                app.buttons["With other cameras"].tap()
+                XCTAssert(app.buttons["Next on any camera"].waitForExistence(timeout: 10), style)
+                sleep(4)
+                shot("sl \(style) together")
+                checkButtons(["Previous on any camera", "Back 10 seconds", "Pause", "Forward 10 seconds", "Next on any camera"], "\(style) together")
+                continue // the next one starts the app again
             }
             app.buttons["Go live"].tap()
             app.buttons["Back to all cameras"].tap()

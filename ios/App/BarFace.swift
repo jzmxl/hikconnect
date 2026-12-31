@@ -14,6 +14,8 @@ final class BarFace: UIView {
     var pointsPerSecond = BarZoom.normal
     /// Pictures for the filmstrip
     var shelf: FrameShelf?
+    /// Stands in for all of them, in Settings
+    var stand: UIImage?
     var theme = Theme.named("") {
         didSet {
             (colours, accent) = (Self.colours(theme), UIColor(theme.accent))
@@ -373,10 +375,10 @@ final class BarFace: UIView {
 
     /// Fine lines, with the felt ones longer.
     private func ruler() {
-        let steps = BarTicks.step(at: zoom), fine = BarTicks.step(at: zoom * 2).small
+        let steps = BarTicks.step(at: zoom), parts = [5.0, 4, 3, 2].first { steps.small / $0 * zoom >= 5.5 } ?? 1, fine = steps.small / parts
         each(fine, within: width / 2) { index, round in
             let time = index * fine
-            let isLarge = time.truncatingRemainder(dividingBy: steps.large) == 0, isSmall = time.truncatingRemainder(dividingBy: steps.small) == 0
+            let isLarge = time.truncatingRemainder(dividingBy: steps.large) == 0, isSmall = index.truncatingRemainder(dividingBy: parts) == 0
             let long: Double = isLarge ? 24 : isSmall ? 14 : 7, seen: Double = isRecorded(round) ? 1 : 0.35
             fill(middle + round - 0.7, centre - long / 2, 1.4, long, 0.7, white((isLarge ? 0.95 : 0.62) * seen))
         }
@@ -470,7 +472,7 @@ final class BarFace: UIView {
                 return shape.stroke()
             }
             shape.addClip()
-            if let image = face.shelf?.picture(from: date, for: step) {
+            if let image = face.shelf?.picture(from: date, for: step) ?? face.stand {
                 picture(image, in: place)
             } else {
                 missing.append(date)
@@ -490,7 +492,7 @@ final class BarFace: UIView {
     private func frame() {
         guard let lens else { return }
         let place = CGRect(x: middle - lens.width / 2, y: centre - lens.height / 2, width: lens.width, height: lens.height)
-        if let image = face.shelf?.picture(near: face.time) {
+        if let image = face.shelf?.picture(near: face.time) ?? face.stand {
             picture(image, in: place)
         } else if let blank = Self.blank {
             context.drawLinearGradient(blank, start: place.origin, end: CGPoint(x: place.minX, y: place.maxY), options: [])

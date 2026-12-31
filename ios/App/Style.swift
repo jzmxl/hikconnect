@@ -156,7 +156,7 @@ struct TimePanel<Clock: View, Content: View>: View {
         .background { Color.clear.glass(shape).ignoresSafeArea(edges: .bottom) }
         .background {
             if let light {
-                Glow(picture: light).blur(radius: 18).opacity(0.7).clipShape(shape).ignoresSafeArea(edges: .bottom)
+                Glow(picture: light).blur(radius: 18).opacity(0.55).clipShape(shape).ignoresSafeArea(edges: .bottom)
             }
         }
     }
