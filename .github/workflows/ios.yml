@@ -75,6 +75,7 @@ jobs:
         with: { go-version: stable, cache: false }
       - name: Make the project
         run: |
+          sudo mdutil -a -i off || true # or Spotlight reads through all of the new phone meanwhile
           brew install --quiet xcodegen
           xcodegen
           touch started
@@ -112,12 +113,6 @@ jobs:
               xcrun simctl io "$device" screenshot "shots/busy-$(date +%H%M%S).png" >/dev/null 2>&1 || true
             fi
           done &
-          # What the app is waiting for whenever its screen stops responding
-          xcrun simctl spawn "$device" log stream --style compact \
-            --predicate 'subsystem == "app.cameras.viewer" AND eventMessage == "frozen"' | grep --line-buffered 'frozen$' |
-            while read -r _; do
-              sudo sample "$(pgrep -x Cameras | tail -1)" 2 -mayDie -file "shots/frozen-$(date +%H%M%S).txt" >/dev/null 2>&1 || true
-            done &
           use() {
             xcodebuild -project Cameras.xcodeproj -scheme Cameras -destination "id=$device" \
               -derivedDataPath build CODE_SIGN_IDENTITY=- "$@" | grep --line-buffered -E 'error:|TEST|Test Case|\*\*'

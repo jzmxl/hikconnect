@@ -1,7 +1,7 @@
 #if DEBUG
 import Foundation
 
-/// Reports when the screen stops responding, for the tests to look into while it lasts.
+/// Notes when the screen stops responding, to be seen in the log of a test.
 enum Freeze {
     private final class Answer: @unchecked Sendable {
         private let lock = NSLock()

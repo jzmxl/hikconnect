@@ -620,14 +620,14 @@ final class CamerasUITests: XCTestCase {
         allow()
         XCTAssert(app.buttons["Saved"].waitForExistence(timeout: 15))
         app.buttons["Send"].tap()
-        sleep(4)
+        // iOS can take a while to open this. It's closed however this version does that.
+        let close = first([app.buttons["header.closeButton"].firstMatch, app.buttons["Close"].firstMatch], 20)
+        sleep(2)
         shot("gd sending")
-        // However this version of iOS closes it
-        let close = app.buttons["header.closeButton"].exists ? app.buttons["header.closeButton"] : app.buttons["Close"]
-        if close.exists { close.tap() } else { app.swipeDown(velocity: .fast) }
+        if let close { close.tap() } else { app.swipeDown(velocity: .fast) }
         sleep(1)
         let done = app.buttons["clip-done"]
-        if done.waitForExistence(timeout: 3) { done.tap() }
+        if done.waitForExistence(timeout: 10) { done.tap() }
         // It goes on from where it was
         XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 10))
         XCTAssertGreaterThan(recorded("copies") as? Int ?? 0, 0)
