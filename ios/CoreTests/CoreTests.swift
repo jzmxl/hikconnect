@@ -367,6 +367,19 @@ final class SavedSitesTests: XCTestCase {
         XCTAssertEqual(merged, [Camera(channel: 3, name: "Mine", aspect: 2), Camera(channel: 0, name: "New")])
     }
 
+    /// Hikvision counts its cameras from 1.
+    func testNamesThatComeLate() {
+        let guessed = [Camera(channel: 1, name: "Camera 1", aspect: 2), Camera(channel: 2, name: "Camera 2", aspect: 1)]
+        let found = [Camera(channel: 1, name: "Drive"), Camera(channel: 2, name: "Garden")]
+        XCTAssertEqual(named(guessed, by: found, from: 1), [Camera(channel: 1, name: "Drive", aspect: 2), Camera(channel: 2, name: "Garden", aspect: 1)])
+        XCTAssertEqual(named(guessed, by: [], from: 1), guessed)
+        XCTAssertEqual(named([Camera(channel: 1, name: "Mine")], by: found, from: 1), [Camera(channel: 1, name: "Mine")])
+        XCTAssertEqual(merge(found, into: guessed, from: 1).map(\.name), ["Drive", "Garden"])
+        XCTAssertTrue(areUnnamed(guessed, from: 1))
+        XCTAssertFalse(areUnnamed([guessed[0], Camera(channel: 2, name: "Mine")], from: 1))
+        XCTAssertFalse(areUnnamed([], from: 1))
+    }
+
     func testArrangesCameras() {
         let all = [1, 2, 3, 1000, 1001]
         XCTAssertEqual(arranged(all, by: [], id: { $0 }), all)

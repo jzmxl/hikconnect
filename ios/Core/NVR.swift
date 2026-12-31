@@ -11,8 +11,9 @@ struct Camera: Codable, Equatable, Identifiable {
 
     var id: Int { channel }
 
-    /// What a Reolink camera is called until its name is known.
-    static func unnamed(_ channel: Int) -> String { "Camera \(channel + 1)" }
+    /// What a camera is called until its name is known. Reolink counts them from 0,
+    /// and the others from 1.
+    static func unnamed(_ channel: Int, from first: Int = 0) -> String { "Camera \(channel - first + 1)" }
 }
 
 enum Quality: Int {

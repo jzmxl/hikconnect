@@ -901,6 +901,15 @@ final class CamerasUITests: XCTestCase {
         waitFor(camera(1), label: "Drive, Live")
     }
 
+    /// A recorder that's too busy to say what its cameras are called is asked again.
+    func testNamesThatComeLate() {
+        _ = nvr("shy")
+        Self.isAfresh = true
+        signIn() // which waits for a name
+        waitFor(camera(2), label: "Garden, Live")
+        waitFor(app.staticTexts["headline"], label: "All 4 live")
+    }
+
     /// Thumbs never go quite straight down, so the swipe that closes a camera is
     /// partly the one that goes to the next.
     func testSwipingACameraAway() {
