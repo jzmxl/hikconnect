@@ -491,15 +491,15 @@ private final class DrumMetal: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for layer in [metal, grooves, edge] { layer.frame = bounds }
-        let rim = TimelineStrip.rim(bounds.height), size = bounds.size
+        let size = bounds.size, width: Double = size.width, height: Double = size.height, rim: Double = TimelineStrip.rim(height)
         let picture = UIGraphicsImageRenderer(size: size).image { _ in
             UIColor(white: 1, alpha: 0.05).setFill()
-            for y in stride(from: 0, to: size.height, by: 2) { UIRectFillUsingBlendMode(CGRect(x: 0, y: y, width: size.width, height: 0.5), .normal) }
+            for y in stride(from: 0.0, to: height, by: 2) { UIRectFillUsingBlendMode(CGRect(x: 0, y: y, width: width, height: 0.5), .normal) }
             // The groove that has the events, and the light on its lower edge
             UIColor(white: 0, alpha: 0.34).setFill()
-            UIRectFillUsingBlendMode(CGRect(x: 0, y: rim - 2, width: size.width, height: size.height - 2 * rim + 4), .normal)
+            UIRectFillUsingBlendMode(CGRect(x: 0, y: rim - 2, width: width, height: height - 2 * rim + 4), .normal)
             UIColor(white: 1, alpha: 0.16).setFill()
-            UIRectFillUsingBlendMode(CGRect(x: 0, y: size.height - rim + 2, width: size.width, height: 0.7), .normal)
+            UIRectFillUsingBlendMode(CGRect(x: 0, y: height - rim + 2, width: width, height: 0.7), .normal)
         }
         grooves.contents = picture.cgImage
         grooves.contentsScale = picture.scale
@@ -512,12 +512,13 @@ private final class DrumMetal: UIView {
         var r: CGFloat = 1, g: CGFloat = 1, b: CGFloat = 1, a: CGFloat = 1
         glow.getRed(&r, green: &g, blue: &b, alpha: &a)
         // The drum goes on a little past both ends of what's seen of it.
-        let drum = Drum(width: bounds.width + 16)
+        let width: Double = bounds.width, drum = Drum(width: width + 16)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         metal.colors = (0...40).map { step -> CGColor in
-            let (metal, shine) = drum.light(at: 8 + bounds.width * Double(step) / 40, lean: lean)
-            func part(_ of: CGFloat, _ cool: Double = 1) -> CGFloat { min(1, metal * cool + shine * (0.72 + 0.28 * of)) }
+            let place: Double = 8 + width * Double(step) / 40
+            let (metal, shine) = drum.light(at: place, lean: lean)
+            func part(_ of: Double, _ cool: Double = 1) -> Double { min(1, metal * cool + shine * (0.72 + 0.28 * of)) }
             return UIColor(red: part(r), green: part(g), blue: part(b, 1.1), alpha: 1).cgColor
         }
         CATransaction.commit()
