@@ -61,7 +61,7 @@ struct ReolinkRoute {
 
     // Once open
     private var peer: Peer?
-    private var heardAt = 0.0, beatAt = 0.0, ackedAt = 0.0, acceptedAt = 0.0, blockedSince: Double?
+    private var silence = Silence(since: 0), beatAt = 0.0, ackedAt = 0.0, acceptedAt = 0.0, blockedSince: Double?
     private var confirmations = 0, confirmedAt = 0.0
     private var hasNews = false // something arrived since our last ack
     private var nextIn: UInt32 = 0, nextOut: UInt32 = 0
@@ -180,7 +180,7 @@ struct ReolinkRoute {
 
     private mutating func keepOpen(_ now: Double) -> [Event] {
         guard let peer else { return [] }
-        if now - heardAt > 8 { return fail(.lost, "the recorder went quiet", now) }
+        if silence.length(at: now, every: 0.01) > 8 { return fail(.lost, "the recorder went quiet", now) }
         if let blockedSince, now - blockedSince > 6 { return fail(.lost, "a packet never arrived", now) }
         var events: [Event] = []
         // Reolink's own app does so every 10 ms. With nothing new it can wait.
@@ -251,7 +251,7 @@ struct ReolinkRoute {
     }
 
     private mutating func heard(_ from: NetAddress, _ now: Double) {
-        heardAt = now
+        silence.heard(at: now)
         // Packets may come from a different port than the greeting did.
         peer?.address = from
     }
@@ -308,7 +308,7 @@ struct ReolinkRoute {
             guard !relayOnly || way == .relay else { return [] }
             let offer = offers.first { $0.way == way && $0.did == did }
             peer = Peer(way: way, did: did, address: from, tid: offer?.tid ?? (way == .relay ? relayTid : tid))
-            heardAt = now
+            silence = Silence(since: now)
             note("reached the recorder (\(way.rawValue))", now: now)
             begin(.open, now)
             return [.open] + keepOpen(now)

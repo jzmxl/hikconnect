@@ -48,11 +48,12 @@ import UIKit
     @ObservationIgnored private var attempt: Attempt?
     @ObservationIgnored private var failures = 0
     @ObservationIgnored private var startedAt = Date.now
-    @ObservationIgnored private var lastPictureAt = Date.now
+    @ObservationIgnored private var silence = Silence(since: CameraStream.now)
     @ObservationIgnored private var watchdog: Timer?
     @ObservationIgnored private let views = NSHashTable<AnyObject>.weakObjects()
 
-    private static let stallAfter = 3.0, reconnectAfter = 8.0
+    private static let stallAfter = 3.0, reconnectAfter = 8.0, lookEvery = 0.5
+    private static var now: Double { Date.now.timeIntervalSinceReferenceDate }
 
     init(id: Int, channel: Int, quality: Quality, source: VideoSource, player: Player? = nil) {
         (self.player, asksForSound) = (player, player != nil)
@@ -63,7 +64,7 @@ import UIKit
         guard state == .idle else { return }
         failures = 0
         startedAt = .now
-        watchdog = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+        watchdog = Timer.scheduledTimer(withTimeInterval: Self.lookEvery, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.check() }
         }
         connect()
@@ -96,7 +97,7 @@ import UIKit
     private func connect() {
         let attempt = Attempt()
         self.attempt = attempt
-        lastPictureAt = .now
+        silence.heard(at: Self.now)
         if case .waiting = state {} else { set(.connecting) }
         let onMain = { [weak self, weak attempt] (action: @escaping @MainActor (CameraStream) -> Void) in
             DispatchQueue.main.async {
@@ -132,7 +133,7 @@ import UIKit
 
     private func arrived(_ picture: CVPixelBuffer) {
         self.picture = picture
-        lastPictureAt = .now
+        silence.heard(at: Self.now)
         for case let view as PictureView in views.allObjects { view.show(picture) }
         if state != .live {
             if state == .connecting {
@@ -144,7 +145,7 @@ import UIKit
     }
 
     private func check() {
-        let quiet = Date.now.timeIntervalSince(lastPictureAt)
+        let quiet = silence.length(at: Self.now, every: Self.lookEvery)
         switch state {
         case .live where quiet > Self.stallAfter: set(.stalled)
         case .stalled where quiet > Self.reconnectAfter, .connecting where quiet > source.patience,

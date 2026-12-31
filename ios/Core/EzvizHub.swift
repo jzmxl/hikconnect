@@ -66,6 +66,9 @@ private final class EzvizFeed: VideoFeed, ReplayFeed, @unchecked Sendable {
     enum Wish { case live(Quality), replay(Footage) }
 
     let stock = 50...100
+    /// Between one look at whether anything is still arriving and the next.
+    private static let pause = 2.5
+    private static var now: Double { Date.now.timeIntervalSinceReferenceDate }
     private let hub: EzvizHub, number: Int, wish: Wish, queue: DispatchQueue
     private let onEvent: (StreamEvent) -> Void
     /// Without a failure if a recording is over.
@@ -78,7 +81,7 @@ private final class EzvizFeed: VideoFeed, ReplayFeed, @unchecked Sendable {
     private var moves = 0, isSecondTry = false
     private var isReady = false, hasPictures = false
     private var pieces = 0, ticks = 0
-    private var heardAt = Date.now
+    private var silence = Silence(since: EzvizFeed.now)
     private var began = Date.now
 
     init(hub: EzvizHub, number: Int, wish: Wish, queue: DispatchQueue, onEvent: @escaping (StreamEvent) -> Void, onEnd: @escaping (StreamFailure?) -> Void) {
@@ -88,7 +91,7 @@ private final class EzvizFeed: VideoFeed, ReplayFeed, @unchecked Sendable {
     var isReading = true {
         didSet {
             socket?.isReading = isReading
-            heardAt = .now // nothing was to be heard meanwhile
+            silence.heard(at: Self.now) // nothing was to be heard meanwhile
         }
     }
 
@@ -203,7 +206,7 @@ private final class EzvizFeed: VideoFeed, ReplayFeed, @unchecked Sendable {
         relay = EzvizRelay(url: address, key: key, isReplay: isReplay)
         let socket = TCPSocket(host: host.trimmingCharacters(in: ["[", "]"]), port: port, queue: queue)
         self.socket = socket
-        heardAt = .now
+        silence.heard(at: Self.now)
         socket.isReading = isReading
         socket.onOpen = { [weak self] in
             guard let self, let relay = self.relay else { return }
@@ -222,7 +225,7 @@ private final class EzvizFeed: VideoFeed, ReplayFeed, @unchecked Sendable {
         guard !isSecondTry else { return end(failure) }
         (isSecondTry, moves, media) = (true, 0, nil)
         hangUp()
-        heardAt = .now
+        silence.heard(at: Self.now)
         ask()
     }
 
@@ -236,7 +239,7 @@ private final class EzvizFeed: VideoFeed, ReplayFeed, @unchecked Sendable {
     // MARK: Receiving
 
     private func receive(_ data: ArraySlice<UInt8>) {
-        heardAt = .now
+        silence.heard(at: Self.now)
         do {
             for event in try relay?.receive(data) ?? [] {
                 switch event {
@@ -279,11 +282,11 @@ private final class EzvizFeed: VideoFeed, ReplayFeed, @unchecked Sendable {
     }
 
     private func tick() {
-        queue.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+        queue.asyncAfter(deadline: .now() + Self.pause) { [weak self] in
             guard let self, self.onEnd != nil else { return }
             self.ticks += 1
             if self.ticks % 2 == 0, let hello = self.relay?.keepAlive() { self.socket?.send(hello) }
-            let quiet = Date.now.timeIntervalSince(self.heardAt)
+            let quiet = self.silence.length(at: Self.now, every: Self.pause)
             if self.isReading, self.socket != nil, !self.isReady, quiet > 5 {
                 // It should answer at once, even if the camera takes a while.
                 self.note("the relay said nothing for \(Int(quiet)) s")

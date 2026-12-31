@@ -18,6 +18,7 @@ import SwiftUI
         if ProcessInfo.processInfo.environment["START_AFRESH"] != nil, let id = Bundle.main.bundleIdentifier {
             UserDefaults.standard.removePersistentDomain(forName: id)
         }
+        Freeze.watch()
         #endif
         return Store()
     }
