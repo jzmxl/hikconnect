@@ -526,10 +526,13 @@ final class CamerasUITests: XCTestCase {
             camera(1).tap()
             sleep(3)
             shot("cu \(name) live")
+            // One of them hides its controls.
+            let picture = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+            if !app.buttons["Back to all cameras"].exists { picture.tap() }
             dragBack(200)
             sleep(3)
-            if !app.buttons["Back to all cameras"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).tap() }
-            sleep(1)
+            if !app.buttons["Back to all cameras"].exists { picture.tap() }
+            XCTAssert(app.buttons["Back to all cameras"].waitForExistence(timeout: 5))
             shot("cu \(name) playing")
             app.buttons["Back to all cameras"].tap()
             sleep(1)

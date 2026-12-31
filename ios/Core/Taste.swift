@@ -392,7 +392,7 @@ struct Setup: Codable, Equatable, Identifiable {
         Setup(name: "Sky", look: "bold", theme: "Moonlight", bar: "sky") { ($0.backdrop, $0.letters, $0.names) = (.sky, .rounded, .tag) },
         Setup(name: "Paper", look: "bold", theme: "Sand", bar: "flat") { ($0.buttons, $0.letters, $0.names, $0.corner) = (.line, .serif, .below, 6) },
         Setup(name: "Bare", look: "simple", theme: "Black", bar: "flat") {
-            ($0.buttons, $0.names, $0.headline, $0.hidesAfter) = (.line, .none, .nothing, 5)
+            ($0.buttons, $0.names, $0.headline, $0.hidesAfter) = (.line, .none, .nothing, 10)
             $0.hidden = [.float, .share]
         },
     ]
