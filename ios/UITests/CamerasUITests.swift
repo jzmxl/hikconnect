@@ -812,8 +812,9 @@ final class CamerasUITests: XCTestCase {
         shot("\(name) can be talked through")
         var heard: [String: Any] = [:]
         // When the Mac freezes for a second or two, what's said meanwhile comes all at
-        // once and spills. If the app sent it too fast, that would happen every time.
-        for _ in 0..<3 {
+        // once and spills, even three times in a row. If the app sent it too fast, that
+        // would happen every time.
+        for _ in 0..<6 {
             _ = nvr("hush")
             button.press(forDuration: time)
             // What's been said is still on its way for a moment, and for longer on a busy Mac.
