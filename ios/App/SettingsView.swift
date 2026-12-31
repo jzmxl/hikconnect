@@ -6,10 +6,12 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var removing: Site?
     @AppStorage("theme") private var themeID = ""
+    @AppStorage(Accent.key) private var accent = ""
+    @AppStorage(Hint.key) private var hint = Hint.off
     @AppStorage(Look.key) private var look = Look.bold
     @AppStorage("matchesIcon") private var matchesIcon = false
 
-    private var theme: Theme { .named(themeID) }
+    private var theme: Theme { .named(themeID).wearing(accent, hint) }
     /// The camera that Frigate watches too.
     private var watched: String? { store.models.first { $0.id == store.frigate?.saved.model }?.camera.name }
 
@@ -21,6 +23,22 @@ struct SettingsView: View {
                 Section("Theme") {
                     ThemePicker(chosen: $themeID)
                     Toggle("Match the app icon", isOn: $matchesIcon).tint(theme.switchTint)
+                }
+                .listRowBackground(theme.surface)
+                Section {
+                    AccentPicker(chosen: $accent, own: .named(themeID))
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Hint of colour")
+                        Picker("Hint of colour", selection: $hint.animation(.settle)) {
+                            ForEach(Hint.allCases, id: \.self) { Text($0.name).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    .padding(.vertical, 6)
+                } header: {
+                    Text("Colour")
+                } footer: {
+                    Text("The accent is for buttons and whatever’s chosen. A hint of colour puts a little of it in the glass and the background too.")
                 }
                 .listRowBackground(theme.surface)
                 Section {
@@ -52,7 +70,7 @@ struct SettingsView: View {
                 .listRowBackground(theme.surface)
             }
             .scrollContentBackground(.hidden)
-            .background(theme.background)
+            .background { Backdrop() }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -69,6 +87,7 @@ struct SettingsView: View {
             }
         }
         .tint(theme.accent)
+        .environment(\.theme, theme)
         .preferredColorScheme(.dark)
         .onChange(of: themeID) { setIcon() }
         .onChange(of: matchesIcon) { setIcon() }
@@ -117,6 +136,58 @@ struct SettingsView: View {
         app.setAlternateIconName(icon) { error in
             if let error { log.error("icon: \(error)") }
         }
+    }
+}
+
+/// The theme's own accent, the others, and any colour at all.
+private struct AccentPicker: View {
+    @Binding var chosen: String
+    let own: Theme
+
+    /// Whatever was chosen that isn't one of these.
+    private var custom: Paint? { Accent.all.contains { $0.id == chosen } ? nil : Paint(text: chosen) }
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 8)], spacing: 10) {
+            swatch("Theme’s own", own.accent, "", symbol: "circle.lefthalf.filled")
+            ForEach(Accent.all) { swatch($0.name, Color(hex: $0.paint.hex), $0.id) }
+        }
+        .padding(.vertical, 8)
+        .sensoryFeedback(.selection, trigger: chosen)
+        ColorPicker(selection: Binding { Color(hex: (custom ?? Paint(hex: 0x64D2FF)).hex) } set: { chosen = Paint($0).text }, supportsOpacity: false) {
+            HStack {
+                Text("Another colour")
+                if custom != nil { Image(systemName: "checkmark").font(.footnote.weight(.bold)).foregroundStyle(.tint) }
+            }
+        }
+    }
+
+    private func swatch(_ name: String, _ colour: Color, _ id: String, symbol: String? = nil) -> some View {
+        let isChosen = chosen == id
+        return Button { withAnimation(.settle) { chosen = id } } label: {
+            Circle().fill(colour)
+                .frame(width: 32, height: 32)
+                .overlay {
+                    if isChosen || symbol != nil {
+                        Image(systemName: isChosen ? "checkmark" : symbol ?? "").font(.footnote.weight(.heavy)).foregroundStyle(.black)
+                    }
+                }
+                .padding(4)
+                .overlay { Circle().strokeBorder(colour, lineWidth: 2).opacity(isChosen ? 1 : 0) }
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(.rect)
+        }
+        .buttonStyle(Press())
+        .accessibilityLabel("\(name) accent")
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
+    }
+}
+
+private extension Paint {
+    init(_ colour: Color) {
+        var (red, green, blue): (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
+        UIColor(colour).getRed(&red, green: &green, blue: &blue, alpha: nil)
+        self.init(red: red, green: green, blue: blue)
     }
 }
 

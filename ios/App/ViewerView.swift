@@ -59,7 +59,7 @@ struct ViewerView: View {
 
     private var screen: some View {
         ZStack {
-            theme.background.ignoresSafeArea()
+            Backdrop()
             if let together {
                 TogetherView(store: store, together: together, onClose: closeTogether).transition(.opacity)
             } else {
@@ -185,7 +185,7 @@ struct ViewerView: View {
     private func topBar(_ current: CameraModel) -> some View {
         let isLookingBack = playback?.isActive == true
         return HStack(spacing: 8) {
-            RoundButton(symbol: "chevron.left", label: "Back to all cameras", fill: theme.surface, action: onClose)
+            RoundButton(symbol: "chevron.left", label: "Back to all cameras", fill: nil, action: onClose)
             // Sideways there's only room for one line.
             let words = height == .compact ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
             words {
@@ -207,10 +207,10 @@ struct ViewerView: View {
                 PastButtons(playback: playback, hasOthers: store.models.count > 1, onClip: copy, onTogether: openTogether)
             }
             if isTour {
-                RoundButton(symbol: "pause.rectangle.fill", label: "Stay on this camera", fill: theme.surface) { isTour = false }.foregroundStyle(theme.accent)
+                RoundButton(symbol: "pause.rectangle.fill", label: "Stay on this camera", fill: nil) { isTour = false }.foregroundStyle(theme.accent)
             }
             if canListen, full?.hasSound == true {
-                RoundButton(symbol: wantsSound ? "speaker.wave.2.fill" : "speaker.slash.fill", label: "Sound", fill: theme.surface) { wantsSound.toggle() }
+                RoundButton(symbol: wantsSound ? "speaker.wave.2.fill" : "speaker.slash.fill", label: "Sound", fill: nil) { wantsSound.toggle() }
                     .symbolEffect(.pulse, isActive: wantsSound && !speaker.isPlaying)
                     .accessibilityValue(!wantsSound ? "Off" : speaker.isPlaying ? "On" : "Starting")
             }
@@ -413,7 +413,7 @@ struct ViewerView: View {
 }
 
 /// Darkens the picture behind the controls, fading out towards the middle.
-private struct Shade: View {
+struct Shade: View {
     let from: VerticalEdge
     @Environment(\.theme) private var theme
 
@@ -518,7 +518,6 @@ private struct MotionName: View {
 /// What's the matter with a camera, if there's something to do about it.
 private struct LiveProblem: View {
     let stream: CameraStream
-    @Environment(\.theme) private var theme
 
     var body: some View {
         if case .waiting(let failure) = stream.state, failure.brief != nil {
@@ -526,7 +525,7 @@ private struct LiveProblem: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
-                .background(theme.surface, in: .rect(cornerRadius: 22, style: .continuous))
+                .glass(.rect(cornerRadius: 22, style: .continuous))
                 .padding(32)
                 .accessibilityIdentifier("live-problem")
         }
@@ -535,7 +534,6 @@ private struct LiveProblem: View {
 
 private struct PlaybackMessage: View {
     let playback: Playback
-    @Environment(\.theme) private var theme
 
     var body: some View {
         switch playback.state {
@@ -551,7 +549,7 @@ private struct PlaybackMessage: View {
             .multilineTextAlignment(.center)
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(theme.surface, in: .rect(cornerRadius: 22, style: .continuous))
+            .glass(.rect(cornerRadius: 22, style: .continuous))
             .padding(32)
     }
 }
@@ -581,7 +579,6 @@ private struct RecordingTime: View {
 /// What became of the last recording or photo.
 struct RecorderMessage: View {
     let recorder: Recorder
-    @Environment(\.theme) private var theme
 
     var body: some View {
         ZStack {
@@ -591,8 +588,7 @@ struct RecorderMessage: View {
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 18)
                     .padding(.vertical, 12)
-                    .background(theme.surface, in: .rect(cornerRadius: 22, style: .continuous))
-                    .shadow(color: .black.opacity(0.5), radius: 14, y: 5)
+                    .glass(.rect(cornerRadius: 22, style: .continuous))
                     .padding(.horizontal, 24)
                     .transition(.scale(scale: 0.7).combined(with: .opacity))
             }
@@ -671,15 +667,14 @@ private struct PastButtons: View {
     let hasOthers: Bool
     let onClip: (Motion) -> Void
     let onTogether: () -> Void
-    @Environment(\.theme) private var theme
 
     var body: some View {
         HStack(spacing: 8) {
             if let motion = playback.moving {
-                RoundButton(symbol: "square.and.arrow.up", label: "Save or send", fill: theme.surface) { onClip(motion) }
+                RoundButton(symbol: "square.and.arrow.up", label: "Save or send", fill: nil) { onClip(motion) }
                     .transition(.scale(scale: 0.4).combined(with: .opacity))
             }
-            if hasOthers { RoundButton(symbol: "rectangle.split.2x2.fill", label: "With other cameras", fill: theme.surface, action: onTogether) }
+            if hasOthers { RoundButton(symbol: "rectangle.split.2x2.fill", label: "With other cameras", fill: nil, action: onTogether) }
         }
         .animation(.springy, value: playback.moving == nil)
     }

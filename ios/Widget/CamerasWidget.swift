@@ -101,7 +101,7 @@ struct Pictures<Choice: CameraChoice>: AppIntentTimelineProvider {
             let (picture, takenAt) = Stills.load(camera.id, width: cameras.count > 2 ? 500 : 900)
             return Shot(camera: camera, picture: picture, takenAt: takenAt)
         }
-        return PicturesEntry(date: .now, shots: shots, isPrivate: shared.isPrivate, theme: .named(shared.theme))
+        return PicturesEntry(date: .now, shots: shots, isPrivate: shared.isPrivate, theme: .named(shared.theme).wearing(shared.accent ?? "", shared.hint ?? .off))
     }
 }
 

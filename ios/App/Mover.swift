@@ -15,15 +15,14 @@ import SwiftUI
 
     /// From the finger to the middle of the picture.
     @ObservationIgnored private var grip = CGSize.zero
-    @ObservationIgnored private var over: Int?
-    @ObservationIgnored private var movedAt = Date.distantPast
+    @ObservationIgnored private var carry: Carry?
     @ObservationIgnored private var isRefused = false
 
     func lift(at finger: CGPoint) -> Bool {
         guard lifted == nil, let (id, frame) = frames.first(where: { $0.value.contains(finger) }) else { return false }
         grip = CGSize(width: frame.midX - finger.x, height: frame.midY - finger.y)
         at = CGPoint(x: frame.midX, y: frame.midY)
-        (size, over, isRefused) = (frame.size, id, false)
+        (size, carry, isRefused) = (frame.size, Carry(id), false)
         withAnimation(.snappy(duration: 0.2)) { lifted = id }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         return true
@@ -33,18 +32,13 @@ import SwiftUI
         guard let lifted else { return }
         let new = CGPoint(x: finger.x + grip.width, y: finger.y + grip.height)
         if new != at { at = new }
-        // The last move has to finish, or things under the finger are still passing by.
-        guard Date.now.timeIntervalSince(movedAt) > 0.25 else { return }
-        let under = frames.first { $0.value.contains(finger) }?.key
-        guard under != over else { return }
-        over = under
-        // Over a gap nothing changes: it's still where it couldn't go.
-        guard let under else { return }
-        isRefused = false
-        guard under != lifted else { return }
-        isRefused = !withAnimation(.snappy(duration: 0.25)) { onMove(lifted, under) }
+        guard let under = carry?.step(to: finger, over: frames, now: .now) else {
+            if frames[lifted]?.contains(finger) == true { isRefused = false } // back where it belongs
+            return
+        }
+        isRefused = !withAnimation(.settle) { onMove(lifted, under) }
         guard !isRefused else { return }
-        movedAt = .now
+        carry?.moved(at: finger, now: .now)
         UISelectionFeedbackGenerator().selectionChanged()
     }
 
@@ -126,7 +120,7 @@ struct HoldToMove: UIViewRepresentable {
         @objc private func tick(_ link: CADisplayLink) {
             if let scroller, let outside = scroller.superview {
                 let y = hold.location(in: outside).y, edge = 80.0
-                let above = scroller.frame.minY + edge - y, below = y - scroller.frame.maxY + edge
+                let above = scroller.frame.minY + scroller.adjustedContentInset.top + edge - y, below = y - scroller.frame.maxY + edge
                 let speed = above > 0 ? -min(above, edge) : below > 0 ? min(below, edge) : 0
                 let top = -scroller.adjustedContentInset.top
                 let bottom = max(top, scroller.contentSize.height + scroller.adjustedContentInset.bottom - scroller.bounds.height)

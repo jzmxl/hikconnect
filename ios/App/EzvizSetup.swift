@@ -173,7 +173,7 @@ struct EzvizCodes: View {
             .listRowBackground(theme.surface)
         }
         .scrollContentBackground(.hidden)
-        .background(theme.background)
+        .background { Backdrop() }
         .navigationTitle("Verification codes")
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {

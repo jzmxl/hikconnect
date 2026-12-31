@@ -193,11 +193,13 @@ saves a recording. If you don't allow Photos, they go to the Files app, under **
 
 ## Make it yours
 
-There are two looks in Settings. **Simple** is pictures edge to edge and nothing else. **Glow** has rounded
-pictures, a larger first camera, glass controls, and a background lit by what the cameras see.
+There are three looks in Settings. **Bold** has rounded pictures and a larger first camera. **Glow** is the same,
+with a background lit by what the cameras see. **Simple** is pictures edge to edge and nothing else. The
+controls are Liquid Glass in all of them, on iOS 26 or later.
 
 Settings has six dark themes: Black, Moonlight, Dusk, Street light, Harbour and Night vision. The
-app icon can match.
+app icon can match. Under **Colour**, choose any accent for the buttons, and **Hint of colour** puts a little,
+more or a lot of it in the glass and the background too. Widgets follow.
 
 ## Keep it private
 

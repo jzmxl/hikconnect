@@ -64,6 +64,6 @@ struct LockView: View {
             .buttonStyle(Press(depth: 0.93))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(theme.background)
+        .background { Backdrop() }
     }
 }

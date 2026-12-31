@@ -893,6 +893,47 @@ final class CamerasUITests: XCTestCase {
         waitFor(camera(1), label: "Drive, Live")
     }
 
+    /// An accent and a hint of it everywhere, on the wall and with one camera.
+    func testColours() {
+        signIn()
+        waitFor(app.staticTexts["headline"], label: "All 4 live")
+        func choose(_ button: String) {
+            for _ in 0..<3 where !app.buttons[button].exists || !app.buttons[button].isHittable { app.swipeUp() }
+            app.buttons[button].tap()
+        }
+        for (accent, hint) in [("Sky", "Hint"), ("Violet", "More"), ("Orange", "Strong")] {
+            openSettings()
+            choose("\(accent) accent")
+            XCTAssert(app.buttons["\(accent) accent"].isSelected)
+            choose(hint)
+            sleep(1)
+            shot("ca settings, \(accent)")
+            app.buttons["Done"].tap()
+            sleep(2)
+            shot("cb wall, \(accent)")
+            app.swipeUp()
+            sleep(1)
+            shot("cc under the glass, \(accent)")
+            app.swipeDown()
+            openFirstCamera()
+            sleep(1)
+            shot("cd one camera, \(accent)")
+            app.buttons["Back to all cameras"].tap()
+        }
+
+        // It's still there next time, and can all be undone
+        app.terminate()
+        app.launch()
+        waitFor(app.staticTexts["headline"], label: "All 4 live")
+        openSettings()
+        choose("Theme’s own accent")
+        choose("Off")
+        sleep(1)
+        XCTAssertFalse(app.buttons["Orange accent"].isSelected)
+        app.buttons["Done"].tap()
+        waitFor(camera(1), label: "Drive, Live")
+    }
+
     /// Someone else's Reolink recorder goes underneath, and can be taken away.
     func testReolink() {
         signIn()

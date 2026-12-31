@@ -41,6 +41,8 @@ struct SharedCameras: Codable, Equatable {
     /// The app asks for Face ID, so nothing may be seen outside it.
     var isPrivate = false
     var theme = ""
+    var accent: String?
+    var hint: Hint?
 
     private static let file = Shared.settings.appending(path: "cameras.json")
 

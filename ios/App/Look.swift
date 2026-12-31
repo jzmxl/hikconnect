@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// How the app is laid out. Themes give either one its colours.
+/// How the app is laid out. Themes give each its colours, and controls are glass in all.
 enum Look: String, CaseIterable {
     /// Large type and rounded pictures on plain colour.
     case bold
-    /// The same with glass controls, lit by what the cameras see.
+    /// The same, lit by what the cameras see.
     case glow
     /// Pictures edge to edge, like a wall of monitors.
     case simple
@@ -21,13 +21,50 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// Glass, for controls that float over pictures.
-    @ViewBuilder func glass(_ shape: some Shape) -> some View {
+    /// Liquid Glass, for what floats over the pictures, with a little of the theme's
+    /// colour if that's wanted. `isInteractive` if it's touched itself.
+    func glass(_ shape: some Shape, isInteractive: Bool = false) -> some View {
+        modifier(Glazed(shape: shape, isInteractive: isInteractive))
+    }
+}
+
+private struct Glazed<S: Shape>: ViewModifier {
+    let shape: S
+    let isInteractive: Bool
+    @Environment(\.theme) private var theme
+
+    func body(content: Content) -> some View {
         if #available(iOS 26, *) {
-            glassEffect(.regular, in: shape)
+            content.glassEffect(.regular.tint(theme.glass).interactive(isInteractive), in: shape)
         } else {
-            background(.ultraThinMaterial, in: shape)
+            content
+                .background(theme.glass ?? .clear, in: shape)
+                .background(.ultraThinMaterial, in: shape)
         }
+    }
+}
+
+/// Glass can't see other glass, so what's side by side is drawn as one.
+struct GlassGroup<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        if #available(iOS 26, *) { GlassEffectContainer(spacing: 4) { content } } else { content }
+    }
+}
+
+/// Behind everything: the theme's colour, with light from above if there's a hint of colour.
+struct Backdrop: View {
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        theme.background
+            .overlay {
+                LinearGradient(stops: [.init(color: theme.accent.opacity(theme.hint.wash), location: 0),
+                                       .init(color: theme.accent.opacity(theme.hint.wash * 0.3), location: 0.3),
+                                       .init(color: theme.accent.opacity(0), location: 0.65)], startPoint: .top, endPoint: .bottom)
+            }
+            .ignoresSafeArea()
     }
 }
 

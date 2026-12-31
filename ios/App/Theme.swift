@@ -4,13 +4,30 @@ import SwiftUI
 struct Theme: Identifiable, Equatable {
     let id: String
     let name: String
-    let background: Color
-    let surface: Color
-    let accent: Color
+    /// What the colours are made of.
+    private var base: Paint, raised: Paint, bright: Paint
+    private(set) var hint = Hint.off
 
     private init(_ id: String, _ name: String, _ background: UInt32, _ surface: UInt32, _ accent: UInt32) {
         (self.id, self.name) = (id, name)
-        (self.background, self.surface, self.accent) = (Color(hex: background), Color(hex: surface), Color(hex: accent))
+        (base, raised, bright) = (Paint(hex: background), Paint(hex: surface), Paint(hex: accent))
+    }
+
+    var background: Color { Color(hex: base.hex) }
+    var surface: Color { Color(hex: raised.hex) }
+    var accent: Color { Color(hex: bright.hex) }
+    /// What glass is tinted with, if it is.
+    var glass: Color? { hint == .off ? nil : accent.opacity(hint.glass) }
+
+    /// The same theme with an accent someone chose, as `Paint` writes it, and some
+    /// of it in everything else. No accent leaves the theme's own.
+    func wearing(_ chosen: String, _ hint: Hint) -> Theme {
+        var new = self
+        if let chosen = Paint(text: chosen) { new.bright = chosen.bright }
+        new.hint = hint
+        new.base = base.mixed(with: new.bright, by: hint.background)
+        new.raised = raised.mixed(with: new.bright, by: hint.surface)
+        return new
     }
 
     static let all = [
@@ -25,8 +42,43 @@ struct Theme: Identifiable, Equatable {
     static func named(_ id: String) -> Theme { all.first { $0.id == id } ?? all[0] }
 
     /// A white switch has no visible knob.
-    var switchTint: Color { id == "Black" ? .live : accent }
+    var switchTint: Color { bright.isWhite ? .live : accent }
     var icon: String? { id == "Black" ? nil : "Icon\(id)" }
+}
+
+/// How much of the accent gets into everything else. All of it stays dark.
+enum Hint: String, CaseIterable, Codable {
+    case off, hint, more, strong
+
+    static let key = "hint"
+    var name: String { rawValue.capitalized }
+    /// The parts of it in the background, in what's on that, in glass, and in the
+    /// light at the top of the screen.
+    private var parts: (Double, Double, Double, Double) {
+        switch self {
+        case .off: (0, 0, 0, 0)
+        case .hint: (0.035, 0.09, 0.14, 0.13)
+        case .more: (0.07, 0.16, 0.24, 0.22)
+        case .strong: (0.12, 0.25, 0.38, 0.34)
+        }
+    }
+    var background: Double { parts.0 }
+    var surface: Double { parts.1 }
+    var glass: Double { parts.2 }
+    var wash: Double { parts.3 }
+}
+
+/// Accents to choose from. Black words can be read on all of them.
+struct Accent: Identifiable {
+    let name: String
+    let paint: Paint
+    var id: String { paint.text }
+
+    static let key = "accent"
+    static let all = [
+        ("White", 0xF2F2F2), ("Sky", 0x64D2FF), ("Blue", 0x6FA8FF), ("Violet", 0xA79BFF), ("Purple", 0xD08CFF), ("Pink", 0xFF7AB2),
+        ("Red", 0xFF7B72), ("Orange", 0xFF9F45), ("Yellow", 0xFFD84D), ("Lime", 0xB9E769), ("Mint", 0x63E6BE),
+    ].map { Accent(name: $0, paint: Paint(hex: $1)) }
 }
 
 extension Color {

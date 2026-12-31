@@ -53,6 +53,7 @@ Hik-Connect stays installed for those.
 - **Motion** comes from a second footage search with the `/motion` descriptor from Hikvision's guide.
   If the reply covers nearly all the footage, the NVR has ignored the filter and nothing is marked.
 - **Look:** the pictures are the design. They sit edge to edge like a wall of monitors, colour is
-  kept to the controls, and a picture that isn't live loses its colour. Every theme is dark.
+  kept to the controls, and a picture that isn't live loses its colour. Every theme is dark, whatever
+  accent it's given. Controls over the pictures are Liquid Glass; the pictures themselves never are.
 - **Away from home** needs a VPN into the home network, such as Tailscale. The app never asks for the NVR
   to be opened to the internet.
