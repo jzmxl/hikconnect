@@ -1,7 +1,8 @@
+import CoreMotion
 import SwiftUI
 import UIKit.UIGestureRecognizerSubclass
 
-/// A strip of time to drag through. Hatched stretches have footage, and each
+/// A metal drum of time to turn. A line glows where there's footage, and each
 /// block is something that moved, in the colour of what it was. The line in the
 /// middle marks the time being shown, and the right-hand end is now. Tapping
 /// and sliding look closer or further away, as chosen in Settings.
@@ -48,6 +49,7 @@ final class TimelineScroller: UIView, UIScrollViewDelegate {
     var onZoom: (Double) -> Void = { _ in }
     private let scroll = UIScrollView()
     private let strip = TimelineStrip()
+    private let metal = DrumMetal()
     private let origin: Date
     private var now: Date
     private var isFollowing = false // moved by us, not by a finger
@@ -75,6 +77,7 @@ final class TimelineScroller: UIView, UIScrollViewDelegate {
         scroll.decelerationRate = .fast
         scroll.scrollsToTop = false
         scroll.delegate = self
+        addSubview(metal)
         addSubview(strip)
         addSubview(scroll)
         addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinched)))
@@ -102,7 +105,7 @@ final class TimelineScroller: UIView, UIScrollViewDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         let time = strip.time
-        (scroll.frame, strip.frame) = (bounds, bounds)
+        (scroll.frame, strip.frame, metal.frame) = (bounds, bounds, TimelineStrip.drum(in: bounds))
         follow(time)
     }
 
@@ -115,7 +118,11 @@ final class TimelineScroller: UIView, UIScrollViewDelegate {
         if isDragging || isPinching { strip.setNeedsDisplay() } else { follow(time) }
     }
 
-    func wear(_ theme: Theme) { if strip.theme != theme { strip.theme = theme } }
+    func wear(_ theme: Theme) {
+        guard strip.theme != theme else { return }
+        strip.theme = theme
+        metal.glow = UIColor(theme.accent)
+    }
 
     // MARK: Closer and further away
 
@@ -313,7 +320,7 @@ private final class TapReader: UIGestureRecognizer {
     }
 }
 
-private final class TimelineStrip: UIView {
+fileprivate final class TimelineStrip: UIView {
     var time = Date.now
     var now = Date.now
     var footage: [Footage] = []
@@ -321,8 +328,9 @@ private final class TimelineStrip: UIView {
     var line = UIColor.white
     var pointsPerSecond = BarZoom.normal
     var theme = Theme.named("") {
-        didSet { colours = Self.colours(theme) }
+        didSet { (colours, accent) = (Self.colours(theme), UIColor(theme.accent)) }
     }
+    private var accent = UIColor.white
     private var colours = TimelineStrip.colours(.named(""))
 
     private static let steps: [Double] = [60, 120, 300, 600, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86400]
@@ -335,106 +343,214 @@ private final class TimelineStrip: UIView {
     private static let symbols = Dictionary(uniqueKeysWithValues: Motion.Kind.allCases.map {
         ($0, UIImage(systemName: $0.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))?.withTintColor(.black, renderingMode: .alwaysOriginal))
     })
-    private static let hatchSize = 7.0
-    private static let hatch: UIColor = {
-        let size = hatchSize
-        return UIColor(patternImage: UIGraphicsImageRenderer(size: CGSize(width: size, height: size)).image { _ in
-            UIColor(white: 1, alpha: 0.09).setFill()
-            UIRectFill(CGRect(x: 0, y: 0, width: size, height: size))
-            let lines = UIBezierPath()
-            for x in [-size, 0, size] {
-                lines.move(to: CGPoint(x: x - 1, y: size + 1))
-                lines.addLine(to: CGPoint(x: x + size + 1, y: -1))
-            }
-            lines.lineWidth = 1.6
-            UIColor(white: 1, alpha: 0.1).setStroke()
-            lines.stroke()
-        })
-    }()
-
     /// The block at a place, or beside it: most are narrower than a finger.
     func motion(at place: Double) -> Motion? {
         func distance(_ one: Motion) -> Double {
-            let left: Double = bounds.midX + one.span.start.timeIntervalSince(time) * pointsPerSecond
-            let right: Double = max(left + 6, bounds.midX + one.span.end.timeIntervalSince(time) * pointsPerSecond)
+            let left = x(one.span.start), right = max(left + 6, x(one.span.end))
             return max(0, left - place, place - right)
         }
         // Of two under the finger, the later one is drawn on top.
         return motion.reversed().min { distance($0) < distance($1) }.flatMap { distance($0) <= 16 ? $0 : nil }
     }
 
+    private var drum: Drum { Drum(width: bounds.width) }
+
+    private func x(_ date: Date) -> Double { drum.seen(date.timeIntervalSince(time) * pointsPerSecond) }
+
+    /// The drum itself, without the times under it. It's thinner when the phone is sideways.
+    static func drum(in bounds: CGRect) -> CGRect { CGRect(x: 8, y: 8, width: max(0, bounds.width - 16), height: max(0, bounds.height - 30)) }
+    static let corner = 14.0
+    /// From the drum's rim to the groove that has the events
+    static func rim(_ height: Double) -> Double { height > 50 ? 15 : 8 }
+
+    /// Every one of these from the left of the drum to the right, but none that's still to come.
+    private func each(_ step: Double, _ body: (Date, Double) -> Void) {
+        let reach = drum.reach / pointsPerSecond, middle = time.timeIntervalSinceReferenceDate
+        var tick = ((middle - reach) / step).rounded(.up)
+        while tick * step <= min(middle + reach, now.timeIntervalSinceReferenceDate) {
+            let date = Date(timeIntervalSinceReferenceDate: tick * step)
+            body(date, drum.facing(date.timeIntervalSince(time) * pointsPerSecond))
+            tick += 1
+        }
+    }
+
     override func draw(_: CGRect) {
-        guard let context = UIGraphicsGetCurrentContext() else { return }
-        let middle = bounds.midX
-        func x(_ date: Date) -> Double { middle + date.timeIntervalSince(time) * pointsPerSecond }
-        let bar = CGRect(x: 0, y: 8, width: bounds.width, height: bounds.height - 30)
+        guard let context = UIGraphicsGetCurrentContext(), bounds.width > 16, bounds.height > 40 else { return }
+        let bar = Self.drum(in: bounds), rim = Self.rim(bar.height), groove = bar.insetBy(dx: 0, dy: rim)
+        let start = time - drum.reach / pointsPerSecond, end = time + drum.reach / pointsPerSecond
+        context.saveGState()
+        UIBezierPath(roundedRect: bar, cornerRadius: Self.corner).addClip()
 
-        // Time goes on where nothing was recorded.
-        UIColor(white: 1, alpha: 0.14).setFill()
-        UIRectFill(CGRect(x: 0, y: bar.midY - 1, width: max(0, min(bounds.width, x(now))), height: 2))
-
-        /// The part of it that's in sight, and a little more so its ends stay out of sight.
-        func place(_ span: Footage, atLeast least: Double) -> CGRect? {
-            let left = max(-30, x(span.start)), right = min(bounds.width + 30, x(span.end))
-            guard right >= left, right > -30, left < bounds.width + 30 else { return nil }
-            return CGRect(x: left, y: bar.minY, width: max(least, right - left), height: bar.height)
-        }
-        // The lines move with the footage.
-        context.setPatternPhase(CGSize(width: x(Date(timeIntervalSinceReferenceDate: 0)).truncatingRemainder(dividingBy: Self.hatchSize), height: 0))
-        for stretch in footage {
-            guard let place = place(stretch, atLeast: 1.5) else { continue }
-            let shape = UIBezierPath(roundedRect: place, cornerRadius: min(9, place.width / 2))
-            context.setBlendMode(.clear)
-            shape.fill()
-            context.setBlendMode(.normal)
-            Self.hatch.setFill()
-            shape.fill()
+        // A line glows where there's footage.
+        for stretch in footage where stretch.end > start && stretch.start < end {
+            let left = x(stretch.start), line = CGRect(x: left, y: groove.maxY - 1.5, width: max(1, x(stretch.end) - left), height: 2)
+            accent.withAlphaComponent(0.22).setFill()
+            UIRectFill(line.insetBy(dx: 0, dy: -1.5))
+            accent.withAlphaComponent(0.85).setFill()
+            UIRectFill(line)
         }
 
+        let seen = motion.filter { $0.span.end > start && $0.span.start < end }
         // Rules someone drew matter most, so they go on top.
         for isRule in [false, true] {
-            for one in motion {
-                guard let kind = one.known.first, Motion.Kind.rules.contains(kind) == isRule, let place = place(one.span, atLeast: 6) else { continue }
+            for one in seen {
+                guard let kind = one.known.first, Motion.Kind.rules.contains(kind) == isRule, let colour = colours[kind] else { continue }
+                let left = x(one.span.start), facing = drum.facing(one.span.start.timeIntervalSince(time) * pointsPerSecond)
+                let place = CGRect(x: left, y: groove.minY, width: max(2 + 4 * facing, x(one.span.end) - left), height: groove.height - 4)
+                let shape = UIBezierPath(roundedRect: place, cornerRadius: min(6, place.width / 2))
                 // A gap around each keeps neighbours apart.
                 context.setBlendMode(.clear)
-                UIBezierPath(roundedRect: place.insetBy(dx: -1.5, dy: 0), cornerRadius: min(9, place.width / 2 + 1.5)).fill()
+                UIBezierPath(roundedRect: place.insetBy(dx: -1.5, dy: 0), cornerRadius: min(6, place.width / 2 + 1.5)).fill()
                 context.setBlendMode(.normal)
-                colours[kind]?.setFill()
-                UIBezierPath(roundedRect: place, cornerRadius: min(9, place.width / 2)).fill()
-                if place.width >= 30, let symbol = Self.symbols[kind] ?? nil {
+                colour.setFill()
+                context.saveGState()
+                // Too many of them to all glow are too close together for it to show.
+                if seen.count <= 24 { context.setShadow(offset: .zero, blur: 7, color: colour.withAlphaComponent(0.65).cgColor) }
+                shape.fill()
+                context.restoreGState()
+                if place.width >= 30, place.height >= 22, let symbol = Self.symbols[kind] ?? nil {
                     symbol.draw(at: CGPoint(x: place.midX - symbol.size.width / 2, y: place.midY - symbol.size.height / 2))
                 }
             }
         }
 
-        let step = Self.steps.first { $0 * pointsPerSecond >= 72 } ?? 86400
-        var tick = (time.timeIntervalSinceReferenceDate - middle / pointsPerSecond) / step
-        tick.round(.down)
-        while true {
-            let date = Date(timeIntervalSinceReferenceDate: tick * step)
-            let at = x(date)
-            if at > bounds.width + 40 || date > now { break }
-            let isMidnight = NVRTime.startOfDay(date) == date
-            let text = NSAttributedString(string: isMidnight ? TimeText.day(date, now: now) : TimeText.short(date), attributes: Self.label)
-            text.draw(at: CGPoint(x: at - text.size().width / 2, y: bar.maxY + 6))
-            tick += 1
+        // Notches cut into both rims, just where they're felt
+        let steps = BarTicks.step(at: pointsPerSecond)
+        each(steps.small) { date, facing in
+            let isLarge = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: steps.large) == 0
+            let at = x(date), length = rim > 10 ? (isLarge ? 12.0 : 7) : (isLarge ? 6 : 4)
+            for top in [bar.minY + 2, bar.maxY - 2 - length] {
+                UIColor(white: 0, alpha: 0.8 * facing).setFill()
+                UIRectFillUsingBlendMode(CGRect(x: at - 0.9, y: top, width: 1, height: length), .normal)
+                UIColor(white: 1, alpha: (isLarge ? 0.85 : 0.42) * facing).setFill()
+                UIRectFillUsingBlendMode(CGRect(x: at + 0.1, y: top, width: isLarge ? 1.3 : 0.8, height: length), .normal)
+            }
         }
 
-        let needle = CGRect(x: middle - 1.5, y: 0, width: 3, height: bar.maxY + 3)
+        // It turns away into the dark.
+        if let shade = Self.shade {
+            context.drawLinearGradient(shade, start: CGPoint(x: bar.minX, y: 0), end: CGPoint(x: bar.maxX, y: 0), options: [])
+        }
+        context.restoreGState()
+
+        each(Self.steps.first { $0 * pointsPerSecond >= 72 } ?? 86400) { date, facing in
+            let isMidnight = NVRTime.startOfDay(date) == date
+            var style = Self.label
+            style[.foregroundColor] = UIColor(white: 1, alpha: 0.25 + 0.4 * facing)
+            let text = NSAttributedString(string: isMidnight ? TimeText.day(date, now: now) : TimeText.short(date), attributes: style)
+            let width = text.size().width, at = x(date)
+            guard at - width / 2 > 6, at + width / 2 < bounds.width - 6 else { return }
+            text.draw(at: CGPoint(x: at - width / 2, y: bar.maxY + 6))
+        }
+
+        let needle = CGRect(x: bounds.midX - 1.5, y: 0, width: 3, height: bar.maxY + 3)
         context.setBlendMode(.clear)
         UIRectFill(needle.insetBy(dx: -1.5, dy: 0))
         context.setBlendMode(.normal)
+        context.setShadow(offset: .zero, blur: 6, color: line.withAlphaComponent(0.8).cgColor)
         line.setFill()
-        UIBezierPath(roundedRect: needle, byRoundingCorners: [.bottomLeft, .bottomRight], cornerRadii: CGSize(width: 1.5, height: 1.5)).fill()
+        UIBezierPath(roundedRect: needle, cornerRadius: 1.5).fill()
+        context.setShadow(offset: .zero, blur: 0, color: nil)
     }
+
+    private static let shade: CGGradient? = {
+        let stops: [(Double, Double)] = [(0, 0.72), (0.16, 0.22), (0.32, 0), (0.68, 0), (0.84, 0.22), (1, 0.72)]
+        return CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: stops.map { UIColor(white: 0, alpha: $0.1).cgColor } as CFArray, locations: stops.map { CGFloat($0.0) })
+    }()
 }
 
-extension View {
-    /// Time runs on past both edges of the screen.
-    func fadingEdges() -> some View {
-        mask {
-            LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.07),
-                                   .init(color: .black, location: 0.93), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing)
+/// The metal of the drum, turned on a lathe. The light on it stays where it is
+/// while the drum turns, and only moves when the phone leans.
+private final class DrumMetal: UIView {
+    private let metal = CAGradientLayer(), grooves = CALayer(), edge = CAGradientLayer()
+    private let sensor = CMMotionManager()
+    private var lean = 0.0
+    var glow = UIColor.white { didSet { if glow != oldValue { light() } } }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        (metal.startPoint, metal.endPoint) = (CGPoint(x: 0, y: 0.5), CGPoint(x: 1, y: 0.5))
+        edge.colors = [(1.0, 0.2), (1, 0.03), (0, 0), (0, 0.45)].map { UIColor(white: $0.0, alpha: $0.1).cgColor }
+        edge.locations = [0, 0.07, 0.9, 1]
+        for layer in [metal, grooves, edge] { self.layer.addSublayer(layer) }
+        layer.masksToBounds = true
+        layer.cornerRadius = TimelineStrip.corner
+        layer.cornerCurve = .continuous
+        layer.borderColor = UIColor(white: 1, alpha: 0.08).cgColor
+        layer.borderWidth = 0.5
+        NotificationCenter.default.addObserver(self, selector: #selector(watch), name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(rest), name: UIApplication.didEnterBackgroundNotification, object: nil)
+    }
+
+    @available(*, unavailable) required init?(coder _: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard metal.frame != bounds, bounds.width > 0, bounds.height > 0 else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for layer in [metal, grooves, edge] { layer.frame = bounds }
+        let rim = TimelineStrip.rim(bounds.height), size = bounds.size
+        let picture = UIGraphicsImageRenderer(size: size).image { _ in
+            UIColor(white: 1, alpha: 0.05).setFill()
+            for y in stride(from: 0, to: size.height, by: 2) { UIRectFillUsingBlendMode(CGRect(x: 0, y: y, width: size.width, height: 0.5), .normal) }
+            // The groove that has the events, and the light on its lower edge
+            UIColor(white: 0, alpha: 0.34).setFill()
+            UIRectFillUsingBlendMode(CGRect(x: 0, y: rim - 2, width: size.width, height: size.height - 2 * rim + 4), .normal)
+            UIColor(white: 1, alpha: 0.16).setFill()
+            UIRectFillUsingBlendMode(CGRect(x: 0, y: size.height - rim + 2, width: size.width, height: 0.7), .normal)
         }
+        grooves.contents = picture.cgImage
+        grooves.contentsScale = picture.scale
+        CATransaction.commit()
+        light()
+    }
+
+    private func light() {
+        guard bounds.width > 0 else { return }
+        var r: CGFloat = 1, g: CGFloat = 1, b: CGFloat = 1, a: CGFloat = 1
+        glow.getRed(&r, green: &g, blue: &b, alpha: &a)
+        // The drum goes on a little past both ends of what's seen of it.
+        let drum = Drum(width: bounds.width + 16)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        metal.colors = (0...40).map { step -> CGColor in
+            let (metal, shine) = drum.light(at: 8 + bounds.width * Double(step) / 40, lean: lean)
+            func part(_ of: CGFloat, _ cool: Double = 1) -> CGFloat { min(1, metal * cool + shine * (0.72 + 0.28 * of)) }
+            return UIColor(red: part(r), green: part(g), blue: part(b, 1.1), alpha: 1).cgColor
+        }
+        CATransaction.commit()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { rest() } else { watch() }
+    }
+
+    @objc private func watch() {
+        guard window != nil, sensor.isDeviceMotionAvailable, !sensor.isDeviceMotionActive,
+              !UIAccessibility.isReduceMotionEnabled, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        sensor.deviceMotionUpdateInterval = 1 / 20
+        sensor.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
+            guard let gravity = motion?.gravity else { return }
+            MainActor.assumeIsolated { self?.leaned(gravity) }
+        }
+    }
+
+    @objc private func rest() { sensor.stopDeviceMotionUpdates() }
+
+    private func leaned(_ gravity: CMAcceleration) {
+        // Across the screen, whichever way up that is
+        let across = switch window?.windowScene?.interfaceOrientation {
+        case .landscapeLeft: gravity.y
+        case .landscapeRight: -gravity.y
+        case .portraitUpsideDown: -gravity.x
+        default: gravity.x
+        }
+        let next = lean + (asin(min(0.6, max(-0.6, across))) - lean) * 0.25
+        guard abs(next - lean) > 0.004 else { return }
+        lean = next
+        light()
     }
 }
