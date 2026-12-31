@@ -980,11 +980,12 @@ final class CamerasUITests: XCTestCase {
         waitFor(app.staticTexts["viewer-name"], label: "Street")
         XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
         shot("x strip")
+        let asked = Date.now
         app.buttons["Replay the last 30 seconds"].tap()
         XCTAssert(app.staticTexts["recorded-time"].waitForExistence(timeout: 5))
         sleep(2)
         XCTAssert(isGrey(colours()), "no replay: \(colours())")
-        XCTAssertEqual(playedAgo(), 33, accuracy: 5)
+        XCTAssertEqual(playedAgo(), 30 + Date.now.timeIntervalSince(asked), accuracy: 5)
         app.buttons["Go live"].tap()
         XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
         app.buttons["Back to all cameras"].tap()
