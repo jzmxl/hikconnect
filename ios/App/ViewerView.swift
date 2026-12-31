@@ -1088,7 +1088,7 @@ private struct ControlBar: View {
             }
             .fixedSize()
         } else if !BarZoom.isClose(zoom) {
-            Text(style == .dial && !isSmall ? "Turn to look back" : "Drag to look back").font(.subheadline).foregroundStyle(Color.quiet)
+            Text(style == .dial && !isSmall ? "Turn to look back" : "Drag to look back").font(.subheadline).lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(Color.quiet)
         }
     }
 
