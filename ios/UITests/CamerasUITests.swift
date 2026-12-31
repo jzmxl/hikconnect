@@ -126,6 +126,14 @@ final class CamerasUITests: XCTestCase {
         XCTAssert(next.waitForExistence(timeout: 10), "nothing came of a tap", file: file, line: line)
     }
 
+    /// On through a list, or back up it. iOS may only offer to save a password now,
+    /// over everything else, however long ago that was typed.
+    private func scroll(up: Bool = false) {
+        let notNow = app.buttons["Not Now"]
+        if notNow.exists { notNow.tap(); _ = notNow.waitForNonExistence(timeout: 10) }
+        up ? app.swipeDown() : app.swipeUp()
+    }
+
     private func openSettings(line: UInt = #line) { tap(app.buttons["Settings"], until: app.navigationBars["Settings"], line: line) }
 
     private func openFirstCamera() {
@@ -479,7 +487,7 @@ final class CamerasUITests: XCTestCase {
         waitForDevicesOnTailscale("1", "home isn't ready, or the app uses Tailscale without being asked")
         openSettings()
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Tailscale'")).firstMatch
-        for _ in 0..<8 where !(row.exists && row.isHittable) { app.swipeUp() }
+        for _ in 0..<8 where !(row.exists && row.isHittable) { scroll() }
         row.tap()
         let use = app.switches["tailscale"].firstMatch
         XCTAssert(use.waitForExistence(timeout: 5))
@@ -499,7 +507,7 @@ final class CamerasUITests: XCTestCase {
 
         // An NVR that this Mac can't get to in any other way
         let add = app.buttons["Add a recorder"]
-        for _ in 0..<6 where !(add.exists && add.isHittable) { app.swipeUp() }
+        for _ in 0..<6 where !(add.exists && add.isHittable) { scroll() }
         add.tap()
         app.buttons["Hikvision"].tap()
         XCTAssert(app.textFields["address"].waitForExistence(timeout: 5))
@@ -515,7 +523,7 @@ final class CamerasUITests: XCTestCase {
         shot("ts both houses live")
         waitForDevicesOnTailscale("2", "it isn't in use")
         openSettings()
-        for _ in 0..<8 where !(row.exists && row.isHittable) { app.swipeUp() }
+        for _ in 0..<8 where !(row.exists && row.isHittable) { scroll() }
         row.tap()
         XCTAssert(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Cabin' AND label ENDSWITH 'Reachable' AND NOT label CONTAINS 'Not'")).firstMatch
             .waitForExistence(timeout: 30))
@@ -535,7 +543,7 @@ final class CamerasUITests: XCTestCase {
         func openSetup() {
             openSettings()
             let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Frigate'")).firstMatch
-            for _ in 0..<6 where !(row.exists && row.isHittable) { app.swipeUp() }
+            for _ in 0..<6 where !(row.exists && row.isHittable) { scroll() }
             row.tap()
             XCTAssert(app.textFields["frigate-address"].waitForExistence(timeout: 5))
         }
@@ -1013,7 +1021,7 @@ final class CamerasUITests: XCTestCase {
 
     /// Something that's scrolled to in Settings.
     private func choose(_ element: XCUIElement) {
-        for _ in 0..<6 where !(element.exists && element.isHittable) { app.swipeUp() }
+        for _ in 0..<6 where !(element.exists && element.isHittable) { scroll() }
         element.tap()
     }
 
@@ -1156,7 +1164,7 @@ final class CamerasUITests: XCTestCase {
         signIn()
         waitFor(app.staticTexts["headline"], label: "All 4 live")
         func choose(_ button: String) {
-            for _ in 0..<3 where !app.buttons[button].exists || !app.buttons[button].isHittable { app.swipeUp() }
+            for _ in 0..<3 where !app.buttons[button].exists || !app.buttons[button].isHittable { scroll() }
             app.buttons[button].tap()
         }
         for (accent, hint) in [("Sky", "Hint"), ("Violet", "More"), ("Orange", "Strong")] {
@@ -1197,7 +1205,7 @@ final class CamerasUITests: XCTestCase {
         signIn()
         openSettings()
         let add = app.buttons["Add a recorder"]
-        for _ in 0..<6 where !add.isHittable { app.swipeUp() }
+        for _ in 0..<6 where !add.isHittable { scroll() }
         add.tap()
         XCTAssert(app.textFields["uid"].waitForExistence(timeout: 5))
         type("Parents", into: app.textFields["site-name"])
@@ -1219,13 +1227,13 @@ final class CamerasUITests: XCTestCase {
         app.buttons["Smaller pictures"].tap()
         sleep(1)
         shot("zc two houses")
-        for _ in 0..<4 where !garden.isHittable { app.swipeUp() }
+        for _ in 0..<4 where !garden.isHittable { scroll() }
         waitFor(porch, label: "Porch & path, Live")
         waitFor(drive, label: "Drive, Live") // H.265
         waitFor(garden, label: "Back garden, Live") // has no small stream
 
         // Each house's cameras stay with it, until they're all together
-        for _ in 0..<3 where !camera(4).isHittable { app.swipeDown() }
+        for _ in 0..<3 where !camera(4).isHittable { scroll(up: true) }
         XCTAssert(porch.isHittable, "the two have to be on the screen together")
         hold(porch, dragTo: middle(camera(4)))
         XCTAssert(app.staticTexts["To mix cameras from different recorders, choose All together in the menu at the top."].exists)
@@ -1250,7 +1258,7 @@ final class CamerasUITests: XCTestCase {
         XCTAssert(app.buttons["Only Parents"].waitForExistence(timeout: 5))
         app.buttons["All houses"].tap()
         waitFor(app.staticTexts["headline"], label: "All 7 live")
-        for _ in 0..<3 where !camera(1).isHittable { app.swipeDown() }
+        for _ in 0..<3 where !camera(1).isHittable { scroll(up: true) }
         func arrange(_ how: String) {
             app.buttons["Arrange"].tap()
             app.buttons[how].tap()
@@ -1272,7 +1280,7 @@ final class CamerasUITests: XCTestCase {
         arrange("All together")
         XCTAssertEqual(order([1, 2, 3, 4, 1000, 1001, 1002]), [1000, 1, 2, 3, 4, 1001, 1002])
         arrange("By recorder")
-        for _ in 0..<4 where !porch.isHittable { app.swipeUp() }
+        for _ in 0..<4 where !porch.isHittable { scroll() }
 
         porch.tap()
         XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 15))
@@ -1312,7 +1320,7 @@ final class CamerasUITests: XCTestCase {
 
         // A second one, which won't send its cameras over one connection
         openSettings()
-        for _ in 0..<8 where !add.isHittable { app.swipeUp() }
+        for _ in 0..<8 where !add.isHittable { scroll() }
         add.tap()
         XCTAssert(app.textFields["uid"].waitForExistence(timeout: 5))
         type("In-laws", into: app.textFields["site-name"])
@@ -1325,7 +1333,7 @@ final class CamerasUITests: XCTestCase {
         sleep(1) // taps are ignored while that question fades away
         app.buttons["Smaller pictures"].tap()
         sleep(1)
-        for _ in 0..<4 where !camera(2002).isHittable { app.swipeUp() }
+        for _ in 0..<4 where !camera(2002).isHittable { scroll() }
         shot("zf three houses")
         waitFor(camera(2002), label: "Back garden, Live")
         app.buttons["Larger pictures"].tap()
@@ -1335,7 +1343,7 @@ final class CamerasUITests: XCTestCase {
 
         openSettings()
         for house in ["In-laws", "Parents"] {
-            for _ in 0..<8 where !add.isHittable { app.swipeUp() }
+            for _ in 0..<8 where !add.isHittable { scroll() }
             shot("ze settings \(house)")
             app.buttons.matching(identifier: "Remove NVR from this phone").allElementsBoundByIndex.last!.tap()
             app.buttons["Remove NVR"].tap()
@@ -1352,7 +1360,7 @@ final class CamerasUITests: XCTestCase {
         signIn()
         openSettings()
         let add = app.buttons["Add a recorder"]
-        for _ in 0..<6 where !add.isHittable { app.swipeUp() }
+        for _ in 0..<6 where !add.isHittable { scroll() }
         add.tap()
         app.buttons["EZVIZ"].tap()
         type("Villa", into: app.textFields["site-name"])
@@ -1385,7 +1393,7 @@ final class CamerasUITests: XCTestCase {
         XCTAssert(app.staticTexts["Villa"].waitForExistence(timeout: 10))
         waitFor(app.staticTexts["headline"], label: "7 of 8 live", 30)
         sleep(1)
-        for _ in 0..<6 where !doorbell.isHittable { app.swipeUp() }
+        for _ in 0..<6 where !doorbell.isHittable { scroll() }
         waitFor(doorbell, label: "Doorbell, Tap to watch")
         waitFor(loft, label: "Loft, Offline")
         shot("ee ezviz cameras")
@@ -1398,14 +1406,14 @@ final class CamerasUITests: XCTestCase {
         back.tap()
         waitFor(doorbell, label: "Doorbell, Tap to watch")
         XCTAssertEqual(ezviz("woken"), 1)
-        for _ in 0..<4 where !loft.isHittable { app.swipeDown() }
+        for _ in 0..<4 where !loft.isHittable { scroll(up: true) }
         loft.tap()
         XCTAssert(app.staticTexts["live-problem"].waitForExistence(timeout: 20))
         shot("eg offline")
         back.tap()
 
         // What's on its card
-        for _ in 0..<4 where !hall.isHittable { app.swipeDown() }
+        for _ in 0..<4 where !hall.isHittable { scroll(up: true) }
         waitFor(hall, label: "Hall, Live")
         hall.tap()
         XCTAssert(isSharp.waitForExistence(timeout: 20))
@@ -1430,7 +1438,7 @@ final class CamerasUITests: XCTestCase {
             openSettings()
             let codes = app.buttons["Verification codes"]
             XCTAssert(app.staticTexts["Settings"].waitForExistence(timeout: 5))
-            for _ in 0..<8 where !codes.isHittable { app.swipeUp() }
+            for _ in 0..<8 where !codes.isHittable { scroll() }
             codes.tap()
             let field = app.textFields["code-Garage"]
             XCTAssert(field.waitForExistence(timeout: 5))
@@ -1444,7 +1452,7 @@ final class CamerasUITests: XCTestCase {
             let done = app.buttons["Done"]
             XCTAssert(done.waitForExistence(timeout: 5))
             done.tap()
-            for _ in 0..<6 where !garage.isHittable { app.swipeUp() }
+            for _ in 0..<6 where !garage.isHittable { scroll() }
         }
         change("WRONG1")
         waitFor(garage, label: "Garage, Wrong code")
@@ -1454,7 +1462,7 @@ final class CamerasUITests: XCTestCase {
         openSettings()
         let remove = app.buttons["Remove EZVIZ from this phone"]
         XCTAssert(app.staticTexts["Settings"].waitForExistence(timeout: 5))
-        for _ in 0..<8 where !remove.isHittable { app.swipeUp() }
+        for _ in 0..<8 where !remove.isHittable { scroll() }
         remove.tap()
         app.buttons["Remove EZVIZ"].tap()
         XCTAssert(app.buttons["Remove EZVIZ"].waitForNonExistence(timeout: 5))
@@ -1469,7 +1477,7 @@ final class CamerasUITests: XCTestCase {
         signIn()
         openSettings()
         let add = app.buttons["Add a recorder"]
-        for _ in 0..<6 where !add.isHittable { app.swipeUp() }
+        for _ in 0..<6 where !add.isHittable { scroll() }
         add.tap()
         XCTAssert(app.textFields["uid"].waitForExistence(timeout: 5))
         type("Parents", into: app.textFields["site-name"])
@@ -1481,7 +1489,7 @@ final class CamerasUITests: XCTestCase {
         waitFor(app.staticTexts["headline"], label: "All 7 live", 30)
         sleep(1)
         let porch = camera(1000)
-        for _ in 0..<6 where !porch.isHittable { app.swipeUp() }
+        for _ in 0..<6 where !porch.isHittable { scroll() }
         porch.tap()
         XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 15))
 
@@ -1569,7 +1577,7 @@ final class CamerasUITests: XCTestCase {
 
         // The other tests have only the first recorder
         openSettings()
-        for _ in 0..<8 where !add.isHittable { app.swipeUp() }
+        for _ in 0..<8 where !add.isHittable { scroll() }
         app.buttons.matching(identifier: "Remove NVR from this phone").allElementsBoundByIndex.last!.tap()
         app.buttons["Remove NVR"].tap()
         XCTAssert(app.buttons["Remove NVR"].waitForNonExistence(timeout: 5))
@@ -1658,7 +1666,7 @@ final class CamerasUITests: XCTestCase {
         openSettings()
         let toggle = app.switches["Ask for Face ID"]
         func findToggle() {
-            for _ in 0..<6 where !(toggle.exists && toggle.isHittable) { app.swipeUp() }
+            for _ in 0..<6 where !(toggle.exists && toggle.isHittable) { scroll() }
             XCTAssert(toggle.waitForExistence(timeout: 5))
         }
         findToggle()
