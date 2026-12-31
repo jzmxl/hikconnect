@@ -1378,7 +1378,11 @@ final class CamerasUITests: XCTestCase {
         _ = nvr("face?on=1")
         openSettings()
         let toggle = app.switches["Ask for Face ID"]
-        XCTAssert(toggle.waitForExistence(timeout: 5))
+        func findToggle() {
+            for _ in 0..<6 where !(toggle.exists && toggle.isHittable) { app.swipeUp() }
+            XCTAssert(toggle.waitForExistence(timeout: 5))
+        }
+        findToggle()
         shot("l settings")
         toggle.switches.firstMatch.tap()
         allow()
@@ -1403,6 +1407,7 @@ final class CamerasUITests: XCTestCase {
         waitFor(camera(1), label: "Drive, Live", 60)
 
         openSettings()
+        findToggle()
         toggle.switches.firstMatch.tap()
         let isOff = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '0'"), object: toggle)
         XCTAssertEqual(XCTWaiter.wait(for: [isOff], timeout: 60), .completed)
