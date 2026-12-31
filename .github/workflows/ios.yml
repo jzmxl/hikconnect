@@ -172,4 +172,4 @@ jobs:
       - run: test "${{ needs.phone.result }}" = success
       - uses: actions/download-artifact@v7
         with: { pattern: screenshots-*, path: shots }
-      - run: test "$(find shots -path '*/photos/*' -iname '*.mp4' | wc -l)" -eq 6
+      - run: test "$(find shots -path '*/photos/*' -iname '*.mp4' | wc -l)" -eq 7
