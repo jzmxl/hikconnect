@@ -354,9 +354,8 @@ private struct Headline: View {
                 .contentTransition(words.contains("of") ? .identity : .numericText())
                 .animation(.settle, value: text)
                 .id(words)
-                .transition(.asymmetric(insertion: .opacity, removal: .identity))
+                .transition(.identity) // fading in, there'd be no words for a moment
         }
-        .animation(.easeOut(duration: 0.18), value: words)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(text)
         .accessibilityAddTraits([.isHeader, .isStaticText])
