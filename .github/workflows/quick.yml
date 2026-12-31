@@ -2,6 +2,46 @@ name: Quick check
 on: { push: { branches: [claude/swipe-check] } }
 permissions: { contents: read }
 jobs:
+  ipa:
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    defaults:
+      run: { working-directory: ios }
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with: { go-version: stable, cache: false }
+      - name: Make the project
+        run: |
+          xcode=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+          brew install --quiet xcodegen
+          xcodegen
+      - uses: actions/cache@v5
+        id: tailnet
+        with: { path: ios/tailnet/iphoneos, key: "tailnet-iphoneos-${{ hashFiles('ios/tailnet/*') }}" }
+      - name: Build Tailscale
+        if: steps.tailnet.outputs.cache-hit != 'true'
+        run: tailnet/build.sh iphoneos
+      - name: Build the IPA
+        run: |
+          set -o pipefail
+          xcodebuild -version
+          xcodebuild -project Cameras.xcodeproj -scheme Cameras -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO build | grep -E 'error:|warning:|BUILD' 
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Cameras.app Payload/
+          # Tools that sign the app for a phone look here for what it shares with its widgets.
+          for part in Payload/Cameras.app/PlugIns/CamerasWidget.appex Payload/Cameras.app; do
+            codesign --force --sign - --entitlements Cameras.entitlements "$part"
+            codesign --display --entitlements - "$part"
+          done
+          zip -qry Cameras.ipa Payload
+          lipo -info Payload/Cameras.app/Cameras
+          plutil -p Payload/Cameras.app/Info.plist
+      - uses: actions/upload-artifact@v6
+        with: { name: Cameras-ipa, path: ios/Cameras.ipa, if-no-files-found: error }
   swipe:
     runs-on: macos-26
     timeout-minutes: 45
