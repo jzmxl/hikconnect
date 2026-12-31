@@ -507,6 +507,13 @@ final class CamerasUITests: XCTestCase {
     private func goBack() { app.navigationBars.buttons.firstMatch.tap() }
 
     func testSetups() {
+        /// Bare hides its controls after a while, and a busy Mac could be about to touch them just then.
+        func bringBackControls() {
+            let bar = app.descendants(matching: .any)["timeline"]
+            XCTAssert(bar.waitForNonExistence(timeout: 30), "the controls stayed")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).tap()
+            XCTAssert(bar.waitForExistence(timeout: 5), "the controls didn't come back")
+        }
         signIn()
         for name in ["Control room", "TV remote", "Clear glass", "Night drive", "Sky", "Paper", "Bare", "Usual"] {
             openSettings()
@@ -526,10 +533,10 @@ final class CamerasUITests: XCTestCase {
             camera(1).tap()
             sleep(3)
             shot("cu \(name) live")
+            if name == "Bare" { bringBackControls() }
             dragBack(200)
             sleep(3)
-            if !app.buttons["Back to all cameras"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).tap() }
-            sleep(1)
+            if name == "Bare" { bringBackControls() } else { sleep(1) }
             shot("cu \(name) playing")
             app.buttons["Back to all cameras"].tap()
             sleep(1)
@@ -588,8 +595,9 @@ final class CamerasUITests: XCTestCase {
             goBack()
             XCTAssert(app.navigationBars["Make it yours"].waitForExistence(timeout: 5))
         }
-        // The one in the list, and not on the wall behind it
-        let camera = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Drive' AND NOT identifier BEGINSWITH 'camera-'")).firstMatch
+        // In the list, not the one on the wall behind it
+        let camera = app.collectionViews.buttons.containing(.staticText, identifier: "Drive").firstMatch
+        let buttons = app.collectionViews.buttons.containing(.staticText, identifier: "Buttons").firstMatch
         find(camera)
         camera.tap()
         XCTAssert(app.sliders["Colour"].waitForExistence(timeout: 5))
@@ -598,9 +606,10 @@ final class CamerasUITests: XCTestCase {
         sleep(2)
         shot("cu page picture")
         goBack()
-        app.swipeDown()
-        app.swipeDown()
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Buttons'")).firstMatch.tap()
+        XCTAssert(app.navigationBars["Make it yours"].waitForExistence(timeout: 5))
+        // Once it's at the top, another swipe would close Settings.
+        for _ in 0..<5 where !(buttons.exists && buttons.isHittable) { scroll(up: true) }
+        buttons.tap()
         XCTAssert(app.buttons["buttons-line"].waitForExistence(timeout: 5))
         shot("cu page Buttons")
         app.buttons["buttons-line"].tap()
@@ -619,7 +628,8 @@ final class CamerasUITests: XCTestCase {
         waitFor(self.camera(1), label: "Drive, Live")
         openSettings()
         app.buttons["Make it yours"].tap()
-        XCTAssert(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Buttons' AND label CONTAINS 'Outline'")).firstMatch.waitForExistence(timeout: 5), "it wasn't kept")
+        XCTAssert(buttons.waitForExistence(timeout: 5))
+        XCTAssert(buttons.label.contains("Outline") || buttons.staticTexts["Outline"].exists, "it wasn't kept")
         // And back as it was
         let reset = app.buttons["Put these back to how they were"]
         find(reset)
