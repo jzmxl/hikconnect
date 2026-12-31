@@ -85,6 +85,10 @@ jobs:
           # The afternoon, by its clock: soon after midnight there's little to list.
           ahead=$(( (16 - 10#$(date -u +%H) + 36) % 24 - 12 ))
           sudo /tmp/fakenvr -rtsp 127.0.0.1:554 -http 127.0.0.1:80 -ahead $ahead &
+          # Every fourth of them, so a new test is always in one part or another
+          tests=$(grep -oE 'func test[A-Za-z]+\(\)' UITests/CamerasUITests.swift | tr -d '()' | awk '{print $2}' | sort |
+            awk 'NR % 4 == ${{ matrix.part }} {print "-only-testing:CamerasUITests/CamerasUITests/" $1}')
+          echo "$tests"
           device=$(xcrun simctl list devices available | grep -oE 'iPhone 1[0-9] Pro \([0-9A-F-]{36}\)' | tail -1 | grep -oE '[0-9A-F-]{36}')
           echo "DEVICE=$device" >> "$GITHUB_ENV"
           xcrun simctl boot "$device" # booted here, it stays up for its log to be read
@@ -92,7 +96,8 @@ jobs:
           xcrun simctl bootstatus "$device"
           xcrun simctl spawn "$device" notifyutil -s com.apple.BiometricKit.enrollmentChanged 1
           xcrun simctl spawn "$device" notifyutil -p com.apple.BiometricKit.enrollmentChanged
-          while sleep 1; do
+          # Only for the test that asks, because a program started every second is a lot for these Macs
+          [[ "$tests" != *testUnlocking* ]] || while sleep 1; do
             # Something is always sent, because the first time can take most of a minute.
             what=nothing
             if curl -s -m 5 127.0.0.1/test/stats | grep -q '"face":true'; then
@@ -125,10 +130,7 @@ jobs:
             [ "$load" -lt "$(sysctl -n hw.ncpu)" ] && break
             sleep 5
           done
-          # Every fourth of them, so a new test is always in one part or another
-          tests=$(grep -oE 'func test[A-Za-z]+\(\)' UITests/CamerasUITests.swift | tr -d '()' | awk '{print $2}' | sort |
-            awk 'NR % 4 == ${{ matrix.part }} {print "-only-testing:CamerasUITests/CamerasUITests/" $1}')
-          echo "$tests"
+          echo "busiest:"; top -l 2 -n 25 -o cpu -stats cpu,time,threads,command | awk '/^Processes/ {n++} n == 2'
           use -resultBundlePath result.xcresult $tests test-without-building
       - name: Collect screenshots and timings
         if: always()
