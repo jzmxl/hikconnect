@@ -30,7 +30,7 @@ final class TCPSocket: @unchecked Sendable {
 
     init(host: String, port: Int, queue: DispatchQueue) {
         self.queue = queue
-        DispatchQueue.global(qos: .userInitiated).async {
+        aside {
             let fd = Self.connect(host, port)
             queue.async { [weak self] in
                 guard let self = self, !self.isOver else {

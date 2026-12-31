@@ -314,6 +314,7 @@ func age(_ seconds: TimeInterval) -> String {
     }
 
     private func failed(_ failure: StreamFailure) {
+        if failure == .noServers, let hub = source as? ReolinkHub { log.notice("no servers: \(hub.trace, privacy: .public)") }
         guard failure == .badLogin, !loginRejected else { return }
         loginRejected = true
         for model in models { model.isFloating = false }

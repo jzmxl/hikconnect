@@ -6,6 +6,15 @@ import Darwin
 import Glibc
 #endif
 
+/// Does something that may have to wait, on a thread of its own. The system's shared
+/// ones are few: when they're all taken nothing gets looked up, and a few names that
+/// never answer are enough to take them all.
+func aside(_ work: @escaping @Sendable () -> Void) {
+    let thread = Thread(block: work)
+    thread.qualityOfService = .userInitiated
+    thread.start()
+}
+
 /// One UDP socket that talks to many addresses. Apple's own networking gives a
 /// socket to each, but routers only let a recorder reach us through one that
 /// has already spoken to Reolink's servers.
@@ -93,7 +102,7 @@ final class UDPSocket: @unchecked Sendable {
         waiting[address.host, default: []].append((packet, address.port))
         guard waiting[address.host]?.count == 1 else { return }
         let host = address.host
-        DispatchQueue.global(qos: .userInitiated).async {
+        aside {
             let found = Self.lookUp(host)
             self.queue.async { [weak self] in
                 guard let self else { return }
