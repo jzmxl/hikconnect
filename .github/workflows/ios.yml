@@ -131,10 +131,11 @@ jobs:
             fi
           done &
           use() {
-            xcodebuild -project Cameras.xcodeproj -scheme Cameras -destination "id=$device" \
+            xcodebuild -project Cameras.xcodeproj -scheme Cameras -destination "id=$device" -destination-timeout 300 \
               -derivedDataPath build CODE_SIGN_IDENTITY=- "$@" | grep --line-buffered -E 'error:|TEST|Test Case|\*\*'
           }
-          use build-for-testing
+          # On a very busy Mac, Xcode can miss a phone that's there.
+          use build-for-testing || use build-for-testing
           # Straight after building and starting the phone, the Mac is too busy to launch an app or type.
           for _ in $(seq 72); do
             load=$(sysctl -n vm.loadavg | awk '{print int($2)}')
