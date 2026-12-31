@@ -1357,8 +1357,17 @@ final class CamerasUITests: XCTestCase {
         // Straight to a camera from the app's icon
         let icon = home.icons["Cameras"].firstMatch
         XCTAssert(icon.waitForExistence(timeout: 5))
-        icon.press(forDuration: 1.5)
-        let garden = first([home.buttons["Garden"], home.staticTexts["Garden"]])
+        var garden: XCUIElement?
+        for time in [1.5, 1, 0.7] where garden == nil {
+            // A slow Mac holds on for longer than it's told, and then the icons can be moved instead.
+            let done = home.buttons["Done"]
+            if done.exists {
+                done.tap()
+                sleep(2)
+            }
+            icon.press(forDuration: time)
+            garden = first([home.buttons["Garden"], home.staticTexts["Garden"]])
+        }
         shot("wa held icon")
         XCTAssertNotNil(garden)
         garden?.tap()
