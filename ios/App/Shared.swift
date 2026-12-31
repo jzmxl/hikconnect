@@ -89,6 +89,14 @@ enum Stills {
         return context.createCGImage(image, from: image.extent).map { UIImage(cgImage: $0) }
     }
 
+    /// Large enough for a frame of the filmstrip, and for the one in the glass.
+    static func small(from picture: CVPixelBuffer) -> UIImage? {
+        let image = CIImage(cvPixelBuffer: picture)
+        guard !image.extent.isEmpty else { return nil }
+        let part = 300 / image.extent.width, small = image.transformed(by: CGAffineTransform(scaleX: part, y: part))
+        return context.createCGImage(small, from: small.extent.integral).map { UIImage(cgImage: $0) }
+    }
+
     /// Only a picture's colours, very small and blurred.
     static func light(from picture: CVPixelBuffer) -> UIImage? {
         let image = CIImage(cvPixelBuffer: picture)

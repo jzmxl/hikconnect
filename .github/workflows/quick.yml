@@ -5,7 +5,7 @@ jobs:
   swipe:
     runs-on: macos-26
     timeout-minutes: 45
-    strategy: { fail-fast: false, matrix: { code: [testTailscale, testLookingCloselyAtThePlaybackBar] } }
+    strategy: { fail-fast: false, matrix: { code: [testSliderStyles] } }
     defaults: { run: { working-directory: ios } }
     steps:
       - uses: actions/checkout@v6

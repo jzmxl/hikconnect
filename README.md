@@ -95,6 +95,12 @@ itself. Tap the day to jump further. The buttons beside play go to the motion be
 and after. **Go live** returns to now, and from live, the **30** button replays the last half
 minute. Swiping to another camera shows the same moment there.
 
+**Settings → Playback bar → Slider style** changes how it looks: the metal drum, with or without glass on top, the TV
+remote's dial, a lens, Liquid Glass, a pulse, a filmstrip, a ribbon, pills, badges, the sky, a sound wave, or as it was at
+first. The buttons under it change to go with it. Taller bars on the pulse and the wave are where something moved, but
+the recorder doesn't say how much. The filmstrip's pictures come from what you play and, with a Hikvision NVR, from
+the recorder itself, one by one once it rests.
+
 **Motion** lists everything that moved in a day. For Reolink cameras you can show only some kinds: any motion,
 people, vehicles and animals, and for cameras that can tell, line crossing, zone intrusion, zone loitering,
 forgotten objects and object removal. Choose as many as you like. Line crossings and zones are found first

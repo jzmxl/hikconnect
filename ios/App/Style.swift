@@ -137,6 +137,8 @@ struct Rise: Shape {
 
 /// The controls at the bottom of the screen, with the time held at the top.
 struct TimePanel<Clock: View, Content: View>: View {
+    /// The picture whose light falls on it, if any does
+    var light: (() -> CVPixelBuffer?)?
     @ViewBuilder let clock: Clock
     @ViewBuilder let content: Content
     @State private var width = 120.0
@@ -152,6 +154,11 @@ struct TimePanel<Clock: View, Content: View>: View {
         }
         .frame(maxWidth: .infinity)
         .background { Color.clear.glass(shape).ignoresSafeArea(edges: .bottom) }
+        .background {
+            if let light {
+                Glow(picture: light).blur(radius: 18).opacity(0.7).clipShape(shape).ignoresSafeArea(edges: .bottom)
+            }
+        }
     }
 }
 
