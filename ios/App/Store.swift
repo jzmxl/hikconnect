@@ -113,6 +113,9 @@ func age(_ seconds: TimeInterval) -> String {
             }
         }
 
+        /// What its first camera's number is.
+        var firstChannel: Int { if case .reolink = self { 0 } else { 1 } }
+
         func isSameRecorder(as other: Login) -> Bool {
             switch (self, other) {
             case (.hikvision(let a), .hikvision(let b)): a.address == b.address
@@ -221,7 +224,7 @@ func age(_ seconds: TimeInterval) -> String {
     }
 
     private func learnNames(_ found: [Camera]) {
-        let new = named(models.map(\.camera), by: found)
+        let new = named(models.map(\.camera), by: found, from: login.firstChannel)
         guard new != models.map(\.camera) else { return }
         for model in models where !new.contains(where: { $0.channel == model.camera.channel }) { model.stream.stop() }
         models = models.compactMap { model in
@@ -292,6 +295,9 @@ func age(_ seconds: TimeInterval) -> String {
     func start() {
         guard !loginRejected else { return }
         for model in models where !model.sleeps { model.stream.start() }
+        if let web, areUnnamed(models.map(\.camera), from: login.firstChannel) { // it was too busy to say
+            Task { learnNames(await web.cameras()) }
+        }
     }
 
     /// Stops the live pictures for a while.
@@ -314,6 +320,7 @@ func age(_ seconds: TimeInterval) -> String {
     }
 
     private func failed(_ failure: StreamFailure) {
+        if failure == .noServers, let hub = source as? ReolinkHub { log.notice("no servers: \(hub.trace, privacy: .public)") }
         guard failure == .badLogin, !loginRejected else { return }
         loginRejected = true
         for model in models { model.isFloating = false }
@@ -426,7 +433,7 @@ func age(_ seconds: TimeInterval) -> String {
         // Keep the names and order from before if it's the same recorder.
         let before = old.map { $0.login.isSameRecorder(as: login) ? $0.models.map(\.camera) : [] } ?? []
         if let old { end(old) }
-        let site = watched(make(id, merge(found, into: before)))
+        let site = watched(make(id, merge(found, into: before, from: login.firstChannel)))
         if let i = sites.firstIndex(where: { $0.id == id }) { sites[i] = site } else { sites.append(site) }
         Keychain.set(login.secret, for: id)
         save()

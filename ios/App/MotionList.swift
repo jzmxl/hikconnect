@@ -9,7 +9,7 @@ struct MotionList: View {
     @State var day: Date
     /// What to send to whoever can help, if it takes long
     let details: () -> String?
-    let onPick: (Date) -> Void
+    let onPick: (Motion) -> Void
     @State private var isSlow = false
     @State private var isLooking = true
     @State private var clip: Clip?
@@ -85,7 +85,7 @@ struct MotionList: View {
             LazyVStack(spacing: 0) {
                 ForEach(shown, id: \.self) { motion in
                     HStack(spacing: 2) {
-                        Button { onPick(motion.span.start - 3) } label: { row(motion) }
+                        Button { onPick(motion) } label: { row(motion) }
                             .buttonStyle(Press(depth: 0.96))
                             .accessibilityIdentifier("motion")
                         Button { clip = playback.clip(of: motion, camera: camera) } label: {
@@ -173,11 +173,11 @@ struct MotionList: View {
     private func chip(_ text: String, kind: Motion.Kind? = nil, isOn: Bool, action: @escaping () -> Void) -> some View {
         Button { withAnimation(.springy) { action() } } label: {
             HStack(spacing: 6) {
-                if let kind { Image(systemName: kind.symbol).imageScale(.small).foregroundStyle(isOn ? .black : kind.hue).accessibilityHidden(true) }
+                if let kind { Image(systemName: kind.symbol).imageScale(.small).foregroundStyle(isOn ? .black : theme.hue(of: kind)).accessibilityHidden(true) }
                 Text(text).foregroundStyle(isOn ? .black : .white)
             }
             .font(.subheadline.weight(.semibold))
-            .pill(isOn ? kind?.hue ?? theme.accent : theme.surface)
+            .pill(isOn ? kind.map(theme.hue(of:)) ?? theme.accent : theme.surface)
         }
         .buttonStyle(Press(depth: 0.92))
         .accessibilityAddTraits(isOn ? .isSelected : [])
@@ -238,6 +238,7 @@ private struct DayChart: View {
     let day: Date
     let onHour: (Int) -> Void
     @State private var touched: Int?
+    @Environment(\.theme) private var theme
 
     var body: some View {
         VStack(spacing: 7) {
@@ -247,7 +248,7 @@ private struct DayChart: View {
                         VStack(spacing: 2.5) {
                             Spacer(minLength: 0)
                             ForEach(Array(hours[hour].enumerated().reversed()), id: \.offset) { _, kind in
-                                Circle().fill(kind.hue).transition(.scale)
+                                Circle().fill(theme.hue(of: kind)).transition(.scale)
                             }
                             .frame(width: 9.5, height: 9.5)
                             if hours[hour].isEmpty { Circle().fill(.white.opacity(0.14)).frame(width: 9.5, height: 9.5) }

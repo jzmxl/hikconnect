@@ -1,33 +1,18 @@
-name: Swipe check
+name: Quick check
 on: { push: { branches: [claude/swipe-check] } }
 permissions: { contents: read }
 jobs:
   swipe:
     runs-on: macos-26
     timeout-minutes: 45
-    strategy: { fail-fast: false, matrix: { code: [before, after] } }
+    strategy: { fail-fast: false, matrix: { code: [testLookingCloselyAtThePlaybackBar, testFrigate, testReolink, testReolinkPlayback] } }
     defaults: { run: { working-directory: ios } }
     steps:
       - uses: actions/checkout@v6
         with: { fetch-depth: 0 }
       - uses: actions/setup-go@v6
         with: { go-version: stable, cache: false }
-      - name: Choose the code
-        run: |
-          if [ ${{ matrix.code }} = before ]; then
-            git show 0cee775:ios/App/GridView.swift > App/GridView.swift
-            git show 0cee775:ios/App/VideoView.swift > App/VideoView.swift
-          fi
-          python3 - <<'P'
-          import re
-          p='App/GridView.swift'; s=open(p).read()
-          s,n=re.subn(r'set: \{ (open = \$0|if open != nil \{ open = \$0 \}) \}, isTour', lambda m: 'set: { log.notice("SWIPE pages say \\($0) while open is \\(open ?? -1)"); '+m[1]+' }, isTour', s); assert n==1
-          s,n=re.subn(r'isTour: \$isTour\) \{ open = nil \}','isTour: $isTour) { log.notice("SWIPE close"); open = nil }',s); assert n==1
-          s=s.replace('.onChange(of: open) { if','.onChange(of: open) { log.notice("SWIPE open is now \\(open ?? -1)"); if'); open(p,'w').write(s)
-          P
-          grep -n SWIPE App/GridView.swift
-          brew install --quiet xcodegen
-          xcodegen
+      - run: brew install --quiet xcodegen && xcodegen
       - name: Swipe
         run: |
           (cd fakenvr && go build -buildvcs=false -o /tmp/fakenvr .)
@@ -40,14 +25,9 @@ jobs:
           use build-for-testing
           for _ in $(seq 72); do [ "$(sysctl -n vm.loadavg | awk '{print int($2)}')" -lt "$(sysctl -n hw.ncpu)" ] && break; sleep 5; done
           mkdir -p shots
-          xcrun simctl io "$device" recordVideo --codec h264 --force shots/swipe.mov & film=$!
-          use -resultBundlePath result.xcresult -only-testing:CamerasUITests/CamerasUITests/testSwipingACameraAway test-without-building || true
-          kill -INT $film; wait $film || true
-          if [ ${{ matrix.code }} = after ]; then
-            use -resultBundlePath colours.xcresult -only-testing:CamerasUITests/CamerasUITests/testColours -only-testing:CamerasUITests/CamerasUITests/testReolink test-without-building || true
-            xcrun xcresulttool export attachments --path colours.xcresult --output-path shots || true
-          fi
-          xcrun simctl spawn "$device" log show --last 20m --style compact --info --predicate 'subsystem == "app.cameras.viewer" AND eventMessage CONTAINS "SWIPE"' | tee shots/log.txt
+          use -resultBundlePath result.xcresult -only-testing:CamerasUITests/CamerasUITests/${{ matrix.code }} test-without-building | tee log.txt || true
+          xcrun xcresulttool export attachments --path result.xcresult --output-path shots
+          ! grep -qE "' failed|error:" log.txt
       - uses: actions/upload-artifact@v6
         if: always()
-        with: { name: "swipe-${{ matrix.code }}", path: ios/shots }
+        with: { name: "shots-${{ matrix.code }}", path: ios/shots }

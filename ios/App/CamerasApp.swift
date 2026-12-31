@@ -7,10 +7,11 @@ import SwiftUI
     @AppStorage("theme") private var themeID = ""
     @AppStorage(Accent.key) private var accent = ""
     @AppStorage(Hint.key) private var hint = Hint.off
+    @AppStorage(Theme.personKey) private var person = ""
     @AppStorage(Look.key) private var look = Look.bold
     @Environment(\.scenePhase) private var phase
 
-    private var theme: Theme { .named(themeID).wearing(accent, hint) }
+    private var theme: Theme { .named(themeID).wearing(accent, hint, person: person) }
 
     private static func begin() -> Store {
         #if DEBUG
@@ -18,6 +19,7 @@ import SwiftUI
         if ProcessInfo.processInfo.environment["START_AFRESH"] != nil, let id = Bundle.main.bundleIdentifier {
             UserDefaults.standard.removePersistentDomain(forName: id)
         }
+        Freeze.watch()
         #endif
         return Store()
     }

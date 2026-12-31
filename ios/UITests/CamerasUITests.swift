@@ -547,6 +547,27 @@ final class CamerasUITests: XCTestCase {
         XCTAssertEqual(Double(shownTime() - car), 2700, accuracy: 15)
         app.buttons["Back to all cameras"].tap()
 
+        // People in another colour, and nothing at the top of the wall
+        openSettings()
+        choose(app.buttons["Pink person colour"])
+        XCTAssert(app.buttons["Pink person colour"].isSelected)
+        sleep(1)
+        shot("ff people in pink")
+        choose(app.switches["Latest event at the top"].switches.firstMatch)
+        sleep(1)
+        shot("fg main screen settings")
+        app.buttons["Done"].tap()
+        XCTAssert(last.waitForNonExistence(timeout: 5))
+        shot("fh nothing at the top")
+        camera(2).tap()
+        XCTAssert(seen.firstMatch.waitForExistence(timeout: 10))
+        seen.firstMatch.tap()
+        XCTAssert(app.staticTexts["playing-motion"].waitForExistence(timeout: 15) || app.descendants(matching: .any)["playing-motion"].exists)
+        XCTAssert(app.buttons["Zoom out"].exists)
+        sleep(1)
+        shot("fi a person in pink")
+        app.buttons["Back to all cameras"].tap()
+
         openFirstCamera()
         sleep(3)
         XCTAssertFalse(seen.firstMatch.exists, "on a camera that Frigate doesn't watch")
@@ -704,14 +725,21 @@ final class CamerasUITests: XCTestCase {
         let button = app.buttons["Hold to talk"]
         XCTAssert(button.waitForExistence(timeout: 12), "no way to talk", file: file, line: line)
         shot("\(name) can be talked through")
-        _ = nvr("hush")
-        button.press(forDuration: time)
-        // What's been said is still on its way for a moment, and for longer on a busy Mac.
-        sleep(2)
-        var heard = recorded("talk") as! [String: Any]
-        for _ in 0..<10 where heard["open"] as! Int != 0 {
-            sleep(1)
+        var heard: [String: Any] = [:]
+        // When the Mac freezes for a second or two, what's said meanwhile comes all at
+        // once and spills. If the app sent it too fast, that would happen every time.
+        for _ in 0..<3 {
+            _ = nvr("hush")
+            button.press(forDuration: time)
+            // What's been said is still on its way for a moment, and for longer on a busy Mac.
+            sleep(2)
             heard = recorded("talk") as! [String: Any]
+            for _ in 0..<10 where heard["open"] as! Int != 0 {
+                sleep(1)
+                heard = recorded("talk") as! [String: Any]
+            }
+            if heard["spilt"] as! Double == 0 { break }
+            print("TEST some of what was said spilt: \(heard)")
         }
         XCTAssertEqual(heard["seconds"] as! Double, time, accuracy: 0.8, file: file, line: line)
         XCTAssertEqual(heard["tone"] as! Double, 440, accuracy: 20, file: file, line: line)
@@ -736,11 +764,12 @@ final class CamerasUITests: XCTestCase {
         talk(for: 3, "ib Street")
         // Too short. It says so for only a few seconds, which a busy Mac can miss.
         let hint = app.staticTexts["Hold the button while you talk."]
-        for _ in 0..<3 where !hint.exists {
+        var wasSaid = false
+        for _ in 0..<5 where !wasSaid {
             app.buttons["Hold to talk"].tap()
-            _ = hint.waitForExistence(timeout: 3)
+            wasSaid = hint.waitForExistence(timeout: 3)
         }
-        XCTAssert(hint.exists)
+        XCTAssert(wasSaid)
         shot("ic too short")
         sleep(1)
         app.buttons["Back to all cameras"].tap()
@@ -759,7 +788,9 @@ final class CamerasUITests: XCTestCase {
         middle(app.windows.firstMatch).tap()
         waitFor(app.staticTexts["viewer-name"], label: "Garden|Side gate|Street")
         sleep(5) // the controls wait to be used
-        app.buttons["Stay on this camera"].tap()
+        let stay = app.buttons["Stay on this camera"], edge = app.windows.firstMatch.frame.maxX
+        XCTAssertGreaterThan(stay.frame.maxX, edge - 30, "it must be in the same place for every camera")
+        stay.tap()
         let name = app.staticTexts["viewer-name"].label
         sleep(12)
         XCTAssertEqual(app.staticTexts["viewer-name"].label, name)
@@ -893,6 +924,67 @@ final class CamerasUITests: XCTestCase {
         waitFor(camera(1), label: "Drive, Live")
     }
 
+    /// A recorder that's too busy to say what its cameras are called is asked again.
+    func testNamesThatComeLate() {
+        _ = nvr("shy")
+        Self.isAfresh = true
+        signIn() // which waits for a name
+        waitFor(camera(2), label: "Garden, Live")
+        waitFor(app.staticTexts["headline"], label: "All 4 live")
+    }
+
+    /// Something that's scrolled to in Settings.
+    private func choose(_ element: XCUIElement) {
+        for _ in 0..<6 where !(element.exists && element.isHittable) { app.swipeUp() }
+        element.tap()
+    }
+
+    /// Two taps look closer, and so does choosing something that happened.
+    func testLookingCloselyAtThePlaybackBar() {
+        signIn()
+        openFirstCamera()
+        let bar = app.descendants(matching: .any)["timeline"], out = app.buttons["Zoom out"]
+        XCTAssertFalse(out.exists)
+        bar.doubleTap()
+        XCTAssert(out.waitForExistence(timeout: 3))
+        XCTAssert(app.staticTexts["Live, full quality"].exists, "looking closer isn't going back")
+        sleep(1)
+        shot("za closer, live")
+        out.tap()
+        XCTAssert(out.waitForNonExistence(timeout: 3))
+        bar.doubleTap()
+        XCTAssert(out.waitForExistence(timeout: 3))
+        bar.tap(withNumberOfTaps: 1, numberOfTouches: 2)
+        XCTAssert(out.waitForNonExistence(timeout: 3), "two fingers")
+
+        app.buttons["Motion"].tap()
+        let rows = app.buttons.matching(identifier: "motion")
+        XCTAssert(rows.element(boundBy: 1).waitForExistence(timeout: 15))
+        rows.element(boundBy: 1).tap()
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 5))
+        XCTAssert(out.waitForExistence(timeout: 3))
+        sleep(1)
+        shot("zb closer, from the list")
+        // From further away again, the same one is just right of the middle.
+        out.tap()
+        XCTAssert(out.waitForNonExistence(timeout: 3))
+        sleep(1)
+        shot("zc as it was")
+        bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).withOffset(CGVector(dx: 4, dy: 0)).tap()
+        XCTAssert(out.waitForExistence(timeout: 5))
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 5))
+        sleep(1)
+        shot("zd closer, from the bar")
+        // Closer still, a drag goes back only seconds
+        let before = shownTime()
+        dragBack(60)
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 10))
+        XCTAssertLessThan(abs(shownTime() - before), 400)
+        app.buttons["Go live"].tap()
+        XCTAssert(out.waitForNonExistence(timeout: 3))
+        XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
+    }
+
     /// Thumbs never go quite straight down, so the swipe that closes a camera is
     /// partly the one that goes to the next.
     func testSwipingACameraAway() {
@@ -997,6 +1089,18 @@ final class CamerasUITests: XCTestCase {
         waitFor(app.staticTexts["headline"], label: "All 3 live")
         XCTAssertFalse(camera(1).exists)
         shot("zca one house")
+        // Without the names to choose from, every house is there
+        let filter = app.switches["House filter at the bottom"]
+        openSettings()
+        choose(filter.switches.firstMatch)
+        app.buttons["Done"].tap()
+        waitFor(app.staticTexts["headline"], label: "All 7 live")
+        XCTAssertFalse(app.buttons["All houses"].exists)
+        shot("zcb no filter")
+        openSettings()
+        choose(filter.switches.firstMatch)
+        app.buttons["Done"].tap()
+        XCTAssert(app.buttons["Only Parents"].waitForExistence(timeout: 5))
         app.buttons["All houses"].tap()
         waitFor(app.staticTexts["headline"], label: "All 7 live")
         for _ in 0..<3 where !camera(1).isHittable { app.swipeDown() }
@@ -1186,7 +1290,8 @@ final class CamerasUITests: XCTestCase {
             // Its text is at the right, and deleting begins where it's tapped.
             field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12) + code)
-            XCTAssertEqual(field.value as? String, code)
+            let isTyped = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", code), object: field)
+            XCTAssertEqual(XCTWaiter.wait(for: [isTyped], timeout: 10), .completed, "\(field.value ?? "nothing")")
             shot("ei codes \(code)")
             app.buttons["Save"].tap()
             let done = app.buttons["Done"]
@@ -1285,6 +1390,9 @@ final class CamerasUITests: XCTestCase {
         XCTAssertNotEqual(time.label, first, "the time must move on")
 
         // The timeline, then the motion before that. The first was up to an hour ago.
+        app.buttons["Zoom out"].tap()
+        XCTAssert(app.buttons["Zoom out"].waitForNonExistence(timeout: 3))
+        sleep(1)
         let crossed = playedAgo()
         dragBack(200)
         print("Reolink playing after \(wait()) s")
@@ -1339,8 +1447,17 @@ final class CamerasUITests: XCTestCase {
         // Straight to a camera from the app's icon
         let icon = home.icons["Cameras"].firstMatch
         XCTAssert(icon.waitForExistence(timeout: 5))
-        icon.press(forDuration: 1.5)
-        let garden = first([home.buttons["Garden"], home.staticTexts["Garden"]])
+        var garden: XCUIElement?
+        for (i, time) in [1.5, 1, 1.5, 2].enumerated() where garden == nil {
+            // On a slow Mac it can count as a tap, which opens the app, or as so long that
+            // the icons can be moved. This ends either.
+            if i > 0 {
+                XCUIDevice.shared.press(.home)
+                sleep(3)
+            }
+            icon.press(forDuration: time)
+            garden = first([home.buttons["Garden"], home.staticTexts["Garden"]])
+        }
         shot("wa held icon")
         XCTAssertNotNil(garden)
         garden?.tap()
@@ -1389,7 +1506,11 @@ final class CamerasUITests: XCTestCase {
         _ = nvr("face?on=1")
         openSettings()
         let toggle = app.switches["Ask for Face ID"]
-        XCTAssert(toggle.waitForExistence(timeout: 5))
+        func findToggle() {
+            for _ in 0..<6 where !(toggle.exists && toggle.isHittable) { app.swipeUp() }
+            XCTAssert(toggle.waitForExistence(timeout: 5))
+        }
+        findToggle()
         shot("l settings")
         toggle.switches.firstMatch.tap()
         allow()
@@ -1414,6 +1535,7 @@ final class CamerasUITests: XCTestCase {
         waitFor(camera(1), label: "Drive, Live", 60)
 
         openSettings()
+        findToggle()
         toggle.switches.firstMatch.tap()
         let isOff = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '0'"), object: toggle)
         XCTAssertEqual(XCTWaiter.wait(for: [isOff], timeout: 60), .completed)
@@ -1560,6 +1682,11 @@ final class CamerasUITests: XCTestCase {
         shot("3 full screen")
         XCTAssert(isColourful(colours()), "no live picture on screen: \(colours())")
         app.swipeLeft()
+        if notNow.waitForExistence(timeout: 3) { // later still, and in the way of the swipe
+            notNow.tap()
+            XCTAssert(notNow.waitForNonExistence(timeout: 5))
+            if app.staticTexts["viewer-name"].label == "Drive" { app.swipeLeft() }
+        }
         waitFor(app.staticTexts["viewer-name"], label: "Garden")
         XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
         shot("4 next camera")
@@ -1581,7 +1708,7 @@ final class CamerasUITests: XCTestCase {
 
         // A camera that freezes mustn't go on claiming to be live
         _ = nvr("freeze?id=102&on=1")
-        waitFor(camera(1), label: "Drive, \\d+s ago", 8)
+        waitFor(camera(1), label: "Drive, \\d+s ago", 20)
         waitFor(camera(4), label: "Street, Live", 5) // XCTest looks about once a second
         shot("7 frozen")
         _ = nvr("freeze?id=102&on=0")

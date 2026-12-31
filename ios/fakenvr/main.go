@@ -227,6 +227,8 @@ var (
 	// playbacks at once. Guarded by mu.
 	slow      bool
 	playbacks int
+	// Won't say what its cameras are called, the next time it's asked. Guarded by mu.
+	shy bool
 )
 
 func isSlow() bool {
@@ -620,6 +622,14 @@ func main() {
 			http.NotFound(w, r)
 			return
 		}
+		mu.Lock()
+		isShy := shy
+		shy = false
+		mu.Unlock()
+		if isShy {
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+			return
+		}
 		fmt.Fprint(w, `<?xml version="1.0" encoding="UTF-8"?><InputProxyChannelList version="1.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">`)
 		for i, name := range []string{"Drive", "Garden", "Side gate", "Street"} {
 			fmt.Fprintf(w, `<InputProxyChannel><id>%d</id><name>%s</name><sourceInputPortDescriptor><id>9</id><name>no</name><ipAddress>10.0.0.%d</ipAddress></sourceInputPortDescriptor></InputProxyChannel>`, i+1, name, i+2)
@@ -645,6 +655,11 @@ func main() {
 		shoot = r.FormValue("on") == "1"
 		mu.Unlock()
 	})
+	http.HandleFunc("/test/shy", func(_ http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		shy = true
+		mu.Unlock()
+	})
 	http.HandleFunc("/test/slow", func(_ http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		slow = r.FormValue("on") == "1"
@@ -659,12 +674,12 @@ func main() {
 		defer frigateMu.Unlock()
 		talkMu.Lock()
 		defer talkMu.Unlock()
-		fmt.Fprintf(w, `{"talk":{"seconds":%.2f,"tone":%.0f,"open":%d},"copies":%d,"wrong":%d,"accepted":%d,"keyframes":%d,"played":"%s","face":%t,"shoot":%t,"clock":"%s","frigate":{"wrong":%d,"logins":%d},"reolink":{"wrong":%d,"logins":%d,"live":%d}}`,
-			spoken.seconds(), spoken.tone(), talking, copies, wrong, accepted, keyframe, played, face, shoot, clock().Format(compact), frigateWrong, frigateLogins, reolinkWrong, reolinkLogins, reolinkLive)
+		fmt.Fprintf(w, `{"talk":{"seconds":%.2f,"tone":%.0f,"open":%d,"spilt":%.2f},"copies":%d,"wrong":%d,"accepted":%d,"keyframes":%d,"played":"%s","face":%t,"shoot":%t,"clock":"%s","frigate":{"wrong":%d,"logins":%d},"reolink":{"wrong":%d,"logins":%d,"live":%d}}`,
+			spoken.seconds(), spoken.tone(), talking, spilt, copies, wrong, accepted, keyframe, played, face, shoot, clock().Format(compact), frigateWrong, frigateLogins, reolinkWrong, reolinkLogins, reolinkLive)
 	})
 	http.HandleFunc("/test/hush", func(http.ResponseWriter, *http.Request) {
 		talkMu.Lock()
-		spoken = heardVoice{}
+		spoken, spilt = heardVoice{}, 0
 		talkMu.Unlock()
 	})
 	http.HandleFunc("/test/unlock", func(_ http.ResponseWriter, r *http.Request) {

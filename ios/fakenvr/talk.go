@@ -23,6 +23,7 @@ import (
 var (
 	talkMu  sync.Mutex
 	spoken  heardVoice
+	spilt   float64 // seconds of it
 	talking int
 )
 
@@ -59,6 +60,13 @@ func (p *pacer) takes(seconds float64) bool {
 	}
 	p.length += seconds
 	return true
+}
+
+// spill counts sound thrown away because it came too fast to play.
+func spill(seconds float64) {
+	talkMu.Lock()
+	spilt += seconds
+	talkMu.Unlock()
 }
 
 func fromALaw(b byte) int {
@@ -145,6 +153,7 @@ func talk(w http.ResponseWriter, r *http.Request) {
 			}
 			if !pace.takes(0.04) {
 				log.Print("talk: too much at once")
+				spill(0.04)
 				continue
 			}
 			talkMu.Lock()
@@ -226,6 +235,7 @@ func (s *reolinkSession) talk(command uint32, channel, kind byte, number uint16,
 		}
 		if !s.line.pace.takes(0.064) {
 			log.Print("reolink: too much said at once")
+			spill(0.064)
 			return
 		}
 		value, index := int(int16(binary.LittleEndian.Uint16(b[12:]))), int(b[14])
