@@ -791,7 +791,6 @@ private struct ControlBar: View {
                             footage: playback.footage, motion: playback.motion, line: playback.isActive ? theme.accent : .live,
                             zoom: $zoom, onDrag: drag, onRelease: go, onPick: open)
         }
-        .fadingEdges()
     }
 
     /// Sideways they're smaller, over the picture.
