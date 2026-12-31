@@ -1331,12 +1331,14 @@ final class CamerasUITests: XCTestCase {
         app.buttons["Back to all cameras"].tap()
 
         openSettings()
-        app.switches["Match the app icon"].switches.firstMatch.tap()
+        choose(app.switches["Match the app icon"].switches.firstMatch)
         sleep(2)
         shot("y icon changed")
         let ok = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["OK"]
         if ok.waitForExistence(timeout: 3) { ok.tap() }
-        app.buttons["Black"].tap()
+        let black = app.buttons["Black"].firstMatch
+        for _ in 0..<5 where !(black.exists && black.isHittable) { scroll(up: true) }
+        black.tap()
         if ok.waitForExistence(timeout: 3) { ok.tap() }
         app.buttons["Done"].tap()
         waitFor(camera(1), label: "Drive, Live")
