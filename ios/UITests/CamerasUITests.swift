@@ -743,11 +743,12 @@ final class CamerasUITests: XCTestCase {
         talk(for: 3, "ib Street")
         // Too short. It says so for only a few seconds, which a busy Mac can miss.
         let hint = app.staticTexts["Hold the button while you talk."]
-        for _ in 0..<3 where !hint.exists {
+        var wasSaid = false
+        for _ in 0..<5 where !wasSaid {
             app.buttons["Hold to talk"].tap()
-            _ = hint.waitForExistence(timeout: 3)
+            wasSaid = hint.waitForExistence(timeout: 3)
         }
-        XCTAssert(hint.exists)
+        XCTAssert(wasSaid)
         shot("ic too short")
         sleep(1)
         app.buttons["Back to all cameras"].tap()
