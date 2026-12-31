@@ -5,11 +5,6 @@ struct GridView: View {
     let store: Store
     let lock: Lock
     @State private var open: Int?
-    /// The camera that was open is still on its way back to its place.
-    @State private var isClosing = false
-    @State private var closings = 0
-    /// Tapped meanwhile, so it's next.
-    @State private var next: Int?
     /// Going from camera to camera by itself.
     @State private var isTour = false
     @State private var mover = Mover()
@@ -62,13 +57,14 @@ struct GridView: View {
         .background { if look == .glow { light } }
         .background { Backdrop() }
         .overlay(alignment: .bottom) { RecorderMessage(recorder: store.recorder).padding(.bottom, store.sites.count > 1 ? 84 : 16) }
-        .fullScreenCover(isPresented: Binding { open != nil } set: { if !$0 { open = nil } }, onDismiss: closed) {
-            ViewerView(store: store, selection: Binding { open ?? 0 } set: { open = $0 }, isTour: $isTour) { open = nil }
+        .fullScreenCover(isPresented: Binding { open != nil } set: { if !$0 { open = nil } }) {
+            // Going from camera to camera can end just after closing, and mustn't open it again.
+            ViewerView(store: store, selection: Binding { open ?? grown } set: { if open != nil { open = $0 } }, isTour: $isTour) { open = nil }
                 .environment(\.theme, theme)
                 .environment(\.look, look)
                 .grown(from: grown, in: space)
         }
-        .onChange(of: open) { if let open { grown = open } else { beginClosing() } }
+        .onChange(of: open) { if let open { grown = open } }
         .onChange(of: store.sites.map(\.id)) { _, new in if let house, !new.contains(house) { self.house = nil } }
         .onChange(of: Wanted.shared.visit, initial: true) { openWanted() }
         .onAppear {
@@ -99,34 +95,6 @@ struct GridView: View {
                 }
             }
         }
-    }
-
-    // MARK: Opening one
-
-    /// Opens a camera. One that's tapped while another is still closing waits for
-    /// it: iOS would drop both movements, and the screen would flash.
-    private func show(_ id: Int) {
-        guard !isClosing else { return next = id }
-        grown = id
-        open = id
-    }
-
-    private func beginClosing() {
-        isClosing = true
-        closings += 1
-        let this = closings
-        Task { // in case iOS never says that it has closed
-            try? await Task.sleep(for: .seconds(1))
-            if closings == this { closed() }
-        }
-    }
-
-    private func closed() {
-        guard isClosing else { return }
-        isClosing = false
-        guard let id = next else { return }
-        next = nil
-        if store.models.contains(where: { $0.id == id }) { show(id) }
     }
 
     // MARK: Houses
@@ -199,11 +167,11 @@ struct GridView: View {
         guard store.models.contains(where: { $0.id == id }) else { return Wanted.shared.forget() }
         isTour = false
         guard open != id else { return } // and it goes where it's wanted by itself
-        guard showsSettings else { return show(id) }
+        guard showsSettings else { return open = id }
         showsSettings = false
         Task { // one screen can't open while another closes
             try? await Task.sleep(for: .seconds(0.7))
-            show(id)
+            open = id
         }
     }
 
@@ -228,7 +196,8 @@ struct GridView: View {
                     // Letting go of a camera isn't tapping it.
                     guard mover.lifted == nil else { return }
                     isTour = false
-                    show(model.id)
+                    grown = model.id
+                    open = model.id
                 } label: { tile(model, isAlone: isAlone(model, in: models)) }
                     .buttonStyle(Press(depth: look == .simple ? 0.98 : 0.95))
                     .grows(model.id, in: space, corner: look.corner)
@@ -298,7 +267,7 @@ struct GridView: View {
             Section {
                 Button {
                     isTour = true
-                    if let first = store.models.first(where: \.isLive) ?? store.models.first { show(first.id) }
+                    open = store.models.first(where: \.isLive)?.id ?? store.models.first?.id
                 } label: { Label("Show one after another", systemImage: "play.rectangle.on.rectangle") }
             }
             Section { Text("To move a camera, hold it and drag") }
