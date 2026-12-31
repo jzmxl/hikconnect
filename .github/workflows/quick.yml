@@ -5,7 +5,7 @@ jobs:
   swipe:
     runs-on: macos-26
     timeout-minutes: 45
-    strategy: { fail-fast: false, matrix: { code: [testTappingAndSlidingOnThePlaybackBar] } }
+    strategy: { fail-fast: false, matrix: { code: [testTailscale] } }
     defaults: { run: { working-directory: ios } }
     steps:
       - uses: actions/checkout@v6
@@ -13,11 +13,17 @@ jobs:
       - uses: actions/setup-go@v6
         with: { go-version: stable, cache: false }
       - run: brew install --quiet xcodegen && xcodegen
+      - uses: actions/cache@v5
+        id: tailnet
+        with: { path: ios/tailnet/iphonesimulator, key: "tailnet-iphonesimulator-${{ hashFiles('ios/tailnet/*') }}" }
+      - if: steps.tailnet.outputs.cache-hit != 'true'
+        run: tailnet/build.sh iphonesimulator
       - name: Swipe
         run: |
           (cd fakenvr && go build -buildvcs=false -o /tmp/fakenvr .)
           ahead=$(( (16 - 10#$(date -u +%H) + 36) % 24 - 12 ))
           sudo /tmp/fakenvr -rtsp 127.0.0.1:554 -http 127.0.0.1:80 -ahead $ahead &
+          (cd tailnet && PRETEND_ACCOUNT=127.0.0.1:8099 ./build.sh test -run TestPretendAccount -timeout 0 > ../pretend.txt 2>&1) &
           device=$(xcrun simctl list devices available | grep -oE 'iPhone 1[0-9] Pro \([0-9A-F-]{36}\)' | tail -1 | grep -oE '[0-9A-F-]{36}')
           echo "DEVICE=$device" >> "$GITHUB_ENV"
           xcrun simctl boot "$device"; xcrun simctl bootstatus "$device"
@@ -27,6 +33,8 @@ jobs:
           mkdir -p shots
           use -resultBundlePath result.xcresult -only-testing:CamerasUITests/CamerasUITests/${{ matrix.code }} test-without-building | tee log.txt || true
           xcrun xcresulttool export attachments --path result.xcresult --output-path shots
+          cat pretend.txt | tail; xcrun simctl spawn "$DEVICE" log show --last 20m --style compact --info --predicate 'subsystem == "app.cameras.viewer"' > shots/log.txt || true; tail -60 shots/log.txt
+          xcrun simctl spawn "$DEVICE" log show --last 20m --style compact --predicate 'process == "Cameras" AND messageType == fault' | tail -20 || true
           ! grep -qE "' failed|error:" log.txt
       - uses: actions/upload-artifact@v6
         if: always()

@@ -243,11 +243,8 @@ final class HikvisionTalk: TalkLine, @unchecked Sendable {
 
     private func connect(_ upload: inout TalkUpload) async throws -> NWConnection {
         for _ in 0..<2 {
-            let tcp = NWProtocolTCP.Options()
-            tcp.noDelay = true
-            tcp.connectionTimeout = 5
-            let connection = NWConnection(host: NWEndpoint.Host(login.address.host), port: NWEndpoint.Port(rawValue: UInt16(login.address.httpPort))!,
-                                          using: NWParameters(tls: nil, tcp: tcp))
+            let way = await Ways.find(login.address.host, login.address.httpPort)
+            let connection = NWConnection(to: login.address.host, login.address.httpPort, by: way, timeout: 5)
             connection.start(queue: queue)
             do {
                 try await send(upload.start(), over: connection)

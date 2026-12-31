@@ -49,6 +49,7 @@ import SwiftUI
         .onChange(of: phase, initial: true) {
             switch phase {
             case .active:
+                Tailnet.shared.wake()
                 if !lock.isLocked { store.start() }
                 Task { await lock.opened() }
             case .background:

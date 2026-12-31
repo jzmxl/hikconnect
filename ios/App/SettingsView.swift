@@ -85,6 +85,14 @@ struct SettingsView: View {
                 }
                 .listRowBackground(theme.surface)
                 Section {
+                    NavigationLink { TailscaleSetup(store: store).environment(\.theme, theme) } label: {
+                        LabeledContent("Tailscale", value: Tailnet.shared.isOn ? "On" : "Off")
+                    }
+                } footer: {
+                    Text("Reaches your cameras from anywhere, without a VPN to turn on.")
+                }
+                .listRowBackground(theme.surface)
+                Section {
                     NavigationLink("Add a recorder") { setup(nil, title: "Add a recorder") }
                 } footer: {
                     Text("Another Hikvision NVR, a Reolink one anywhere, or the cameras on an EZVIZ account.")
@@ -169,14 +177,20 @@ private struct PlaybackBarSection: View {
     @AppStorage(FootageTimeline.twiceKey) private var twice = true
     @AppStorage(FootageTimeline.thriceKey) private var thrice = true
     @AppStorage(FootageTimeline.slidesKey) private var slides = true
+    @AppStorage(FootageTimeline.ticksKey) private var ticks = true
 
     var body: some View {
+        Section {
+            Toggle("Feel the time go by", isOn: $ticks)
+        } header: {
+            Text("Playback bar")
+        } footer: {
+            Text("A small tick every 10 seconds when you’re zoomed in, and further apart when you’re not. Whole minutes or hours are firmer, and so is the start of an event.")
+        }
         Section {
             Toggle("Double tap to zoom in", isOn: $twice)
             Toggle("Triple tap to zoom out", isOn: $thrice)
             Toggle("Double tap and slide", isOn: $slides)
-        } header: {
-            Text("Playback bar")
         } footer: {
             Text("To slide, keep your finger down on the second tap. Down zooms in and up zooms out. Double tap is quickest with triple tap off, as it needn’t wait for a third. Pinching always works.")
         }

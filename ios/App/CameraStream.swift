@@ -79,6 +79,13 @@ import UIKit
         picture = nil
     }
 
+    /// There's another network now, so there's no point in waiting any longer.
+    func tryAgain() {
+        guard case .waiting(let failure) = state, !failure.isFinal, attempt == nil else { return }
+        failures = 0
+        connect()
+    }
+
     /// Joins a view to the stream. It gets the latest picture straight away.
     func attach(_ view: PictureView) {
         guard !views.contains(view) else { return }

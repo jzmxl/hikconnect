@@ -6,7 +6,7 @@ import UIKit.UIGestureRecognizerSubclass
 /// middle marks the time being shown, and the right-hand end is now. Tapping
 /// and sliding look closer or further away, as chosen in Settings.
 struct FootageTimeline: UIViewRepresentable {
-    static let twiceKey = "barTwice", thriceKey = "barThrice", slidesKey = "barSlides"
+    static let twiceKey = "barTwice", thriceKey = "barThrice", slidesKey = "barSlides", ticksKey = "barTicks"
     let time: Date
     let now: Date
     let footage: [Footage]
@@ -22,6 +22,7 @@ struct FootageTimeline: UIViewRepresentable {
     @AppStorage(twiceKey) private var twice = true
     @AppStorage(thriceKey) private var thrice = true
     @AppStorage(slidesKey) private var slides = true
+    @AppStorage(ticksKey) private var ticks = true
 
     func makeUIView(context _: Context) -> TimelineScroller { TimelineScroller(now: now) }
 
@@ -31,6 +32,7 @@ struct FootageTimeline: UIViewRepresentable {
         view.onPick = onPick
         view.onZoom = { zoom = $0 }
         view.choose(BarTaps.Choices(twice: twice, thrice: thrice, slides: slides))
+        view.ticks = ticks ? view.ticks ?? BarTicks() : nil
         view.wear(context.environment.theme)
         view.zoom(to: zoom)
         view.update(time: time, now: now, footage: footage, motion: motion, line: UIColor(line))
@@ -53,6 +55,10 @@ final class TimelineScroller: UIView, UIScrollViewDelegate {
     /// With two fingers, or one that slides
     private var isPinching = false
     private var slidFrom = BarZoom.normal
+    /// None if they aren't wanted
+    var ticks: BarTicks? { didSet { if ticks == nil { knocks = [] } } }
+    /// From the lightest to the firmest, kept ready while the bar moves
+    private var knocks: [UIImpactFeedbackGenerator] = []
     private let taps = TapReader(target: nil, action: nil)
     /// How close it is, or will be once it has moved there.
     private var goal = BarZoom.normal
@@ -209,13 +215,31 @@ final class TimelineScroller: UIView, UIScrollViewDelegate {
         guard !isPinching else { return }
         if movement != nil { keepZoom() }
         isDragging = true
+        guard ticks != nil else { return }
+        ticks?.began(at: strip.time, end: now)
+        if knocks.isEmpty { knocks = [.light, .rigid, .medium, .heavy].map { UIImpactFeedbackGenerator(style: $0) } }
+        for knock in knocks { knock.prepare() }
     }
 
     func scrollViewDidScroll(_: UIScrollView) {
         guard !isFollowing, !isPinching, isDragging else { return }
         let time = min(centre, now)
+        feel(from: strip.time, to: time)
         show(time)
         onDrag(time)
+    }
+
+    private func feel(from old: Date, to new: Date) {
+        guard knocks.count == 4, let tick = ticks?.moved(from: old, to: new, zoom: strip.pointsPerSecond, end: now, events: strip.motion.map(\.span.start),
+                                                         clock: CACurrentMediaTime()) else { return }
+        let (knock, strength) = switch tick {
+        case .small: (knocks[0], 0.55)
+        case .large: (knocks[1], 0.8)
+        case .event: (knocks[2], 1.0)
+        case .end: (knocks[3], 1.0)
+        }
+        knock.impactOccurred(intensity: strength)
+        knock.prepare()
     }
 
     func scrollViewDidEndDragging(_: UIScrollView, willDecelerate: Bool) { if !willDecelerate { release() } }
@@ -301,7 +325,7 @@ private final class TimelineStrip: UIView {
     }
     private var colours = TimelineStrip.colours(.named(""))
 
-    private static let steps: [Double] = [60, 300, 600, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86400]
+    private static let steps: [Double] = [60, 120, 300, 600, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86400]
     private static let label: [NSAttributedString.Key: Any] = [
         .font: UIFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium), .foregroundColor: UIColor(white: 1, alpha: 0.6),
     ]

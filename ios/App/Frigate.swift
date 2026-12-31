@@ -16,7 +16,7 @@ enum FrigateProblem: Error {
 
     var message: String {
         switch self {
-        case .unreachable: "Can’t reach Frigate there. Check the address. Away from home, check that your VPN is on."
+        case .unreachable: "Can’t reach Frigate there. Check the address. Away from home, turn on Tailscale in Settings, or your VPN."
         case .notFrigate: "Something answered, but it wasn’t Frigate. Check the number after the colon."
         case .needsLogin: "This Frigate asks for a login. Enter its username and password."
         case .badLogin: "Frigate didn’t accept that username and password."
@@ -30,17 +30,16 @@ final class FrigateWeb: Sendable {
     private let user: String
     private let password: String
     /// Remembers the login's cookie, but only while the app runs.
-    private let session: URLSession
+    private let session: WebSession
     @MainActor private var isRejected = false
 
     init(address: FrigateAddress, user: String, password: String) {
         (self.address, self.user, self.password) = (address, user, password)
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 8
-        session = URLSession(configuration: configuration)
+        let place = URLComponents(string: address.text)
+        session = WebSession(host: place?.host ?? "", port: place?.port ?? (place?.scheme == "https" ? 443 : 80), timeout: 8)
     }
 
-    func close() { session.invalidateAndCancel() }
+    func close() { session.close() }
 
     @MainActor func get(_ url: URL) async throws -> Data {
         var (data, status) = try await fetch(URLRequest(url: url))

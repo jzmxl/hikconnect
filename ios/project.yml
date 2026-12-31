@@ -21,6 +21,11 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: IconMoonlight IconDusk IconStreetLight IconHarbour IconNightVision
         TARGETED_DEVICE_FAMILY: "1,2"
+        # The Tailscale node, which tailnet/build.sh makes first
+        SWIFT_OBJC_BRIDGING_HEADER: tailnet/tailnet.h
+        LIBRARY_SEARCH_PATHS: $(PROJECT_DIR)/tailnet/$(PLATFORM_NAME)
+        OTHER_LDFLAGS: -ltailnet -lresolv -framework Security -framework SystemConfiguration -framework CoreFoundation
+        EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
     info:
       path: Info.plist
       properties:
@@ -68,7 +73,7 @@ targets:
       - Widget
       - Core
       - path: App
-        includes: [Shared.swift, CameraEntity.swift, Decoder.swift, NVRWeb.swift, StreamConnection.swift, Theme.swift]
+        includes: [Way.swift, Shared.swift, CameraEntity.swift, Decoder.swift, NVRWeb.swift, StreamConnection.swift, Theme.swift]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.cameras.viewer.widget

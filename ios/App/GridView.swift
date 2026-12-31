@@ -321,6 +321,12 @@ struct GridView: View {
                 Button("Update login") { showsSettings = true }.buttonStyle(.bordered)
             }
             .padding(24)
+        } else if case .hikvision = site.login, site.problem != nil, let complaint = Tailnet.shared.complaint {
+            VStack(spacing: 14) {
+                Text(complaint).multilineTextAlignment(.center)
+                Button("Open Settings") { showsSettings = true }.buttonStyle(.bordered)
+            }
+            .padding(24)
         } else if let problem = site.problem, let details = site.connectionDetails {
             VStack(spacing: 14) {
                 Text(problem.message).multilineTextAlignment(.center)
