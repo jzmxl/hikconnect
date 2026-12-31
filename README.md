@@ -88,7 +88,8 @@ Reolink recorder, with its own UID and password.
 
 In full screen, drag the timeline at the bottom to the right to go back. Lighter stretches have
 footage, and bright ones have motion, if the NVR can tell them apart. Double-tap the
-timeline for a closer look, and tap it with two fingers or use the magnifying glass to zoom out again. Pinching works too.
+timeline for a closer look and triple-tap it to zoom out again, or tap twice and slide with the second: down goes in,
+up goes out. **Settings → Playback bar** turns each of them off. Pinching and the magnifying glass always work.
 Playing an event zooms in on it, whether you choose it from a list, from the main screen or on the timeline
 itself. Tap the day to jump further. The buttons beside play go to the motion before
 and after. **Go live** returns to now, and from live, the **30** button replays the last half

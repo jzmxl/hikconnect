@@ -1,10 +1,12 @@
 import SwiftUI
+import UIKit.UIGestureRecognizerSubclass
 
 /// A strip of time to drag through. Hatched stretches have footage, and each
 /// block is something that moved, in the colour of what it was. The line in the
-/// middle marks the time being shown, and the right-hand end is now. A double tap
-/// looks closer, and a tap with two fingers further away.
+/// middle marks the time being shown, and the right-hand end is now. Tapping
+/// and sliding look closer or further away, as chosen in Settings.
 struct FootageTimeline: UIViewRepresentable {
+    static let twiceKey = "barTwice", thriceKey = "barThrice", slidesKey = "barSlides"
     let time: Date
     let now: Date
     let footage: [Footage]
@@ -17,6 +19,9 @@ struct FootageTimeline: UIViewRepresentable {
     let onRelease: (Date) -> Void
     /// One of the blocks was tapped.
     let onPick: (Motion) -> Void
+    @AppStorage(twiceKey) private var twice = true
+    @AppStorage(thriceKey) private var thrice = true
+    @AppStorage(slidesKey) private var slides = true
 
     func makeUIView(context _: Context) -> TimelineScroller { TimelineScroller(now: now) }
 
@@ -25,6 +30,7 @@ struct FootageTimeline: UIViewRepresentable {
         view.onRelease = onRelease
         view.onPick = onPick
         view.onZoom = { zoom = $0 }
+        view.choose(BarTaps.Choices(twice: twice, thrice: thrice, slides: slides))
         view.wear(context.environment.theme)
         view.zoom(to: zoom)
         view.update(time: time, now: now, footage: footage, motion: motion, line: UIColor(line))
@@ -44,7 +50,10 @@ final class TimelineScroller: UIView, UIScrollViewDelegate {
     private var now: Date
     private var isFollowing = false // moved by us, not by a finger
     private var isDragging = false
+    /// With two fingers, or one that slides
     private var isPinching = false
+    private var slidFrom = BarZoom.normal
+    private let taps = TapReader(target: nil, action: nil)
     /// How close it is, or will be once it has moved there.
     private var goal = BarZoom.normal
     private var movement: (link: CADisplayLink, from: Double, began: CFTimeInterval)?
@@ -63,21 +72,20 @@ final class TimelineScroller: UIView, UIScrollViewDelegate {
         addSubview(strip)
         addSubview(scroll)
         addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinched)))
-        let closer = UITapGestureRecognizer(target: self, action: #selector(tappedTwice))
-        closer.numberOfTapsRequired = 2
-        let wider = UITapGestureRecognizer(target: self, action: #selector(tappedWithTwo))
-        wider.numberOfTouchesRequired = 2
-        let pick = UITapGestureRecognizer(target: self, action: #selector(tapped))
-        pick.require(toFail: closer)
-        for tap in [closer, wider, pick] { addGestureRecognizer(tap) }
+        let two = UITapGestureRecognizer(target: self, action: #selector(goOut))
+        two.numberOfTouchesRequired = 2
+        addGestureRecognizer(two)
+        taps.counts = { [weak self] in self?.isDragging == false && self?.isPinching == false }
+        taps.onAct = { [weak self] in self?.act($0, at: $1) }
+        addGestureRecognizer(taps)
         isAccessibilityElement = true
         accessibilityIdentifier = "timeline"
         accessibilityLabel = "Recordings"
         accessibilityHint = "Swipe up or down to move five minutes"
         accessibilityTraits = .adjustable
         accessibilityCustomActions = [
-            UIAccessibilityCustomAction(name: "Zoom in") { [weak self] _ in self?.tappedTwice(); return true },
-            UIAccessibilityCustomAction(name: "Zoom out") { [weak self] _ in self?.tappedWithTwo(); return true },
+            UIAccessibilityCustomAction(name: "Zoom in") { [weak self] _ in self?.goIn(); return true },
+            UIAccessibilityCustomAction(name: "Zoom out") { [weak self] _ in self?.goOut(); return true },
         ]
     }
 
@@ -145,10 +153,42 @@ final class TimelineScroller: UIView, UIScrollViewDelegate {
         onZoom(goal)
     }
 
-    @objc private func tappedTwice() { onZoom(BarZoom.closer(than: goal)) }
-    @objc private func tappedWithTwo() { onZoom(BarZoom.wider(than: goal)) }
-    @objc private func tapped(_ tap: UITapGestureRecognizer) {
-        if let motion = strip.motion(at: tap.location(in: strip).x) { onPick(motion) }
+    private func goIn() { onZoom(BarZoom.closer(than: goal)) }
+    @objc private func goOut() { onZoom(BarZoom.wider(than: goal)) }
+    func choose(_ choices: BarTaps.Choices) { taps.reader.choices = choices }
+
+    private func act(_ act: BarTaps.Act, at place: Double) {
+        switch act {
+        case .nothing, .wait: break
+        case .pick: if let motion = strip.motion(at: place) { onPick(motion) }
+        case .closer: goIn()
+        case .wider: goOut()
+        case .slideBegan:
+            guard !isPinching else { return }
+            beginResizing()
+            slidFrom = strip.pointsPerSecond
+        case .slide(let down):
+            guard isPinching else { return }
+            strip.pointsPerSecond = BarZoom.slid(down, from: slidFrom)
+            follow(strip.time)
+        case .slideEnded: if isPinching { endResizing() }
+        }
+    }
+
+    private func beginResizing() {
+        stopZooming()
+        isPinching = true
+        scroll.panGestureRecognizer.isEnabled = false
+    }
+
+    private func endResizing() {
+        scroll.panGestureRecognizer.isEnabled = true
+        isPinching = false
+        keepZoom()
+        if isDragging {
+            isDragging = false
+            onRelease(strip.time)
+        }
     }
 
     private func follow(_ time: Date) {
@@ -189,27 +229,64 @@ final class TimelineScroller: UIView, UIScrollViewDelegate {
 
     @objc private func pinched(_ pinch: UIPinchGestureRecognizer) {
         switch pinch.state {
-        case .began:
-            stopZooming()
-            isPinching = true
-            scroll.panGestureRecognizer.isEnabled = false
+        case .began: beginResizing()
         case .changed:
             strip.pointsPerSecond = min(BarZoom.all.upperBound, max(BarZoom.all.lowerBound, strip.pointsPerSecond * pinch.scale))
             pinch.scale = 1
             follow(strip.time)
-        default:
-            scroll.panGestureRecognizer.isEnabled = true
-            isPinching = false
-            keepZoom()
-            if isDragging {
-                isDragging = false
-                onRelease(strip.time)
-            }
+        default: if isPinching { endResizing() }
         }
     }
 
     override func accessibilityIncrement() { onRelease(min(strip.time + 300, now)) }
     override func accessibilityDecrement() { onRelease(strip.time - 300) }
+}
+
+/// Reads taps, and a second one that slides. It never stands in the way of anything
+/// else, and nothing else stops it.
+private final class TapReader: UIGestureRecognizer {
+    var reader = BarTaps()
+    /// Whether the next one is a tap, and not only to stop the bar.
+    var counts: () -> Bool = { true }
+    /// What it meant, and how far across it was.
+    var onAct: (BarTaps.Act, Double) -> Void = { _, _ in }
+    private var place = 0.0
+
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        cancelsTouchesInView = false
+        delaysTouchesEnded = false
+    }
+
+    override func canPrevent(_: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by _: UIGestureRecognizer) -> Bool { false }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch = touches.first, touches.count == 1, event.touches(for: self)?.count ?? 1 == 1 else { return tell(reader.cancel()) }
+        place = touch.location(in: view).x
+        reader.down(at: touch.location(in: nil), now: time(touch.timestamp), counts: counts())
+    }
+
+    /// When it really happened, however busy the phone was since.
+    private func time(_ since: TimeInterval) -> Date { Date(timeIntervalSinceReferenceDate: since) }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with _: UIEvent) {
+        if let touch = touches.first { tell(reader.moved(to: touch.location(in: nil))) }
+    }
+
+    override func touchesEnded(_: Set<UITouch>, with event: UIEvent) { tell(reader.up(now: time(event.timestamp))) }
+    override func touchesCancelled(_: Set<UITouch>, with _: UIEvent) { tell(reader.cancel()) }
+
+    private func tell(_ act: BarTaps.Act) {
+        if act == .wait {
+            DispatchQueue.main.asyncAfter(deadline: .now() + BarTaps.gap) { [weak self] in
+                guard let self else { return }
+                tell(reader.waited(now: time(ProcessInfo.processInfo.systemUptime)))
+            }
+        } else if act != .nothing {
+            onAct(act, place)
+        }
+    }
 }
 
 private final class TimelineStrip: UIView {
