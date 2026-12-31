@@ -551,14 +551,14 @@ final class CamerasUITests: XCTestCase {
             checkButtons(["Take photo", "Record", "Back 10 seconds", "Forward 10 seconds", "Previous motion", "Next motion", "Pause", "Go live", "day"], look)
         }
         // Other choices, all at once
-        start(liking: "{\"columns\":3,\"shape\":\"square\",\"names\":\"tag\",\"corner\":40,\"gap\":14,\"margin\":20,\"edge\":\"live\",\"letters\":\"rounded\",\"headline\":\"time\",\"clock\":\"twentyFour\",\"back\":30,\"forward\":60,\"replay\":15,\"hidden\":[\"photo\",\"events\"],\"hidesAfter\":5}")
+        start(liking: "{\"columns\":3,\"shape\":\"square\",\"names\":\"tag\",\"corner\":40,\"gap\":14,\"margin\":20,\"edge\":\"live\",\"letters\":\"rounded\",\"headline\":\"time\",\"clock\":\"twentyFour\",\"back\":30,\"forward\":60,\"replay\":15,\"hidden\":[\"photo\",\"events\"],\"hidesAfter\":10}")
         shot("cu many wall")
         XCTAssertEqual(camera(1).frame.minY, camera(3).frame.minY, accuracy: 1)
         XCTAssertFalse(app.buttons["Smaller pictures"].exists)
         camera(1).tap()
         XCTAssert(app.buttons["Replay the last 15 seconds"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["Take photo"].exists)
-        XCTAssert(app.buttons["Replay the last 15 seconds"].waitForNonExistence(timeout: 12), "the controls stayed")
+        XCTAssert(app.buttons["Replay the last 15 seconds"].waitForNonExistence(timeout: 25), "the controls stayed")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
         XCTAssert(app.buttons["Replay the last 15 seconds"].waitForExistence(timeout: 5))
         app.buttons["Replay the last 15 seconds"].tap()

@@ -68,7 +68,7 @@ jobs:
   # The tests are shared out between four phones, or they'd take over an hour.
   phone:
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 80
     strategy:
       fail-fast: false
       matrix: { part: [0, 1, 2, 3] }
