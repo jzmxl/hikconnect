@@ -347,7 +347,6 @@ struct TogetherView: View {
                             zoom = BarZoom.fitting(motion.span.end.timeIntervalSince(motion.span.start))
                             together.play(from: motion.span.start - 3)
                         })
-            .fadingEdges()
     }
 
     @ViewBuilder private func buttons(_ size: Double) -> some View {
