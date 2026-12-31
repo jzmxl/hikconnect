@@ -1339,7 +1339,7 @@ final class CamerasUITests: XCTestCase {
 
         // Nothing to see until the right face turns up
         _ = nvr("face?on=0")
-        sleep(3)
+        sleep(15) // one already on its way has taken 11 s to turn up on a busy Mac
         XCUIDevice.shared.press(.home)
         sleep(2)
         app.activate()
