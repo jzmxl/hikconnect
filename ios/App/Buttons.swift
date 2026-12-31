@@ -162,6 +162,9 @@ private struct DarkHub<S: InsettableShape>: View {
     }
 }
 
+/// Fine grooves, as rings
+private let turnedGrooves = Gradient(stops: (0..<64).map { ring in Gradient.Stop(color: Color.black.opacity(ring % 2 == 0 ? 0 : 0.26), location: Double(ring) / 64) })
+
 /// Black metal from a lathe. The light on it moves as the phone leans.
 private struct TurnedMetal<S: InsettableShape>: View {
     let shape: S
@@ -169,6 +172,8 @@ private struct TurnedMetal<S: InsettableShape>: View {
     /// Only the edge shines.
     let isDark: Bool
     private let lean = Lean.shared
+
+    private static var grooves: Gradient { turnedGrooves }
 
     private static var shine: Gradient {
         let light: [(grey: Double, at: Double)] = [(0.16, 0), (0.56, 0.11), (0.21, 0.23), (0.1, 0.42), (0.36, 0.58), (0.14, 0.7), (0.1, 0.88), (0.16, 1)]
@@ -179,9 +184,6 @@ private struct TurnedMetal<S: InsettableShape>: View {
         let light: [(grey: Double, at: Double)] = [(0.11, 0), (0.4, 0.24), (0.17, 0.44), (0.11, 0.62), (0.3, 0.82), (0.12, 1)]
         return light.map { Gradient.Stop(color: Color(white: $0.grey), location: $0.at) }
     }
-
-    /// Fine grooves, as rings
-    private static let grooves = Gradient(stops: (0..<64).map { ring in Gradient.Stop(color: Color.black.opacity(ring % 2 == 0 ? 0 : 0.26), location: Double(ring) / 64) })
 
     var body: some View {
         ZStack {

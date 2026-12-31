@@ -68,14 +68,15 @@ jobs:
           echo "DEVICE=$device" >> "$GITHUB_ENV"
           xcrun simctl boot "$device"; xcrun simctl bootstatus "$device"
           use() { xcodebuild -project Cameras.xcodeproj -scheme Cameras -destination "id=$device" -derivedDataPath build CODE_SIGN_IDENTITY=- "$@" | grep --line-buffered -E 'error:|Test Case|\*\*'; }
-          use build-for-testing
+          use build-for-testing | tee build.txt
+          grep -q 'TEST BUILD SUCCEEDED' build.txt || exit 1
           for _ in $(seq 72); do [ "$(sysctl -n vm.loadavg | awk '{print int($2)}')" -lt "$(sysctl -n hw.ncpu)" ] && break; sleep 5; done
           mkdir -p shots
           use -resultBundlePath result.xcresult -only-testing:CamerasUITests/CamerasUITests/${{ matrix.code }} test-without-building | tee log.txt || true
           xcrun xcresulttool export attachments --path result.xcresult --output-path shots
           cat pretend.txt | tail; xcrun simctl spawn "$DEVICE" log show --last 30m --style compact --info --predicate 'subsystem == "app.cameras.viewer"' > shots/log.txt || true; tail -60 shots/log.txt
           xcrun simctl spawn "$DEVICE" log show --last 30m --style compact --predicate 'process == "Cameras" AND messageType == fault' | tail -20 || true
-          ! grep -qE "' failed|error:" log.txt
+          grep -qE "' passed" log.txt && ! grep -qE "' failed|error:" log.txt
       - uses: actions/upload-artifact@v6
         if: always()
         with: { name: "shots-${{ matrix.code }}", path: ios/shots }
