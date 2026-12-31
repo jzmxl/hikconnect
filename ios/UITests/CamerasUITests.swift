@@ -939,6 +939,79 @@ final class CamerasUITests: XCTestCase {
         element.tap()
     }
 
+    /// Taps on the playback bar, and slides on the second if that's not 0. XCTest is
+    /// too slow between two gestures of its own, so this goes through what it's built on.
+    private func tapThenSlide(_ points: CGFloat, on element: XCUIElement) {
+        let place = CGPoint(x: element.frame.midX + 60, y: element.frame.midY - 10)
+        func new(_ name: String) -> NSObject {
+            (NSClassFromString(name) as! NSObject.Type).perform(NSSelectorFromString("alloc")).takeUnretainedValue() as! NSObject
+        }
+        func call<T>(_ object: NSObject, _ name: String, as _: T.Type) -> (T, Selector) {
+            let selector = NSSelectorFromString(name)
+            return (unsafeBitCast(object.method(for: selector), to: T.self), selector)
+        }
+        typealias Begin = @convention(c) (NSObject, Selector, CGPoint, Double) -> Unmanaged<NSObject>
+        typealias Move = @convention(c) (NSObject, Selector, CGPoint, Double) -> Void
+        typealias Lift = @convention(c) (NSObject, Selector, Double) -> Void
+        typealias Named = @convention(c) (NSObject, Selector, NSString) -> Unmanaged<NSObject>
+        typealias Send = @convention(c) (NSObject, Selector, UnsafeMutableRawPointer?) -> Bool
+        func path(from start: Double, down: CGFloat) -> NSObject {
+            let blank = new("XCPointerEventPath"), (begin, initial) = call(blank, "initForTouchAtPoint:offset:", as: Begin.self)
+            let path = begin(blank, initial, place, start).takeUnretainedValue()
+            let (move, moving) = call(path, "moveToPoint:atOffset:", as: Move.self), (lift, lifting) = call(path, "liftUpAtOffset:", as: Lift.self)
+            var end = start + 0.06
+            if down != 0 {
+                for i in 1...20 { move(path, moving, CGPoint(x: place.x, y: place.y + down * CGFloat(i) / 20), start + 0.05 + Double(i) * 0.03) }
+                end = start + 0.8
+            }
+            lift(path, lifting, end)
+            return path
+        }
+        let blank = new("XCSynthesizedEventRecord"), (named, naming) = call(blank, "initWithName:", as: Named.self)
+        let event = named(blank, naming, "tap and slide").takeUnretainedValue()
+        for path in [path(from: 0, down: 0), path(from: 0.18, down: points)] { event.perform(NSSelectorFromString("addPointerEventPath:"), with: path) }
+        let (send, sending) = call(event, "synthesizeWithError:", as: Send.self)
+        XCTAssert(send(event, sending, nil))
+    }
+
+    /// Each way of zooming, and that it's gone once turned off.
+    func testTappingAndSlidingOnThePlaybackBar() {
+        signIn()
+        openFirstCamera()
+        let bar = app.descendants(matching: .any)["timeline"], out = app.buttons["Zoom out"]
+        tapThenSlide(120, on: bar)
+        XCTAssert(out.waitForExistence(timeout: 3), "down is in")
+        sleep(1)
+        shot("zf slid in")
+        XCTAssert(app.staticTexts["Live, full quality"].exists)
+        tapThenSlide(-170, on: bar)
+        XCTAssert(out.waitForNonExistence(timeout: 3), "up is out")
+        sleep(1)
+        shot("zg slid out")
+        bar.doubleTap()
+        XCTAssert(out.waitForExistence(timeout: 3))
+        bar.tap(withNumberOfTaps: 3, numberOfTouches: 1)
+        XCTAssert(out.waitForNonExistence(timeout: 3), "three are out")
+        XCTAssert(app.staticTexts["Live, full quality"].exists)
+        // Dragging is as it was
+        dragBack(200)
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 10))
+        XCTAssertEqual(playedAgo(), 50 * 60, accuracy: 10 * 60)
+        app.buttons["Back to all cameras"].tap()
+
+        openSettings()
+        for name in ["Double tap to zoom in", "Triple tap to zoom out", "Double tap and slide"] { choose(app.switches[name].switches.firstMatch) }
+        sleep(1)
+        shot("zh playback bar settings")
+        app.buttons["Done"].tap()
+        openFirstCamera()
+        bar.doubleTap()
+        sleep(1)
+        tapThenSlide(120, on: bar)
+        sleep(1)
+        XCTAssertFalse(out.exists, "they're all off")
+    }
+
     /// Two taps look closer, and so does choosing something that happened.
     func testLookingCloselyAtThePlaybackBar() {
         signIn()
@@ -1338,6 +1411,10 @@ final class CamerasUITests: XCTestCase {
         app.buttons["Motion"].tap()
         let motion = app.buttons.matching(identifier: "motion")
         XCTAssert(app.buttons["Person"].waitForExistence(timeout: 15))
+        if notNow.waitForExistence(timeout: 2) { // its offer came late
+            notNow.tap()
+            XCTAssert(notNow.waitForNonExistence(timeout: 5))
+        }
         sleep(1)
         shot("na what moved")
         let row = app.scrollViews["kinds"], removal = row.buttons["Object removal"], crossing = row.buttons["Line crossing"]

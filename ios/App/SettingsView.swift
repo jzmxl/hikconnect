@@ -57,6 +57,7 @@ struct SettingsView: View {
                     Text("Their colour on the playback bar, on the Person label and in the list of events.")
                 }
                 .listRowBackground(theme.surface)
+                PlaybackBarSection().tint(theme.switchTint).listRowBackground(theme.surface)
                 if store.frigate != nil || store.sites.count > 1 {
                     Section("Main screen") {
                         if store.frigate != nil { Toggle("Latest event at the top", isOn: $showsLatest.animation(.settle)) }
@@ -159,6 +160,25 @@ struct SettingsView: View {
         guard app.supportsAlternateIcons, app.alternateIconName != icon else { return }
         app.setAlternateIconName(icon) { error in
             if let error { log.error("icon: \(error)") }
+        }
+    }
+}
+
+/// What tapping and sliding on the playback bar do.
+private struct PlaybackBarSection: View {
+    @AppStorage(FootageTimeline.twiceKey) private var twice = true
+    @AppStorage(FootageTimeline.thriceKey) private var thrice = true
+    @AppStorage(FootageTimeline.slidesKey) private var slides = true
+
+    var body: some View {
+        Section {
+            Toggle("Double tap to zoom in", isOn: $twice)
+            Toggle("Triple tap to zoom out", isOn: $thrice)
+            Toggle("Double tap and slide", isOn: $slides)
+        } header: {
+            Text("Playback bar")
+        } footer: {
+            Text("To slide, keep your finger down on the second tap. Down zooms in and up zooms out. Double tap is quickest with triple tap off, as it needn’t wait for a third. Pinching always works.")
         }
     }
 }

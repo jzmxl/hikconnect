@@ -17,5 +17,10 @@ enum BarZoom {
     /// Back to normal first, and further out from there.
     static func wider(than zoom: Double) -> Double { isClose(zoom) ? normal : max(all.lowerBound, zoom / 3) }
 
+    /// Sliding down a thumb's length goes all the way in from normal, and up out again.
+    static func slid(_ points: Double, from zoom: Double) -> Double {
+        min(all.upperBound, max(all.lowerBound, zoom * exp(points / 40)))
+    }
+
     static func isClose(_ zoom: Double) -> Bool { zoom > normal * 1.05 }
 }

@@ -5,7 +5,7 @@ jobs:
   swipe:
     runs-on: macos-26
     timeout-minutes: 45
-    strategy: { fail-fast: false, matrix: { code: [testLookingCloselyAtThePlaybackBar, testReolinkPlayback] } }
+    strategy: { fail-fast: false, matrix: { code: [testTappingAndSlidingOnThePlaybackBar] } }
     defaults: { run: { working-directory: ios } }
     steps:
       - uses: actions/checkout@v6
