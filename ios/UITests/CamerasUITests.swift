@@ -1491,6 +1491,11 @@ final class CamerasUITests: XCTestCase {
 
         // Full screen
         camera(1).tap()
+        if !app.staticTexts["viewer-name"].waitForExistence(timeout: 5), notNow.exists { // its offer came late
+            notNow.tap()
+            XCTAssert(notNow.waitForNonExistence(timeout: 5))
+            camera(1).tap()
+        }
         XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
         shot("3 full screen")
         XCTAssert(isColourful(colours()), "no live picture on screen: \(colours())")
