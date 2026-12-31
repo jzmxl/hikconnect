@@ -391,10 +391,20 @@ final class CamerasUITests: XCTestCase {
         }
         /// How much footage passes each second.
         func pace() -> Double {
-            let (from, began) = (shownTime(), Date.now)
+            /// What's shown, and when. A busy Mac can take seconds to say, and then nobody knows when it was.
+            func look() -> (Double, Date) {
+                var before = Date.now, shown = shownTime(), took = Date.now.timeIntervalSince(before)
+                for _ in 0..<10 where took > 0.6 {
+                    before = .now
+                    shown = shownTime()
+                    took = Date.now.timeIntervalSince(before)
+                }
+                return (Double(shown), before + took / 2)
+            }
+            let (from, began) = look()
             sleep(6)
-            let to = shownTime()
-            return Double(to - from) / Date.now.timeIntervalSince(began)
+            let (to, ended) = look()
+            return (to - from) / ended.timeIntervalSince(began)
         }
         choose("4×")
         XCTAssertEqual(speed.value as? String, "4×")
