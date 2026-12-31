@@ -78,12 +78,7 @@ struct ButtonCapsule<Content: View>: View {
             .padding(.horizontal, 6)
             .frame(maxWidth: .infinity)
             .frame(height: height)
-            .background {
-                Capsule().fill(LinearGradient(colors: [.white.opacity(0.16), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom))
-                    .overlay {
-                        Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.42), .white.opacity(0.12), .white.opacity(0.2)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
-                    }
-            }
+            .background { Color.clear.made(.tray, in: Capsule()) }
     }
 }
 
@@ -93,16 +88,14 @@ struct CapsulePlay: View {
     let label: String
     var height = 50.0
     let action: () -> Void
-    @Environment(\.theme) private var theme
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 22, weight: .bold))
                 .contentTransition(.symbolEffect(.replace))
-                .foregroundStyle(.black)
                 .frame(width: 64, height: height)
-                .background(theme.accent, in: .capsule)
+                .made(.main, in: Capsule())
         }
         .buttonStyle(Press(depth: 0.92))
         .accessibilityLabel(label)
@@ -115,19 +108,14 @@ struct HubPlay: View {
     let label: String
     let size: Double
     let action: () -> Void
-    @Environment(\.theme) private var theme
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: size * 0.36, weight: .bold))
                 .contentTransition(.symbolEffect(.replace))
-                .foregroundStyle(.white)
                 .frame(width: size, height: size)
-                .background {
-                    Circle().fill(LinearGradient(colors: [Color(white: 0.09), Color(white: 0.17)], startPoint: .top, endPoint: .bottom))
-                    Circle().strokeBorder(LinearGradient(colors: [theme.accent.opacity(0.85), theme.accent.opacity(0.25)], startPoint: .top, endPoint: .bottom), lineWidth: 1.3)
-                }
+                .made(.hub, in: Circle())
         }
         .buttonStyle(Press(depth: 0.93))
         .accessibilityLabel(label)

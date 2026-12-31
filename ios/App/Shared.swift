@@ -90,10 +90,10 @@ enum Stills {
     }
 
     /// Large enough for a frame of the filmstrip, and for the one in the glass.
-    static func small(from picture: CVPixelBuffer) -> UIImage? {
+    static func small(from picture: CVPixelBuffer, width: Double = 300) -> UIImage? {
         let image = CIImage(cvPixelBuffer: picture)
         guard !image.extent.isEmpty else { return nil }
-        let part = 300 / image.extent.width, small = image.transformed(by: CGAffineTransform(scaleX: part, y: part))
+        let part = min(1, width / image.extent.width), small = image.transformed(by: CGAffineTransform(scaleX: part, y: part))
         return context.createCGImage(small, from: small.extent.integral).map { UIImage(cgImage: $0) }
     }
 

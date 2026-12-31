@@ -137,6 +137,26 @@ struct Cluster: Equatable {
 
 /// When it's light. Good to a few minutes, which is all a drawing of the sky needs.
 enum Sun {
+    /// About where this is, going by the time zone
+    static let place: (latitude: Double, longitude: Double) = {
+        let zone = TimeZone.current.identifier
+        if ["Europe/London", "Europe/Dublin"].contains(zone) { return (52.9, -1.2) }
+        let winter = TimeZone.current.secondsFromGMT(for: Date(timeIntervalSince1970: 1_736_000_000))
+        return (42, Double(winter) / 240)
+    }()
+
+    /// The sky's colour there at a time, higher up and lower down.
+    static func sky(on date: Date, in zone: TimeZone = .current) -> (high: (Double, Double, Double), low: (Double, Double, Double)) {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let ahead = Double(zone.secondsFromGMT(for: date)) / 3600, day = calendar.ordinality(of: .day, in: .year, for: date) ?? 1
+        let sun = hours(on: day, latitude: place.latitude, longitude: place.longitude, ahead: ahead) ?? (6, 18)
+        let hour = date.timeIntervalSince(calendar.startOfDay(for: date)) / 3600
+        // It's darker overhead, as if it were later in the evening or earlier in the morning.
+        let noon = (sun.rise + sun.set) / 2
+        return (sky(at: hour + (hour > noon ? 1.2 : -1.2), rise: sun.rise, set: sun.set), sky(at: hour, rise: sun.rise, set: sun.set))
+    }
+
     /// Hours by the clock on the wall. Nil where it doesn't rise or set that day.
     static func hours(on day: Int, latitude: Double, longitude: Double, ahead: Double) -> (rise: Double, set: Double)? {
         let turn = 2 * Double.pi * Double(day - 1) / 365

@@ -45,7 +45,7 @@ jobs:
   swipe:
     runs-on: macos-26
     timeout-minutes: 45
-    strategy: { fail-fast: false, matrix: { code: [testSliderStyles] } }
+    strategy: { fail-fast: false, matrix: { code: [testMakingItYours, testSetups, testEverythingElse] } }
     defaults: { run: { working-directory: ios } }
     steps:
       - uses: actions/checkout@v6
@@ -73,8 +73,8 @@ jobs:
           mkdir -p shots
           use -resultBundlePath result.xcresult -only-testing:CamerasUITests/CamerasUITests/${{ matrix.code }} test-without-building | tee log.txt || true
           xcrun xcresulttool export attachments --path result.xcresult --output-path shots
-          cat pretend.txt | tail; xcrun simctl spawn "$DEVICE" log show --last 20m --style compact --info --predicate 'subsystem == "app.cameras.viewer"' > shots/log.txt || true; tail -60 shots/log.txt
-          xcrun simctl spawn "$DEVICE" log show --last 20m --style compact --predicate 'process == "Cameras" AND messageType == fault' | tail -20 || true
+          cat pretend.txt | tail; xcrun simctl spawn "$DEVICE" log show --last 30m --style compact --info --predicate 'subsystem == "app.cameras.viewer"' > shots/log.txt || true; tail -60 shots/log.txt
+          xcrun simctl spawn "$DEVICE" log show --last 30m --style compact --predicate 'process == "Cameras" AND messageType == fault' | tail -20 || true
           ! grep -qE "' failed|error:" log.txt
       - uses: actions/upload-artifact@v6
         if: always()

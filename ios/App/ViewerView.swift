@@ -90,6 +90,12 @@ struct ViewerView: View {
         }
     }
 
+    /// Nobody has touched it for a while.
+    private func rest() {
+        guard showsBar, !store.recorder.isRecording, talker.state == .off, clip == nil, playback?.state != .paused, !UIAccessibility.isVoiceOverRunning else { return }
+        withAnimation(.springy) { showsBar = false }
+    }
+
     private func leave() {
         store.recorder.stop()
         talker.letGo()
@@ -99,7 +105,7 @@ struct ViewerView: View {
         isTour = false
         playback?.stop()
         makeRoom()
-        UIApplication.shared.isIdleTimerDisabled = false
+        UIApplication.shared.isIdleTimerDisabled = Taste.now.staysAwake
     }
 
     /// How far the picture moves to be in the middle of what the controls leave.
@@ -120,7 +126,9 @@ struct ViewerView: View {
                                    playback: playback?.id == model.id ? playback : nil,
                                    isCurrent: model.id == selection, lift: lift(model.aspect),
                                    onTap: { withAnimation(.springy) { showsBar.toggle() } },
+                                   onDouble: { $0 == .photo ? takePhoto() : record() },
                                    onClose: onClose)
+                        .tuned(model.id, flips: false)
                         .ignoresSafeArea()
                         .tag(model.id)
                 }
@@ -138,6 +146,8 @@ struct ViewerView: View {
             .offset(y: lift(current?.aspect ?? 16 / 9))
             .allowsHitTesting(false)
 
+            if Taste.now.hidesAfter > 0 { TouchWatch(after: Double(Taste.now.hidesAfter), onRest: rest).allowsHitTesting(false).accessibilityHidden(true) }
+
             VStack(spacing: 0) {
                 if showsBar, let current {
                     topBar(current)
@@ -153,13 +163,15 @@ struct ViewerView: View {
         }
     }
 
+    private var hasStrip: Bool { store.models.count > 1 && Taste.now.showsStrip }
+
     private var bottom: some View {
         VStack(spacing: 0) {
             let isLookingBack = playback?.isActive == true
-            if height != .compact, store.models.count > 1 || isLookingBack {
+            if height != .compact, hasStrip || isLookingBack {
                 // Live pictures don't belong next to old ones.
                 ZStack {
-                    if store.models.count > 1 {
+                    if hasStrip {
                         CameraStrip(models: store.models, selection: $selection)
                             .opacity(isLookingBack ? 0 : 1)
                             .scaleEffect(isLookingBack ? 0.94 : 1)
@@ -187,7 +199,7 @@ struct ViewerView: View {
     private func topBar(_ current: CameraModel) -> some View {
         let isLookingBack = playback?.isActive == true
         return HStack(spacing: 8) {
-            RoundButton(symbol: "chevron.left", label: "Back to all cameras", fill: nil, action: onClose)
+            RoundButton(symbol: "chevron.left", label: "Back to all cameras", part: .floating, action: onClose)
             // Sideways there's only room for one line.
             let words = height == .compact ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
             words {
@@ -206,16 +218,16 @@ struct ViewerView: View {
             .padding(.leading, 4)
             Spacer(minLength: 0)
             if let playback, isLookingBack {
-                PastButtons(playback: playback, hasOthers: store.models.count > 1, onClip: copy, onTogether: openTogether)
+                PastButtons(playback: playback, hasOthers: store.models.count > 1, onStar: star, onClip: copy, onTogether: openTogether)
             }
             if canListen, full?.hasSound == true {
-                RoundButton(symbol: wantsSound ? "speaker.wave.2.fill" : "speaker.slash.fill", label: "Sound", fill: nil) { wantsSound.toggle() }
+                RoundButton(symbol: wantsSound ? "speaker.wave.2.fill" : "speaker.slash.fill", label: "Sound", part: .floating) { wantsSound.toggle() }
                     .symbolEffect(.pulse, isActive: wantsSound && !speaker.isPlaying)
                     .accessibilityValue(!wantsSound ? "Off" : speaker.isPlaying ? "On" : "Starting")
             }
             // Last, for it to stay put while cameras with sound and without come and go
             if isTour {
-                RoundButton(symbol: "pause.rectangle.fill", label: "Stay on this camera", fill: nil) { isTour = false }.foregroundStyle(theme.accent)
+                RoundButton(symbol: "pause.rectangle.fill", label: "Stay on this camera", part: .floating) { isTour = false }.foregroundStyle(theme.accent)
             }
         }
         .padding(.leading, 12)
@@ -273,6 +285,13 @@ struct ViewerView: View {
         }
     }
 
+    private func star() {
+        guard let current, let playback, playback.isActive else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Moments.shared.add(current, at: playback.takenAt, picture: playback.picture)
+        store.recorder.say("Moment saved. Find it in the menu on the main screen.", symbol: "star.fill")
+    }
+
     private func copy(_ motion: Motion) {
         store.recorder.stop()
         clip = playback?.clip(of: motion, camera: current?.camera.name ?? "Camera")
@@ -295,7 +314,7 @@ struct ViewerView: View {
             withAnimation(.easeOut(duration: 0.3)) { showsBar = false }
         }
         while true {
-            try? await Task.sleep(for: .seconds(10))
+            try? await Task.sleep(for: .seconds(Taste.now.tour))
             let all = store.models
             guard !Task.isCancelled, let i = all.firstIndex(where: { $0.id == selection }) else { return }
             guard let next = (all[(i + 1)...] + all[..<i]).first(where: \.isLive) else { continue }
@@ -467,6 +486,7 @@ private struct CameraStrip: View {
                                         LiveVideo(stream: model.stream).opacity(model.isLive ? 1 : 0)
                                     }
                                     .aspectRatio(model.aspect, contentMode: .fit)
+                                    .tuned(model.id)
                                 }
                                 .frame(width: isShown ? 98 : 78, height: isShown ? 58 : 46)
                                 .clipShape(.rect(cornerRadius: isShown ? 14 : 12, style: .continuous))
@@ -640,7 +660,6 @@ private struct SpeedMenu: View, Equatable {
     let playback: Playback
     let hasEvents: Bool
     let onMove: () -> Void
-    @Environment(\.theme) private var theme
 
     nonisolated static func == (a: SpeedMenu, b: SpeedMenu) -> Bool { a.playback === b.playback && a.hasEvents == b.hasEvents }
 
@@ -661,8 +680,7 @@ private struct SpeedMenu: View, Equatable {
                 Text(Self.name(ofSpeed: playback.speed)).monospacedDigit()
             }
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(playback.speed == 1 && !playback.skipsQuiet ? .white : .black)
-            .pill(playback.speed == 1 && !playback.skipsQuiet ? .white.opacity(0.11) : theme.accent)
+            .pill(playback.speed == 1 && !playback.skipsQuiet ? .usual : .chosen)
         }
         .accessibilityLabel("Speed")
         .accessibilityValue(Self.name(ofSpeed: playback.speed) + (!playback.skipsQuiet ? "" : hasEvents ? ", skipping to events" : ", skipping to motion"))
@@ -675,16 +693,18 @@ private struct SpeedMenu: View, Equatable {
 private struct PastButtons: View {
     let playback: Playback
     let hasOthers: Bool
+    let onStar: () -> Void
     let onClip: (Motion) -> Void
     let onTogether: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
-            if let motion = playback.moving {
-                RoundButton(symbol: "square.and.arrow.up", label: "Save or send", fill: nil) { onClip(motion) }
+            if Taste.now.shows(.star) { RoundButton(symbol: "star.fill", label: "Save this moment", part: .floating, action: onStar) }
+            if let motion = playback.moving, Taste.now.shows(.share) {
+                RoundButton(symbol: "square.and.arrow.up", label: "Save or send", part: .floating) { onClip(motion) }
                     .transition(.scale(scale: 0.4).combined(with: .opacity))
             }
-            if hasOthers { RoundButton(symbol: "rectangle.split.2x2.fill", label: "With other cameras", fill: nil, action: onTogether) }
+            if hasOthers, Taste.now.shows(.together) { RoundButton(symbol: "rectangle.split.2x2.fill", label: "With other cameras", part: .floating, action: onTogether) }
         }
         .animation(.springy, value: playback.moving == nil)
     }
@@ -825,31 +845,35 @@ private struct ControlBar: View {
     @ViewBuilder private var capsule: some View {
         if playback.isActive {
             HStack(spacing: 7) {
-                RoundButton(symbol: "camera.fill", label: "Take photo", size: 46, action: onPhoto).disabled(!canCapture)
+                if taste.shows(.photo) { RoundButton(symbol: "camera.fill", label: "Take photo", size: 46, action: onPhoto).disabled(!canCapture) }
                 ButtonCapsule {
-                    skip("backward.end.fill", hasEvents ? "Previous event" : "Previous motion", isNext: false, fill: .clear)
+                    if taste.shows(.events) { skip("backward.end.fill", hasEvents ? "Previous event" : "Previous motion", isNext: false, part: .bare) }
                     gap
-                    back(44, fill: .clear)
-                    gap
+                    if taste.shows(.skips) {
+                        back(44, part: .bare)
+                        gap
+                    }
                     CapsulePlay(symbol: isPaused ? "play.fill" : "pause.fill", label: isPaused ? "Play" : "Pause", action: playOrPause)
                     gap
-                    forward(44, fill: .clear)
-                    gap
-                    skip("forward.end.fill", hasEvents ? "Next event" : "Next motion", isNext: true, fill: .clear)
+                    if taste.shows(.skips) {
+                        forward(44, part: .bare)
+                        gap
+                    }
+                    if taste.shows(.events) { skip("forward.end.fill", hasEvents ? "Next event" : "Next motion", isNext: true, part: .bare) }
                 }
-                RecordButton(isRecording: recorder.isRecording, canCapture: canCapture, size: 46, action: onRecord)
+                if showsRecord { RecordButton(isRecording: recorder.isRecording, canCapture: canCapture, size: 46, action: onRecord) }
             }
         } else {
             ButtonCapsule(height: 70) {
                 beside {
-                    RoundButton(symbol: "camera.fill", label: "Take photo", size: 50, fill: .clear, action: onPhoto).disabled(!canCapture)
-                    if !isBare { replay(50, fill: .clear) }
+                    if taste.shows(.photo) { RoundButton(symbol: "camera.fill", label: "Take photo", size: 50, part: .bare, action: onPhoto).disabled(!canCapture) }
+                    if !isBare, taste.shows(.replay) { replay(50, part: .bare) }
                 }
-                RecordButton(isRecording: recorder.isRecording, canCapture: canCapture, size: 58, action: onRecord)
+                if showsRecord { RecordButton(isRecording: recorder.isRecording, canCapture: canCapture, size: 58, action: onRecord) }
                 beside {
-                    if isBare { replay(50, fill: .clear) }
-                    if let talker { TalkButton(talker: talker, size: 50, onHold: onTalk) }
-                    if FloatingPicture.isPossible { float(50, fill: .clear) }
+                    if isBare, taste.shows(.replay) { replay(50, part: .bare) }
+                    if let talker, taste.shows(.talk) { TalkButton(talker: talker, size: 50, part: .bare, onHold: onTalk) }
+                    if hasFloat { float(50, part: .bare) }
                 }
             }
         }
@@ -862,8 +886,8 @@ private struct ControlBar: View {
 
     private var extras: [Extra] {
         var all: [Extra] = []
-        if FloatingPicture.isPossible { all.append(.float) }
-        if talker != nil { all.append(.talk) }
+        if hasFloat { all.append(.float) }
+        if talker != nil, taste.shows(.talk) { all.append(.talk) }
         return Array((all + [.events, .day]).prefix(2))
     }
 
@@ -871,21 +895,23 @@ private struct ControlBar: View {
         DialPanel { timeline } hub: { size in
             if playback.isActive {
                 HubPlay(symbol: isPaused ? "play.fill" : "pause.fill", label: isPaused ? "Play" : "Pause", size: size, action: playOrPause)
-            } else {
+            } else if showsRecord {
                 RecordButton(isRecording: recorder.isRecording, canCapture: canCapture, size: size, action: onRecord)
+            } else {
+                HubPlay(symbol: "gobackward", label: "Replay", size: size) { go(to: playback.now - Double(taste.replay)) }
             }
         } corner: { place in
             if playback.isActive {
                 switch place {
-                case .upperLeft: skip("backward.end.fill", hasEvents ? "Previous event" : "Previous motion", isNext: false, size: 52)
-                case .upperRight: skip("forward.end.fill", hasEvents ? "Next event" : "Next motion", isNext: true, size: 52)
-                case .lowerLeft: back(52)
-                case .lowerRight: forward(52)
+                case .upperLeft: if taste.shows(.events) { skip("backward.end.fill", hasEvents ? "Previous event" : "Previous motion", isNext: false, size: 52) }
+                case .upperRight: if taste.shows(.events) { skip("forward.end.fill", hasEvents ? "Next event" : "Next motion", isNext: true, size: 52) }
+                case .lowerLeft: if taste.shows(.skips) { back(52) }
+                case .lowerRight: if taste.shows(.skips) { forward(52) }
                 }
             } else {
                 switch place {
-                case .upperLeft: RoundButton(symbol: "camera.fill", label: "Take photo", size: 52, action: onPhoto).disabled(!canCapture)
-                case .lowerLeft: replay(52)
+                case .upperLeft: if taste.shows(.photo) { RoundButton(symbol: "camera.fill", label: "Take photo", size: 52, action: onPhoto).disabled(!canCapture) }
+                case .lowerLeft: if taste.shows(.replay) { replay(52) }
                 case .upperRight: extra(extras[0])
                 case .lowerRight: extra(extras[1])
                 }
@@ -907,14 +933,16 @@ private struct ControlBar: View {
     private var belowWheel: some View {
         HStack(spacing: 7) {
             if playback.isActive {
-                Button(action: onPhoto) { Image(systemName: "camera.fill").pill() }
-                    .buttonStyle(Press(depth: 0.92))
-                    .font(.subheadline.weight(.semibold))
-                    .disabled(!canCapture)
-                    .accessibilityLabel("Take photo")
+                if taste.shows(.photo) {
+                    Button(action: onPhoto) { Image(systemName: "camera.fill").pill() }
+                        .buttonStyle(Press(depth: 0.92))
+                        .font(.subheadline.weight(.semibold))
+                        .disabled(!canCapture)
+                        .accessibilityLabel("Take photo")
+                }
                 days(isPlain: true)
                 Spacer(minLength: 0)
-                RecordButton(isRecording: recorder.isRecording, canCapture: canCapture, size: 40, action: onRecord)
+                if showsRecord { RecordButton(isRecording: recorder.isRecording, canCapture: canCapture, size: 40, action: onRecord) }
                 Spacer(minLength: 0)
             } else {
                 days(isPlain: false, without: extras)
@@ -938,28 +966,30 @@ private struct ControlBar: View {
     @ViewBuilder private var liveButtons: some View {
         let size = isSmall ? 44.0 : 52.0
         beside {
-            RoundButton(symbol: "camera.fill", label: "Take photo", size: size, action: onPhoto).disabled(!canCapture)
-            if !isBare { replay(size) }
+            if taste.shows(.photo) { RoundButton(symbol: "camera.fill", label: "Take photo", size: size, action: onPhoto).disabled(!canCapture) }
+            if !isBare, taste.shows(.replay) { replay(size) }
         }
-        RecordButton(isRecording: recorder.isRecording, canCapture: canCapture, size: isSmall ? 44 : 74, action: onRecord)
+        if showsRecord { RecordButton(isRecording: recorder.isRecording, canCapture: canCapture, size: isSmall ? 44 : 74, action: onRecord) }
         beside {
-            if isBare { replay(size) }
-            if let talker { TalkButton(talker: talker, size: size, onHold: onTalk) }
-            if FloatingPicture.isPossible {
-                float(size)
-            }
+            if isBare, taste.shows(.replay) { replay(size) }
+            if let talker, taste.shows(.talk) { TalkButton(talker: talker, size: size, onHold: onTalk) }
+            if hasFloat { float(size) }
         }
     }
 
-    private func float(_ size: Double, fill: Color = .white.opacity(0.11)) -> some View {
-        RoundButton(symbol: "pip.enter", label: "Floating picture", size: size, fill: fill, action: onFloat).disabled(!canCapture)
+    private func float(_ size: Double, part: ButtonPart = .usual) -> some View {
+        RoundButton(symbol: "pip.enter", label: "Floating picture", size: size, part: part, action: onFloat).disabled(!canCapture)
     }
 
     /// Neither a microphone nor a floating picture to go on the other side.
-    private var isBare: Bool { talker == nil && !FloatingPicture.isPossible }
+    private var isBare: Bool { (talker == nil || !taste.shows(.talk)) && !hasFloat }
+    private var hasFloat: Bool { FloatingPicture.isPossible && taste.shows(.float) }
+    /// There has to be a way to stop one, too.
+    private var showsRecord: Bool { taste.shows(.record) || recorder.isRecording }
+    private var taste: Taste { Taste.now }
 
-    private func replay(_ size: Double, fill: Color = .white.opacity(0.11)) -> some View {
-        RoundButton(symbol: "gobackward.30", label: "Replay the last 30 seconds", size: size, fill: fill) { go(to: playback.now - 30) }
+    private func replay(_ size: Double, part: ButtonPart = .usual) -> some View {
+        RoundButton(symbol: "gobackward.\(taste.replay)", label: "Replay the last \(taste.replay) seconds", size: size, part: part) { go(to: playback.now - Double(taste.replay)) }
     }
 
     @ViewBuilder private func beside<Buttons: View>(@ViewBuilder _ buttons: () -> Buttons) -> some View {
@@ -968,20 +998,29 @@ private struct ControlBar: View {
 
     @ViewBuilder private var pastButtons: some View {
         let size = 44.0
-        RoundButton(symbol: "camera.fill", label: "Take photo", size: size, fill: .clear, action: onPhoto).disabled(!canCapture)
+        if taste.shows(.photo) {
+            RoundButton(symbol: "camera.fill", label: "Take photo", size: size, part: .quiet, action: onPhoto).disabled(!canCapture)
+        }
         gap
-        skip("backward.end.fill", hasEvents ? "Previous event" : "Previous motion", isNext: false)
+        if taste.shows(.events) {
+            skip("backward.end.fill", hasEvents ? "Previous event" : "Previous motion", isNext: false)
+            gap
+        }
+        if taste.shows(.skips) {
+            back(size)
+            gap
+        }
+        RoundButton(symbol: isPaused ? "play.fill" : "pause.fill", label: isPaused ? "Play" : "Pause", size: isSmall ? 44 : 74, part: .main, action: playOrPause)
         gap
-        back(size)
-        gap
-        RoundButton(symbol: isPaused ? "play.fill" : "pause.fill", label: isPaused ? "Play" : "Pause", size: isSmall ? 44 : 74, fill: theme.accent, action: playOrPause)
-            .foregroundStyle(.black)
-        gap
-        forward(size)
-        gap
-        skip("forward.end.fill", hasEvents ? "Next event" : "Next motion", isNext: true)
-        gap
-        RecordButton(isRecording: recorder.isRecording, canCapture: canCapture, size: 40, action: onRecord)
+        if taste.shows(.skips) {
+            forward(size)
+            gap
+        }
+        if taste.shows(.events) {
+            skip("forward.end.fill", hasEvents ? "Next event" : "Next motion", isNext: true)
+            gap
+        }
+        if showsRecord { RecordButton(isRecording: recorder.isRecording, canCapture: canCapture, size: 40, action: onRecord) }
     }
 
     private var isPaused: Bool { ![.loading, .playing].contains(playback.state) }
@@ -992,19 +1031,19 @@ private struct ControlBar: View {
         playback.pause()
     }
 
-    private func back(_ size: Double, fill: Color = .white.opacity(0.11)) -> some View {
-        RoundButton(symbol: "gobackward.10", label: "Back 10 seconds", size: size, fill: fill) { go(to: playback.position - 10) }
+    private func back(_ size: Double, part: ButtonPart = .usual) -> some View {
+        RoundButton(symbol: "gobackward.\(taste.back)", label: "Back \(taste.back) seconds", size: size, part: part) { go(to: playback.position - Double(taste.back)) }
     }
 
-    private func forward(_ size: Double, fill: Color = .white.opacity(0.11)) -> some View {
-        RoundButton(symbol: "goforward.10", label: "Forward 10 seconds", size: size, fill: fill) { go(to: playback.position + 10) }
+    private func forward(_ size: Double, part: ButtonPart = .usual) -> some View {
+        RoundButton(symbol: "goforward.\(taste.forward)", label: "Forward \(taste.forward) seconds", size: size, part: part) { go(to: playback.position + Double(taste.forward)) }
     }
 
     @ViewBuilder private var gap: some View { if !isSmall { Spacer(minLength: 0) } }
 
-    private func skip(_ symbol: String, _ label: String, isNext: Bool, size: Double = 44, fill: Color = .white.opacity(0.11)) -> some View {
+    private func skip(_ symbol: String, _ label: String, isNext: Bool, size: Double = 44, part: ButtonPart = .usual) -> some View {
         let time = playback.motion(isNext)
-        return RoundButton(symbol: symbol, label: label, size: size, fill: fill) { if let time { go(to: time) } }.disabled(time == nil)
+        return RoundButton(symbol: symbol, label: label, size: size, part: part) { if let time { go(to: time) } }.disabled(time == nil)
     }
 
     private var eventsSymbol: String {
@@ -1028,8 +1067,8 @@ private struct ControlBar: View {
             if !hidden.contains(.events) {
                 Button { showsMotion = true } label: {
                     let isPicky = !playback.chosen.isEmpty
-                    let label = Label(hasEvents ? "Events" : "Motion", systemImage: eventsSymbol).foregroundStyle(isPicky ? .black : .white)
-                    Group { if isPlain { label.labelStyle(.iconOnly) } else { label } }.pill(isPicky ? theme.accent : .white.opacity(0.11))
+                    let label = Label(hasEvents ? "Events" : "Motion", systemImage: eventsSymbol)
+                    Group { if isPlain { label.labelStyle(.iconOnly) } else { label } }.pill(isPicky ? .chosen : .usual)
                 }
                 .accessibilityValue(playback.chosen.isEmpty ? "" : "Only some kinds")
             }
@@ -1042,8 +1081,8 @@ private struct ControlBar: View {
     @ViewBuilder private var liveButton: some View {
         if playback.isActive {
             HStack(spacing: 8) {
-                SpeedMenu(playback: playback, hasEvents: hasEvents, onMove: onMove).equatable()
-                Button(action: onLive) { Text("Go live").foregroundStyle(.black).pill(.live) }
+                if taste.shows(.speed) { SpeedMenu(playback: playback, hasEvents: hasEvents, onMove: onMove).equatable() }
+                Button(action: onLive) { Text("Go live").pill(.live) }
                     .buttonStyle(Press(depth: 0.92))
                     .font(.subheadline.weight(.bold))
             }
@@ -1061,7 +1100,7 @@ private struct ControlBar: View {
     /// From a little before, to see how it began.
     private func open(_ motion: Motion) {
         zoom = BarZoom.fitting(motion.span.end.timeIntervalSince(motion.span.start))
-        go(to: motion.span.start - 3)
+        go(to: motion.span.start - Double(taste.leadIn))
     }
 
     private func go(to time: Date) {

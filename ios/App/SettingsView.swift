@@ -26,10 +26,16 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    NavigationLink { SetupsPage(theme: theme) } label: { Label("Ready-made setups", systemImage: "wand.and.stars") }
+                    NavigationLink { CustomPage(store: store, theme: theme, look: look) } label: { Label("Make it yours", systemImage: "slider.horizontal.3") }
+                }
+                .listRowBackground(theme.surface)
                 Section("Look") { LookPicker(chosen: $look, theme: theme) }
                     .listRowBackground(theme.surface)
                 Section("Theme") {
                     ThemePicker(chosen: $themeID)
+                    OwnThemeRow(chosen: $themeID)
                     Toggle("Match the app icon", isOn: $matchesIcon).tint(theme.switchTint)
                 }
                 .listRowBackground(theme.surface)
@@ -121,6 +127,8 @@ struct SettingsView: View {
         }
         .tint(theme.accent)
         .environment(\.theme, theme)
+        .environment(\.look, look)
+        .lettered(look)
         .preferredColorScheme(.dark)
         .onChange(of: themeID) { setIcon() }
         .onChange(of: matchesIcon) { setIcon() }
@@ -201,7 +209,7 @@ private struct PlaybackBarSection: View {
 }
 
 /// What it is if nothing's chosen, the accents, and any colour at all.
-private struct Swatches: View {
+struct Swatches: View {
     @Binding var chosen: String
     let own: Color
     let ownName: String
@@ -247,11 +255,26 @@ private struct Swatches: View {
     }
 }
 
-private extension Paint {
+extension Paint {
     init(_ colour: Color) {
         var (red, green, blue): (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
         UIColor(colour).getRed(&red, green: &green, blue: &blue, alpha: nil)
         self.init(red: red, green: green, blue: blue)
+    }
+}
+
+/// Any colour, made dark enough to be behind everything.
+private struct OwnThemeRow: View {
+    @Binding var chosen: String
+
+    var body: some View {
+        let theme = Theme.named(chosen)
+        ColorPicker(selection: Binding { theme.isOwn ? theme.background : Color(hex: 0x1D2B3A) } set: { chosen = Theme.id(own: Paint($0)) }, supportsOpacity: false) {
+            HStack {
+                Text("Your own background")
+                if theme.isOwn { Image(systemName: "checkmark").font(.footnote.weight(.bold)).foregroundStyle(.tint) }
+            }
+        }
     }
 }
 

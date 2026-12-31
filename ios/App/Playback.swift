@@ -306,6 +306,19 @@ import UIKit
         return motion.last { ($0.span.start - 4...$0.span.end + 4).contains(position) }
     }
 
+    /// Whether single pictures can be had from anywhere in it
+    var canLapse: Bool { source.canPeek }
+
+    /// One picture for every quarter of an hour that was recorded.
+    func lapse(of day: Date) -> Lapse? {
+        guard canLapse else { return nil }
+        let start = NVRTime.startOfDay(day), latest = now - 60
+        let times = (0..<96).map { start + (Double($0) + 0.5) * 900 }.filter { time in
+            time < latest && footage.contains { $0.start <= time && time < $0.end - 5 }
+        }
+        return Lapse(source: source, channel: channel, times: times)
+    }
+
     // MARK: What there is
 
     func prepare() async {
@@ -485,7 +498,7 @@ import UIKit
     func motion(_ isNext: Bool) -> Date? {
         let found = isNext ? motion.next(after: position) : motion.previous(before: position)
         // A little before, to see how it began.
-        return found.map { $0.span.start - 3 }
+        return found.map { $0.span.start - Double(Taste.now.leadIn) }
     }
 
     func motion(on day: Date) -> [Motion] {
@@ -655,7 +668,7 @@ import UIKit
     private func skipQuiet() {
         guard skipsQuiet, !motion.isEmpty, motion.isQuiet(at: position), skippedTo.map({ position > $0 }) ?? true else { return }
         if let next = motion.next(after: position)?.span.start {
-            play(from: next - 3)
+            play(from: next - Double(Taste.now.leadIn))
             skippedTo = next
         } else if looked.contains(NVRTime.startOfDay(now)) {
             onCaughtUp()
@@ -744,31 +757,41 @@ import UIKit
 
 /// Times as shown to people.
 enum TimeText {
-    private static func formatter(_ template: String) -> DateFormatter {
+    /// Whether it's 13:00 or 1 PM
+    static var clock = ClockStyle.phone { didSet { if clock != oldValue { made = [:] } } }
+    private static var made: [String: DateFormatter] = [:]
+
+    private static func formatter(_ template: String, isHere: Bool = false) -> DateFormatter {
+        let key = isHere ? template + "here" : template
+        if let formatter = made[key] { return formatter }
         let formatter = DateFormatter()
         formatter.calendar = NVRTime.calendar
-        formatter.timeZone = NVRTime.zone
-        formatter.setLocalizedDateFormatFromTemplate(template)
+        formatter.timeZone = isHere ? .current : NVRTime.zone
+        // "j" is whichever the phone is set to.
+        let hours = clock == .phone ? "j" : clock == .twelve ? "ha" : "HH"
+        formatter.setLocalizedDateFormatFromTemplate(template.replacingOccurrences(of: "j", with: hours))
+        made[key] = formatter
         return formatter
     }
 
-    private static let seconds = formatter("jmmss"), minutes = formatter("jmm"), days = formatter("EEEdMMM"), weekdays = formatter("EEE"), hours = formatter("j"), numbers = formatter("d")
-
-    static func time(_ date: Date) -> String { seconds.string(from: date) }
+    static func time(_ date: Date) -> String { formatter("jmmss").string(from: date) }
     /// Only the hour.
-    static func hour(_ date: Date) -> String { hours.string(from: date) }
-    static func number(ofDay date: Date) -> String { numbers.string(from: date) }
-    static func weekday(_ date: Date) -> String { weekdays.string(from: date) }
-    static func short(_ date: Date) -> String { minutes.string(from: date) }
+    static func hour(_ date: Date) -> String { formatter("j").string(from: date) }
+    static func number(ofDay date: Date) -> String { formatter("d").string(from: date) }
+    static func weekday(_ date: Date) -> String { formatter("EEE").string(from: date) }
+    static func short(_ date: Date) -> String { formatter("jmm").string(from: date) }
+    /// By the phone's clock, for times that aren't a recorder's
+    static func here(_ date: Date, seconds: Bool = false) -> String { formatter(seconds ? "jmmss" : "jmm", isHere: true).string(from: date) }
+    static func today(_ date: Date) -> String { formatter("EEEEdMMMM", isHere: true).string(from: date) }
 
     /// Without the seconds, and with the day if it isn't today.
     static func brief(_ date: Date, now: Date) -> String {
-        NVRTime.calendar.isDate(date, inSameDayAs: now) ? short(date) : weekdays.string(from: date) + " " + short(date)
+        NVRTime.calendar.isDate(date, inSameDayAs: now) ? short(date) : weekday(date) + " " + short(date)
     }
 
     static func day(_ date: Date, now: Date) -> String {
         if NVRTime.calendar.isDate(date, inSameDayAs: now) { return "Today" }
         if NVRTime.calendar.isDate(date, inSameDayAs: now - 86400) { return "Yesterday" }
-        return days.string(from: date)
+        return formatter("EEEdMMM").string(from: date)
     }
 }

@@ -13,6 +13,7 @@ struct MotionList: View {
     @State private var isSlow = false
     @State private var isLooking = true
     @State private var clip: Clip?
+    @State private var lapse: Lapse?
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
 
@@ -39,6 +40,15 @@ struct MotionList: View {
         .foregroundStyle(.white)
         .tint(theme.accent)
         .clip($clip, from: playback, frigate: frigate)
+        .sheet(isPresented: Binding { lapse != nil } set: { if !$0 { lapse = nil } }) {
+            if let lapse {
+                LapseView(lapse: lapse, camera: camera, cameraID: playback.id, day: TimeText.day(day, now: playback.now)) { time in
+                    self.lapse = nil
+                    onPick(Motion(span: Footage(start: time + Double(Taste.now.leadIn), end: time + Double(Taste.now.leadIn) + 600)))
+                }
+                .environment(\.theme, theme)
+            }
+        }
         .presentationDetents([.large])
         .presentationCornerRadius(36)
         .preferredColorScheme(.dark)
@@ -66,7 +76,10 @@ struct MotionList: View {
                 Text(camera).font(.subheadline).foregroundStyle(Color.quiet).lineLimit(1)
             }
             Spacer(minLength: 8)
-            RoundButton(symbol: "xmark", label: "Done", size: 44, fill: nil) { dismiss() }
+            if playback.canLapse {
+                RoundButton(symbol: "timelapse", label: "Time-lapse of the day", size: 44, part: .floating) { lapse = playback.lapse(of: day) }
+            }
+            RoundButton(symbol: "xmark", label: "Done", size: 44, part: .floating) { dismiss() }
         }
         .padding(.leading, 20)
         .padding(.trailing, 16)
@@ -177,7 +190,7 @@ struct MotionList: View {
                 Text(text).foregroundStyle(isOn ? .black : .white)
             }
             .font(.subheadline.weight(.semibold))
-            .pill(isOn ? kind.map(theme.hue(of:)) ?? theme.accent : theme.surface)
+            .pill(coloured: isOn ? kind.map(theme.hue(of:)) ?? theme.accent : theme.surface)
         }
         .buttonStyle(Press(depth: 0.92))
         .accessibilityAddTraits(isOn ? .isSelected : [])
@@ -185,7 +198,7 @@ struct MotionList: View {
 }
 
 /// The days there may be something from, the latest at the end.
-private struct DayStrip: View {
+struct DayStrip: View {
     @Binding var day: Date
     let now: Date
     @Namespace private var space
@@ -232,7 +245,7 @@ private struct DayStrip: View {
 
 /// The day at a glance: a dot for each thing that moved, over the hour it did.
 /// Touching an hour goes to it in the list.
-private struct DayChart: View {
+struct DayChart: View {
     static let most = 7
     let hours: [[Motion.Kind]]
     let day: Date

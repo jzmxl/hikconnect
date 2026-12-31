@@ -490,6 +490,238 @@ final class CamerasUITests: XCTestCase {
         }
     }
 
+    /// Starts the app with some of the choices made already.
+    private func start(liking taste: String, _ others: [String] = []) {
+        app.terminate()
+        app.launchArguments = ["-taste", "<" + Data(taste.utf8).map { String(format: "%02x", $0) }.joined() + ">"] + others
+        app.launch()
+        XCTAssert(camera(1).waitForExistence(timeout: 15))
+        sleep(3)
+    }
+
+    private func find(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        for _ in 0..<10 where !(element.exists && element.isHittable) { app.swipeUp() }
+        XCTAssert(element.exists && element.isHittable, "can't find it", file: file, line: line)
+    }
+
+    private func goBack() { app.navigationBars.buttons.firstMatch.tap() }
+
+    func testSetups() {
+        signIn()
+        for name in ["Control room", "TV remote", "Clear glass", "Night drive", "Sky", "Paper", "Bare", "Usual"] {
+            openSettings()
+            app.buttons["Ready-made setups"].tap()
+            let card = app.buttons["setup-\(name)"]
+            XCTAssert(card.waitForExistence(timeout: 5), name)
+            find(card)
+            card.tap()
+            sleep(1)
+            XCTAssert(card.isSelected, name)
+            if name == "Control room" { shot("cu setups") }
+            goBack()
+            app.buttons["Done"].tap()
+            sleep(3)
+            shot("cu \(name) wall")
+            XCTAssert(camera(1).label.contains("Drive"), "\(name): \(camera(1).label)")
+            camera(1).tap()
+            sleep(3)
+            shot("cu \(name) live")
+            dragBack(200)
+            sleep(3)
+            if !app.buttons["Back to all cameras"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).tap() }
+            sleep(1)
+            shot("cu \(name) playing")
+            app.buttons["Back to all cameras"].tap()
+            sleep(1)
+        }
+    }
+
+    func testMakingItYours() {
+        signIn()
+        // What the buttons are made of, on the bars they were drawn for
+        for (look, bar) in [("solid", "drum"), ("glass", "lens"), ("metal", "drum"), ("metal", "dial"), ("lit", "wave"), ("lit", "dial"), ("line", "lens")] {
+            start(liking: "{\"buttons\":\"\(look)\"}", ["-barStyle", bar])
+            openFirstCamera()
+            shot("cu buttons \(look) \(bar) live")
+            checkButtons(["Take photo", "Record", "Replay the last 30 seconds"], look)
+            app.buttons["Replay the last 30 seconds"].tap()
+            XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 10))
+            sleep(2)
+            shot("cu buttons \(look) \(bar)")
+            checkButtons(["Take photo", "Record", "Back 10 seconds", "Forward 10 seconds", "Previous motion", "Next motion", "Pause", "Go live", "day"], look)
+        }
+        // Other choices, all at once
+        start(liking: "{\"columns\":3,\"shape\":\"square\",\"names\":\"tag\",\"corner\":40,\"gap\":14,\"margin\":20,\"edge\":\"live\",\"letters\":\"rounded\",\"headline\":\"time\",\"clock\":\"twentyFour\",\"back\":30,\"forward\":60,\"replay\":15,\"hidden\":[\"photo\",\"events\"],\"hidesAfter\":5}")
+        shot("cu many wall")
+        XCTAssertEqual(camera(1).frame.minY, camera(3).frame.minY, accuracy: 1)
+        XCTAssertFalse(app.buttons["Smaller pictures"].exists)
+        camera(1).tap()
+        XCTAssert(app.buttons["Replay the last 15 seconds"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Take photo"].exists)
+        XCTAssert(app.buttons["Replay the last 15 seconds"].waitForNonExistence(timeout: 12), "the controls stayed")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
+        XCTAssert(app.buttons["Replay the last 15 seconds"].waitForExistence(timeout: 5))
+        app.buttons["Replay the last 15 seconds"].tap()
+        XCTAssert(app.buttons["Back 30 seconds"].waitForExistence(timeout: 10))
+        XCTAssert(app.buttons["Forward 60 seconds"].exists)
+        XCTAssertFalse(app.buttons["Next motion"].exists)
+        shot("cu many playing")
+        start(liking: "{\"names\":\"below\",\"letters\":\"serif\",\"headline\":\"own\",\"ownHeadline\":\"Home sweet home\",\"backdrop\":\"sky\",\"corner\":8,\"lead\":\"off\"}")
+        shot("cu names below")
+        app.launchArguments = []
+        app.terminate()
+        app.launch()
+        waitFor(camera(1), label: "Drive, Live")
+
+        // Changed in Settings, and there from then on
+        openSettings()
+        app.buttons["Make it yours"].tap()
+        XCTAssert(app.navigationBars["Make it yours"].waitForExistence(timeout: 5))
+        sleep(1)
+        shot("cu make it yours")
+        for page in ["Camera wall", "Lettering and clock", "Event colours", "Watching", "Playback", "Which buttons to show", "Bedside"] {
+            let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", page)).firstMatch
+            row.tap()
+            XCTAssert(app.navigationBars[page].waitForExistence(timeout: 5), page)
+            sleep(1)
+            shot("cu page \(page)")
+            goBack()
+            XCTAssert(app.navigationBars["Make it yours"].waitForExistence(timeout: 5))
+        }
+        let camera = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Drive'")).firstMatch
+        find(camera)
+        camera.tap()
+        XCTAssert(app.sliders["Colour"].waitForExistence(timeout: 5))
+        app.sliders["Colour"].adjust(toNormalizedSliderPosition: 0)
+        app.switches["Mirror it"].switches.firstMatch.tap()
+        sleep(2)
+        shot("cu page picture")
+        goBack()
+        app.swipeDown()
+        app.swipeDown()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Buttons'")).firstMatch.tap()
+        XCTAssert(app.buttons["buttons-line"].waitForExistence(timeout: 5))
+        shot("cu page Buttons")
+        app.buttons["buttons-line"].tap()
+        XCTAssert(app.buttons["buttons-line"].isSelected)
+        goBack()
+        goBack()
+        app.buttons["Done"].tap()
+        sleep(1)
+        shot("cu grey and mirrored")
+        openFirstCamera()
+        sleep(1)
+        shot("cu grey and mirrored, open")
+        XCTAssertFalse(isColourful(colours()), "still in colour: \(colours())")
+        app.terminate()
+        app.launch()
+        waitFor(self.camera(1), label: "Drive, Live")
+        openSettings()
+        app.buttons["Make it yours"].tap()
+        XCTAssert(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Buttons' AND label CONTAINS 'Outline'")).firstMatch.waitForExistence(timeout: 5), "it wasn't kept")
+        // And back as it was
+        let reset = app.buttons["Put these back to how they were"]
+        find(reset)
+        reset.tap()
+        app.buttons["Put them back"].tap()
+        sleep(1)
+        find(camera)
+        camera.tap()
+        find(app.buttons["Show it as it comes"])
+        app.buttons["Show it as it comes"].tap()
+        goBack()
+        goBack()
+        app.buttons["Done"].tap()
+        openFirstCamera()
+        sleep(1)
+        XCTAssert(isColourful(colours()), "no colour: \(colours())")
+    }
+
+    private func choose(fromMenu name: String) {
+        app.buttons["Arrange"].tap()
+        let item = app.buttons[name]
+        XCTAssert(item.waitForExistence(timeout: 5), name)
+        sleep(1)
+        item.tap()
+    }
+
+    func testEverythingElse() {
+        signIn()
+        // On every camera, and to one of them
+        app.buttons["Arrange"].tap()
+        sleep(1)
+        shot("cu menu")
+        app.buttons["Events on every camera"].tap()
+        let events = app.buttons.matching(identifier: "everything")
+        XCTAssert(events.firstMatch.waitForExistence(timeout: 20))
+        sleep(6)
+        shot("cu events")
+        XCTAssertGreaterThan(events.count, 2)
+        events.element(boundBy: 1).tap()
+        XCTAssert(app.staticTexts["recorded-time"].waitForExistence(timeout: 15))
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 10))
+        // Kept, and come back to
+        let kept = shownTime()
+        app.buttons["Save this moment"].tap()
+        sleep(1)
+        shot("cu moment saved")
+        // The day in a few seconds
+        app.buttons.matching(NSPredicate(format: "label == 'Motion' OR label == 'Events'")).firstMatch.tap()
+        let lapse = app.buttons["Time-lapse of the day"]
+        XCTAssert(lapse.waitForExistence(timeout: 10))
+        lapse.tap()
+        XCTAssert(app.staticTexts["lapse-time"].waitForExistence(timeout: 40))
+        sleep(10)
+        shot("cu time-lapse")
+        app.buttons["Save the video"].tap()
+        allow()
+        XCTAssert(app.staticTexts["Video saved to Photos"].waitForExistence(timeout: 30))
+        app.buttons["Play from here"].tap()
+        XCTAssert(app.staticTexts["recorded-time"].waitForExistence(timeout: 15))
+        app.buttons["Back to all cameras"].tap()
+        sleep(1)
+        choose(fromMenu: "Saved moments")
+        let moment = app.buttons["moment"].firstMatch
+        XCTAssert(moment.waitForExistence(timeout: 5))
+        sleep(1)
+        shot("cu moments")
+        moment.tap()
+        XCTAssert(app.staticTexts["recorded-time"].waitForExistence(timeout: 15))
+        sleep(2)
+        XCTAssertLessThan(abs(shownTime() - kept), 25)
+        app.buttons["Back to all cameras"].tap()
+        sleep(1)
+        choose(fromMenu: "Camera health")
+        XCTAssert(app.navigationBars["Camera health"].waitForExistence(timeout: 5))
+        sleep(8)
+        shot("cu health")
+        XCTAssert(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'pictures a second'")).firstMatch.exists
+            || app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'pictures a second'")).firstMatch.exists)
+        app.buttons["Done"].tap()
+        sleep(1)
+        choose(fromMenu: "Bedside")
+        XCTAssert(app.staticTexts["bedside-time"].waitForExistence(timeout: 5))
+        sleep(2)
+        shot("cu bedside")
+        sleep(8)
+        shot("cu bedside, dim")
+        app.staticTexts["bedside-time"].tap()
+        XCTAssert(app.buttons["Close"].waitForExistence(timeout: 5))
+        app.buttons["Close"].tap()
+        XCTAssert(camera(1).waitForExistence(timeout: 5))
+        // Away for a few hours, as far as it knows
+        app.terminate()
+        app.launchArguments = ["-leftAt", "\(Date.now.timeIntervalSinceReferenceDate - 5 * 3600)"]
+        app.launch()
+        XCTAssert(app.buttons["away"].waitForExistence(timeout: 15))
+        waitFor(app.buttons["away"], label: "[0-9]+ events? while you were away.*", 40)
+        sleep(3)
+        shot("cu away")
+        app.buttons["Dismiss"].tap()
+        XCTAssert(app.buttons["away"].waitForNonExistence(timeout: 5))
+        app.launchArguments = []
+    }
+
     func testSliderStyles() {
         signIn()
         // Chosen in Settings

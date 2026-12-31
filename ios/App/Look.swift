@@ -6,14 +6,23 @@ enum Look: String, CaseIterable {
     case bold
     /// The same, lit by what the cameras see.
     case glow
-    /// Pictures edge to edge, like a wall of monitors.
+    /// Pictures edge to edge, and little else.
     case simple
+    /// A guard's desk: screens side by side that say what a recorder says.
+    case monitor
 
     static let key = "style"
     var name: String { rawValue.capitalized }
-    var gap: Double { self == .simple ? 3 : 10 }
-    var margin: Double { self == .simple ? 0 : 12 }
-    var corner: Double { self == .simple ? 0 : 24 }
+    /// Whether its pictures reach both sides of the screen, unless something else was chosen
+    var isWhole: Bool { self == .simple || self == .monitor }
+    var ownGap: Double { self == .monitor ? 2 : isWhole ? 3 : 10 }
+    var ownMargin: Double { isWhole ? 0 : 12 }
+    var ownCorner: Double { isWhole ? 0 : 24 }
+    @MainActor var gap: Double { Taste.now.gap ?? ownGap }
+    @MainActor var margin: Double { Taste.now.margin ?? ownMargin }
+    @MainActor var corner: Double { Taste.now.corner ?? ownCorner }
+    /// For cards and the like
+    func corner(of usual: Double) -> Double { self == .monitor ? 3 : usual }
 }
 
 extension EnvironmentValues {
@@ -58,7 +67,10 @@ struct Backdrop: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        theme.background
+        ZStack {
+            theme.background
+            if Taste.now.backdrop == .sky { SkyOutside() }
+        }
             .overlay {
                 LinearGradient(stops: [.init(color: theme.accent.opacity(theme.hint.wash), location: 0),
                                        .init(color: theme.accent.opacity(theme.hint.wash * 0.3), location: 0.3),
@@ -66,6 +78,21 @@ struct Backdrop: View {
             }
             .ignoresSafeArea()
     }
+}
+
+/// The sky as it is about now, dark enough for white words on it.
+private struct SkyOutside: View {
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { moment in
+            let sky = Sun.sky(on: moment.date)
+            let high = colour(sky.high), low = colour(sky.low)
+            LinearGradient(stops: [.init(color: high, location: 0), .init(color: low, location: 0.55), .init(color: low.opacity(0.35), location: 1)], startPoint: .top, endPoint: .bottom)
+                .overlay { Color.black.opacity(0.42) }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func colour(_ parts: (Double, Double, Double)) -> Color { Color(red: parts.0, green: parts.1, blue: parts.2) }
 }
 
 /// The light a camera's picture casts on the wall behind it. It's grey when the
@@ -138,15 +165,19 @@ struct LookPicker: View {
     }
 
     private func drawing(_ look: Look) -> some View {
-        let isSimple = look == .simple
+        let isSimple = look.isWhole
         let picture = RoundedRectangle(cornerRadius: isSimple ? 0 : 6).fill(look == .glow ? theme.accent.opacity(0.42) : Color.white.opacity(0.2))
         return VStack(spacing: isSimple ? 1.5 : 4) {
-            Capsule().fill(.white).frame(width: 44, height: 7)
+            RoundedRectangle(cornerRadius: look == .monitor ? 0 : 3.5).fill(look == .monitor ? theme.accent : .white).frame(width: 44, height: look == .monitor ? 5 : 7)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, isSimple ? 8 : 2)
                 .padding(.bottom, 4)
-            picture
-            if isSimple { picture } else { HStack(spacing: 4) { picture; picture } }
+            if look == .monitor {
+                ForEach(0..<3, id: \.self) { _ in HStack(spacing: 1.5) { screen; screen } }
+            } else {
+                picture
+                if isSimple { picture } else { HStack(spacing: 4) { picture; picture } }
+            }
         }
         .padding(isSimple ? 0 : 7)
         .padding(.top, isSimple ? 11 : 4)
@@ -154,5 +185,11 @@ struct LookPicker: View {
             LinearGradient(colors: [look == .glow ? theme.accent.opacity(0.4) : .clear, .clear], startPoint: .top, endPoint: .bottom)
         }
         .background(theme.background)
+    }
+
+    private var screen: some View {
+        Rectangle().fill(.white.opacity(0.16))
+            .overlay(alignment: .topLeading) { Rectangle().fill(.white.opacity(0.7)).frame(width: 11, height: 1.5).padding(3) }
+            .overlay(alignment: .bottomTrailing) { Circle().fill(Color.live).frame(width: 3, height: 3).padding(3) }
     }
 }
