@@ -5,15 +5,16 @@ import Foundation
 final class NVRWeb: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let login: NVRLogin
     private var keyframesWork = true
-    private lazy var session: URLSession = {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 5
-        return URLSession(configuration: configuration, delegate: self, delegateQueue: .main)
-    }()
+    private let session: WebSession
 
-    init(login: NVRLogin) { self.login = login }
+    init(login: NVRLogin) {
+        self.login = login
+        session = WebSession(host: login.address.host, port: login.address.httpPort, timeout: 5)
+        super.init()
+        session.use(self)
+    }
 
-    func close() { session.invalidateAndCancel() }
+    func close() { session.close() }
 
     func cameras() async -> [Camera] {
         guard let (data, response) = try? await session.data(from: login.address.channelListURL),

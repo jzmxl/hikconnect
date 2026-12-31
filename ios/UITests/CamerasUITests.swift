@@ -100,6 +100,7 @@ final class CamerasUITests: XCTestCase {
         app.launchEnvironment["REOLINK_SERVER"] = "127.0.0.1"
         app.launchEnvironment["EZVIZ_SERVER"] = "http://127.0.0.1"
         app.launchEnvironment["TALK_TONE"] = "1"
+        app.launchEnvironment["TAILNET_CONTROL"] = "http://127.0.0.1:8099"
         if Self.isAfresh { app.launchEnvironment["START_AFRESH"] = "1" }
         app.launch()
         (Self.isAfresh, app.launchEnvironment["START_AFRESH"]) = (false, nil)
@@ -453,6 +454,79 @@ final class CamerasUITests: XCTestCase {
     }
 
     /// Who and what Frigate saw, on the one camera it's set up for.
+    /// How many devices are in the pretend Tailscale account at the moment. Home always is.
+    private func devicesOnTailscale() -> String {
+        let done = expectation(description: "account")
+        var body = ""
+        URLSession.shared.dataTask(with: URL(string: "http://127.0.0.1:8099/open")!) { data, _, _ in
+            body = String(decoding: data ?? Data(), as: UTF8.self)
+            done.fulfill()
+        }.resume()
+        wait(for: [done], timeout: 20)
+        return body
+    }
+
+    private func waitForDevicesOnTailscale(_ count: String, _ why: String) {
+        for _ in 0..<40 where devicesOnTailscale() != count { sleep(1) }
+        XCTAssertEqual(devicesOnTailscale(), count, why)
+    }
+
+    func testTailscale() {
+        signIn()
+        waitForDevicesOnTailscale("1", "home isn't ready, or the app uses Tailscale without being asked")
+        openSettings()
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Tailscale'")).firstMatch
+        for _ in 0..<8 where !(row.exists && row.isHittable) { app.swipeUp() }
+        row.tap()
+        let use = app.switches["tailscale"].firstMatch
+        XCTAssert(use.waitForExistence(timeout: 5))
+        use.switches.firstMatch.exists ? use.switches.firstMatch.tap() : use.tap()
+        let begin = app.buttons["Sign in to Tailscale"]
+        XCTAssert(begin.waitForExistence(timeout: 30))
+        shot("ts asked to sign in")
+        begin.tap()
+        // iOS asks first
+        let go = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Continue"]
+        if go.waitForExistence(timeout: 10) { go.tap() }
+        // Opening the page is all it takes here, and then it goes away by itself.
+        XCTAssert(app.staticTexts["Signed in"].waitForExistence(timeout: 40))
+        XCTAssert(app.buttons["Sign out"].waitForExistence(timeout: 20))
+        shot("ts signed in")
+        app.navigationBars.buttons.firstMatch.tap()
+
+        // An NVR that this Mac can't get to in any other way
+        let add = app.buttons["Add a recorder"]
+        for _ in 0..<6 where !(add.exists && add.isHittable) { app.swipeUp() }
+        add.tap()
+        app.buttons["Hikvision"].tap()
+        XCTAssert(app.textFields["address"].waitForExistence(timeout: 5))
+        type("Cabin", into: app.textFields["site-name"])
+        type("192.168.77.10", into: app.textFields["address"])
+        type("admin", into: app.textFields["user"])
+        type("p@ss/w#rd:1", into: app.secureTextFields["password"])
+        app.buttons["Connect"].tap()
+        let notNow = app.buttons["Not Now"]
+        if notNow.waitForExistence(timeout: 10) { notNow.tap() }
+        XCTAssert(app.staticTexts["Cabin"].waitForExistence(timeout: 40))
+        waitFor(app.staticTexts["headline"], label: "All 8 live", 40)
+        shot("ts both houses live")
+        waitForDevicesOnTailscale("2", "it isn't in use")
+        openSettings()
+        for _ in 0..<8 where !(row.exists && row.isHittable) { app.swipeUp() }
+        row.tap()
+        XCTAssert(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Cabin' AND label ENDSWITH 'Reachable' AND NOT label CONTAINS 'Not'")).firstMatch
+            .waitForExistence(timeout: 30))
+        shot("ts reaches the NVR")
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons["Done"].tap()
+        waitFor(app.staticTexts["headline"], label: "All 8 live", 20)
+        XCUIDevice.shared.press(.home)
+        waitForDevicesOnTailscale("1", "it goes on running while the app isn't open")
+        app.activate()
+        waitFor(app.staticTexts["headline"], label: "All 8 live", 20)
+        waitForDevicesOnTailscale("2", "it didn't start again")
+    }
+
     func testFrigate() {
         signIn()
         func openSetup() {

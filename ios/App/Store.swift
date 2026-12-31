@@ -359,9 +359,15 @@ func age(_ seconds: TimeInterval) -> String {
     init() {
         floating.onEnd = { [weak self] in
             // Nothing else is being shown, so nothing need go on.
-            if let self, !self.isActive { for site in self.sites { site.stop() } }
+            guard let self, !self.isActive else { return }
+            for site in self.sites { site.stop() }
+            Tailnet.shared.sleep()
         }
         floating.onProblem = { [weak self] in self?.recorder.say("The floating picture couldn’t start. Try again in a moment.", symbol: "pip") }
+        Tailnet.shared.onMove = { [weak self] in
+            guard let self, self.isActive else { return }
+            for model in self.models { model.stream.tryAgain() }
+        }
         let defaults = UserDefaults.standard
         for saved in SavedSite.read(defaults.data(forKey: Self.key), orOld: defaults.data(forKey: Self.oldKey)) {
             // Passwords stay behind when a phone is replaced.
@@ -548,6 +554,7 @@ func age(_ seconds: TimeInterval) -> String {
         isActive = false
         frigate?.stop()
         for site in sites { site.stop() }
+        if !models.contains(where: \.isFloating) { Tailnet.shared.sleep() }
         // The widgets get the pictures just taken.
         let models = models, task = UIApplication.shared.beginBackgroundTask()
         Task {

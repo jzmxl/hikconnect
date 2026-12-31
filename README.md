@@ -144,7 +144,7 @@ Frigate recognised, instead of plain motion:
 
 The video still comes from your NVR. If Frigate can't be reached, or has nothing for a day, the NVR's own motion is
 shown. Your other cameras aren't affected. A Frigate that asks for a login works too, except over `https` with a
-certificate it made itself. Away from home it's reached through your VPN, like the NVR.
+certificate it made itself. Away from home it's reached through Tailscale or your VPN, like the NVR.
 
 ## Alerts
 
@@ -219,7 +219,15 @@ The phone needs a private route home. With Tailscale and Home Assistant:
    `192.168.1.x`, that's `192.168.1.0/24`. Restart it.
 3. On Tailscale's [Machines page](https://console.tailscale.com/admin/machines), open the **…** menu
    next to Home Assistant, choose **Edit route settings** and approve the route.
-4. Install Tailscale on the iPhone, sign in with the same account, and turn it on.
+4. In this app, open **Settings → Tailscale**, turn it on and sign in with the same account. It says whether it
+   reaches your NVR, even while you're at home.
+
+The app then has its own way home, so the Tailscale app and its VPN can stay off. At home it connects straight to the
+NVR and Tailscale never starts. Away, it starts with the app and stops as soon as you leave it, so it uses no battery
+in between (a floating picture keeps it going). Only this app's connections use it. Widgets can't, so away from home they only update while a
+VPN is on. A VPN still works too, if you'd rather use one.
+
+Tailscale asks you to sign in again every 180 days, unless you turn off key expiry for this phone on its Machines page.
 
 ## Making it faster
 
@@ -231,9 +239,13 @@ asks the NVR to send one at once, but not every model does.
 
 ```sh
 cd ios
-swift test    # the streaming engine; works on Linux too
-xcodegen      # makes Cameras.xcodeproj, on a Mac
+swift test                    # the streaming engine; works on Linux too
+tailnet/build.sh iphoneos     # the built-in Tailscale, on a Mac with Go; iphonesimulator for the simulator
+xcodegen                      # makes Cameras.xcodeproj, on a Mac
 ```
+
+`ios/tailnet` is Tailscale's own library with a few functions for Swift. `tailnet/build.sh test` tries it against a
+pretend account, and works on Linux too.
 
 `ios/fakenvr` imitates an NVR (`go run . -rtsp :8554 -http :8080`, login `admin` / `p@ss/w#rd:1`).
 It also imitates Reolink's servers with recorders behind them, on UDP port 9999. Their UIDs are

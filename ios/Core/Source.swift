@@ -42,7 +42,7 @@ enum StreamFailure: Error, Equatable {
         case .badLogin: "The NVR didn’t accept that username and password."
         case .noSuchStream: "The NVR has no camera on that channel."
         case .unsupported: "The camera’s video format isn’t supported. Set it to H.264 or H.265."
-        case .unreachable: "Can’t reach the NVR. Check the address. Away from home, check that your VPN is on."
+        case .unreachable: "Can’t reach the NVR. Check the address. Away from home, turn on Tailscale in Settings, or your VPN."
         case .localNetworkDenied: "This app isn’t allowed on your network. Turn on Local Network for Cameras in Settings, Privacy & Security."
         case .refused: "The NVR refused to send video. It may have too many viewers."
         case .lost: "The connection was lost."

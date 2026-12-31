@@ -11,7 +11,9 @@ struct NVRLogin: Equatable {
 /// what makes it safe to share.
 final class StreamConnection: VideoFeed, ReplayFeed, @unchecked Sendable {
     private let queue: DispatchQueue
-    private let connection: NWConnection
+    private let address: NVRAddress
+    /// None until there's a way to the recorder.
+    private var connection: NWConnection?
     private let onEvent: (RTSPClient.Event) -> Void
     private var onEnd: ((StreamFailure) -> Void)?
     private var client: RTSPClient
@@ -23,7 +25,7 @@ final class StreamConnection: VideoFeed, ReplayFeed, @unchecked Sendable {
 
     /// Turn off to leave whatever comes next with the NVR for now.
     var isReading = true {
-        didSet { if isReading, !oldValue, connection.state == .ready { receive() } }
+        didSet { if isReading, !oldValue, connection?.state == .ready { receive() } }
     }
 
     init(login: NVRLogin, url: String, withSound: Bool = false, speed: Double = 1, queue: DispatchQueue,
@@ -32,14 +34,20 @@ final class StreamConnection: VideoFeed, ReplayFeed, @unchecked Sendable {
         self.onEvent = onEvent
         self.onEnd = onEnd
         client = RTSPClient(url: url, user: login.user, password: login.password, wantsSound: withSound, speed: speed)
-        let tcp = NWProtocolTCP.Options()
-        tcp.noDelay = true
-        connection = NWConnection(host: NWEndpoint.Host(login.address.host),
-                                  port: NWEndpoint.Port(rawValue: UInt16(login.address.rtspPort))!,
-                                  using: NWParameters(tls: nil, tcp: tcp))
+        address = login.address
     }
 
     func start() {
+        Task { [weak self, address, queue] in
+            let way = await Ways.find(address.host, address.rtspPort)
+            queue.async { self?.connect(by: way) }
+        }
+    }
+
+    private func connect(by way: Way) {
+        guard onEnd != nil else { return } // stopped meanwhile
+        let connection = NWConnection(to: address.host, address.rtspPort, by: way)
+        self.connection = connection
         connection.stateUpdateHandler = { [weak self] in self?.changed(to: $0) }
         connection.start(queue: queue)
         queue.asyncAfter(deadline: .now() + 6) { [weak self] in self?.giveUpConnecting(final: false) }
@@ -51,22 +59,23 @@ final class StreamConnection: VideoFeed, ReplayFeed, @unchecked Sendable {
     func stop() {
         guard onEnd != nil else { return }
         onEnd = nil
-        if connection.state == .ready, let goodbye = client.stop() {
+        if let connection, connection.state == .ready, let goodbye = client.stop() {
             connection.send(content: goodbye, completion: .contentProcessed { [connection] _ in connection.cancel() })
         } else {
-            connection.cancel()
+            connection?.cancel()
         }
     }
 
     private func end(_ failure: StreamFailure) {
         guard let onEnd else { return }
         self.onEnd = nil
-        connection.cancel()
+        connection?.cancel()
         onEnd(failure)
     }
 
     private func giveUpConnecting(final: Bool) {
-        guard connection.state != .ready, final || waitingFor != .localNetworkDenied else { return }
+        guard onEnd != nil, connection?.state != .ready, final || waitingFor != .localNetworkDenied else { return }
+        Ways.failed(address.host)
         end(waitingFor)
     }
 
@@ -77,9 +86,10 @@ final class StreamConnection: VideoFeed, ReplayFeed, @unchecked Sendable {
             receive()
             scheduleKeepAlive()
         case .waiting(let error):
-            if connection.currentPath?.unsatisfiedReason == .localNetworkDenied {
+            if connection?.currentPath?.unsatisfiedReason == .localNetworkDenied {
                 waitingFor = .localNetworkDenied
             } else if case .posix(.ECONNREFUSED) = error {
+                Ways.failed(address.host)
                 end(.unreachable)
             }
         case .failed:
@@ -90,7 +100,7 @@ final class StreamConnection: VideoFeed, ReplayFeed, @unchecked Sendable {
     }
 
     private func send(_ data: Data) {
-        connection.send(content: data, completion: .contentProcessed { [weak self] error in
+        connection?.send(content: data, completion: .contentProcessed { [weak self] error in
             if error != nil { self?.end(.lost) }
         })
     }
@@ -98,7 +108,7 @@ final class StreamConnection: VideoFeed, ReplayFeed, @unchecked Sendable {
     private func receive() {
         guard isReading, !isReceiving, onEnd != nil else { return }
         isReceiving = true
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 256 * 1024) { [weak self] data, _, done, error in
+        connection?.receive(minimumIncompleteLength: 1, maximumLength: 256 * 1024) { [weak self] data, _, done, error in
             guard let self, self.onEnd != nil else { return }
             self.isReceiving = false
             if let data {
@@ -126,7 +136,8 @@ final class StreamConnection: VideoFeed, ReplayFeed, @unchecked Sendable {
 
 /// A Hikvision recorder. Each stream is a connection of its own.
 final class HikvisionSource: VideoSource {
-    let patience = 12.0
+    /// Finding the way there may take most of it.
+    let patience = 20.0
     private let login: NVRLogin
     private let web: NVRWeb
 

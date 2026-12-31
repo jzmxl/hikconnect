@@ -9,3 +9,5 @@ Info.plist
 *.entitlements
 started
 faces.txt
+tailnet/iphoneos/
+tailnet/iphonesimulator/

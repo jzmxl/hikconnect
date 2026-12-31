@@ -20,6 +20,7 @@ jobs:
         run: |
           (cd fakenvr && go build -buildvcs=false -o /tmp/fakenvr .)
           /tmp/fakenvr -rtsp 127.0.0.1:8554 -http 127.0.0.1:8080 &
+          tailnet/build.sh test
           RTSP_TEST=127.0.0.1:8554 REOLINK_TEST=127.0.0.1:9999 WEB_TEST=127.0.0.1:8080 swift test
 
   # Separate from the tests, and on an Intel Mac, because GitHub often has no others free.
@@ -30,12 +31,20 @@ jobs:
       run: { working-directory: ios }
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with: { go-version: stable, cache: false }
       - name: Make the project
         run: |
           xcode=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
           echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
           brew install --quiet xcodegen
           xcodegen
+      - uses: actions/cache@v5
+        id: tailnet
+        with: { path: ios/tailnet/iphoneos, key: "tailnet-iphoneos-${{ hashFiles('ios/tailnet/*') }}" }
+      - name: Build Tailscale
+        if: steps.tailnet.outputs.cache-hit != 'true'
+        run: tailnet/build.sh iphoneos
       - name: Build the IPA
         run: |
           set -o pipefail
@@ -79,6 +88,12 @@ jobs:
           brew install --quiet xcodegen
           xcodegen
           touch started
+      - uses: actions/cache@v5
+        id: tailnet
+        with: { path: ios/tailnet/iphonesimulator, key: "tailnet-iphonesimulator-${{ hashFiles('ios/tailnet/*') }}" }
+      - name: Build Tailscale
+        if: steps.tailnet.outputs.cache-hit != 'true'
+        run: tailnet/build.sh iphonesimulator
       - name: Use the app on a simulated iPhone
         run: |
           set -o pipefail
@@ -86,6 +101,8 @@ jobs:
           # The afternoon, by its clock: soon after midnight there's little to list.
           ahead=$(( (16 - 10#$(date -u +%H) + 36) % 24 - 12 ))
           sudo /tmp/fakenvr -rtsp 127.0.0.1:554 -http 127.0.0.1:80 -ahead $ahead &
+          # A Tailscale account of its own, with a home that leads to that NVR
+          (cd tailnet && PRETEND_ACCOUNT=127.0.0.1:8099 ./build.sh test -run TestPretendAccount -timeout 0 > ../pretend.txt 2>&1) &
           # Every fourth of them, so a new test is always in one part or another
           tests=$(grep -oE 'func test[A-Za-z]+\(\)' UITests/CamerasUITests.swift | tr -d '()' | awk '{print $2}' | sort |
             awk 'NR % 4 == ${{ matrix.part }} {print "-only-testing:CamerasUITests/CamerasUITests/" $1}')
