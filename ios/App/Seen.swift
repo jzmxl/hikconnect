@@ -20,6 +20,9 @@ struct SeenPicture: View {
     let frigate: Frigate
     var corner = 12.0
     @State private var picture: UIImage?
+    /// Its colour and symbol are only for when there's no picture, not for the
+    /// moment before it's there, when they'd be a flash.
+    @State private var hasNone = false
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -27,7 +30,7 @@ struct SeenPicture: View {
             theme.surface
             if let picture {
                 Image(uiImage: picture).resizable().scaledToFill()
-            } else {
+            } else if hasNone {
                 seen.kind.hue
                 Image(systemName: seen.kind.symbol).fontWeight(.semibold).foregroundStyle(.black)
             }
@@ -37,7 +40,7 @@ struct SeenPicture: View {
         .clipShape(.rect(cornerRadius: corner, style: .continuous))
         .accessibilityHidden(true)
         .task(id: seen) {
-            if let found = await frigate.picture(of: seen) { picture = found }
+            if let found = await frigate.picture(of: seen) { picture = found } else if !Task.isCancelled { hasNone = true }
         }
     }
 }
@@ -192,7 +195,7 @@ struct FrigateSetup: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .background(theme.background)
+        .background { Backdrop() }
         .navigationTitle("Frigate")
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: model) { suggest() }

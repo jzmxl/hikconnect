@@ -225,7 +225,7 @@ struct TogetherView: View {
 
     private var topBar: some View {
         HStack(spacing: 12) {
-            RoundButton(symbol: "chevron.left", label: "Back to one camera", fill: theme.surface) { onClose(nil) }
+            RoundButton(symbol: "chevron.left", label: "Back to one camera", fill: nil) { onClose(nil) }
             if height == .compact { clock } else {
                 let count = together.screens.count
                 VStack(alignment: .leading, spacing: 0) {
@@ -240,7 +240,8 @@ struct TogetherView: View {
                     ForEach(store.models) { model in
                         Toggle(model.camera.name, isOn: Binding { together.contains(model.id) } set: { _ in together.toggle(model.id) }).disabled(!canToggle(model))
                     }
-                } label: { RoundFace(symbol: "rectangle.split.2x2.fill", fill: theme.surface) }
+                } label: { RoundFace(symbol: "rectangle.split.2x2.fill", fill: .clear) }
+                    .glass(.circle)
                     .accessibilityLabel("Choose cameras")
             }
         }

@@ -558,7 +558,8 @@ func age(_ seconds: TimeInterval) -> String {
             var site = site
             site.ezviz = nil // of no use to them
             return site
-        }, order: isMixed ? models.map(\.id) : nil, isPrivate: defaults.bool(forKey: Lock.key), theme: defaults.string(forKey: "theme") ?? "")
+        }, order: isMixed ? models.map(\.id) : nil, isPrivate: defaults.bool(forKey: Lock.key), theme: defaults.string(forKey: "theme") ?? "",
+        accent: defaults.string(forKey: Accent.key), hint: defaults.string(forKey: Hint.key).flatMap(Hint.init))
         for site in sites {
             var password = new.isPrivate || site.loginRejected ? nil : site.login.secret
             if case .ezviz = site.login { password = nil } // widgets show the app's last pictures of these

@@ -35,7 +35,7 @@ struct MotionList: View {
                 list(shown).padding(.top, choices.count > 1 ? 4 : 16)
             }
         }
-        .background(theme.background)
+        .background { Backdrop() }
         .foregroundStyle(.white)
         .tint(theme.accent)
         .clip($clip, from: playback, frigate: frigate)
@@ -66,7 +66,7 @@ struct MotionList: View {
                 Text(camera).font(.subheadline).foregroundStyle(Color.quiet).lineLimit(1)
             }
             Spacer(minLength: 8)
-            RoundButton(symbol: "xmark", label: "Done", size: 44, fill: theme.surface) { dismiss() }
+            RoundButton(symbol: "xmark", label: "Done", size: 44, fill: nil) { dismiss() }
         }
         .padding(.leading, 20)
         .padding(.trailing, 16)

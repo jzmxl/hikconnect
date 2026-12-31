@@ -5,8 +5,12 @@ import SwiftUI
     @State private var store = CamerasApp.begin()
     @State private var lock = Lock()
     @AppStorage("theme") private var themeID = ""
+    @AppStorage(Accent.key) private var accent = ""
+    @AppStorage(Hint.key) private var hint = Hint.off
     @AppStorage(Look.key) private var look = Look.bold
     @Environment(\.scenePhase) private var phase
+
+    private var theme: Theme { .named(themeID).wearing(accent, hint) }
 
     private static func begin() -> Store {
         #if DEBUG
@@ -31,9 +35,13 @@ import SwiftUI
             }
             .preferredColorScheme(.dark)
             .foregroundStyle(.white)
-            .tint(Theme.named(themeID).accent)
-            .environment(\.theme, .named(themeID))
+            .tint(theme.accent)
+            .environment(\.theme, theme)
             .environment(\.look, look)
+            .task(id: theme) { // for the widgets, once someone has settled on a colour
+                guard (try? await Task.sleep(for: .seconds(0.5))) != nil else { return }
+                store.share()
+            }
             .onOpenURL { Wanted.shared.open($0) }
         }
         .onChange(of: phase, initial: true) {
@@ -49,7 +57,6 @@ import SwiftUI
             }
         }
         .onChange(of: lock.isOn) { store.share() }
-        .onChange(of: themeID) { store.share() }
         .onChange(of: lock.isLocked) { if !lock.isLocked { store.start() } }
     }
 }

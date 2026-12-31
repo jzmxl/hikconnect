@@ -9,6 +9,12 @@ extension Animation {
     @MainActor static var springy: Animation {
         UIAccessibility.isReduceMotionEnabled ? .easeOut(duration: 0.2) : .spring(duration: 0.42, bounce: 0.34)
     }
+
+    /// Pictures only settle into place. They fill the screen's width, so overshooting
+    /// would take them over each other and off its edge.
+    @MainActor static var settle: Animation {
+        UIAccessibility.isReduceMotionEnabled ? .easeOut(duration: 0.2) : .smooth(duration: 0.32)
+    }
 }
 
 /// Large, tight type for the one thing a screen is about.
@@ -61,14 +67,17 @@ struct Press: ButtonStyle {
 struct RoundFace: View {
     let symbol: String
     var size = 46.0
-    var fill = Color.white.opacity(0.11)
+    /// Plain, for a button that's on glass already. None is glass itself.
+    var fill: Color? = Color.white.opacity(0.11)
 
     var body: some View {
-        Image(systemName: symbol)
+        let face = Image(systemName: symbol)
             .font(.system(size: size * 0.4, weight: .semibold))
             .contentTransition(.symbolEffect(.replace))
             .frame(width: size, height: size)
-            .background(fill, in: .circle)
+        Group {
+            if let fill { face.background(fill, in: .circle) } else { face.glass(.circle, isInteractive: true) }
+        }
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(.rect)
     }
@@ -78,7 +87,7 @@ struct RoundButton: View {
     let symbol: String
     let label: String
     var size = 46.0
-    var fill = Color.white.opacity(0.11)
+    var fill: Color? = Color.white.opacity(0.11)
     let action: () -> Void
 
     var body: some View {
@@ -131,8 +140,6 @@ struct TimePanel<Clock: View, Content: View>: View {
     @ViewBuilder let clock: Clock
     @ViewBuilder let content: Content
     @State private var width = 120.0
-    @Environment(\.theme) private var theme
-    @Environment(\.look) private var look
 
     var body: some View {
         let shape = Rise(half: width / 2 + 14)
@@ -144,12 +151,7 @@ struct TimePanel<Clock: View, Content: View>: View {
             content
         }
         .frame(maxWidth: .infinity)
-        .background {
-            Group {
-                if look == .glow { Color.clear.glass(shape) } else { shape.fill(theme.surface) }
-            }
-            .ignoresSafeArea(edges: .bottom)
-        }
+        .background { Color.clear.glass(shape).ignoresSafeArea(edges: .bottom) }
     }
 }
 

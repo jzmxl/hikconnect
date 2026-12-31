@@ -120,7 +120,7 @@ struct SetupView: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .background(theme.background)
+        .background { Backdrop() }
         .disabled(isConnecting)
         .onChange(of: make) {
             problem = nil
