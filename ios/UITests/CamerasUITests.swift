@@ -588,7 +588,8 @@ final class CamerasUITests: XCTestCase {
             goBack()
             XCTAssert(app.navigationBars["Make it yours"].waitForExistence(timeout: 5))
         }
-        let camera = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Drive'")).firstMatch
+        // The one in the list, and not on the wall behind it
+        let camera = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Drive' AND NOT identifier BEGINSWITH 'camera-'")).firstMatch
         find(camera)
         camera.tap()
         XCTAssert(app.sliders["Colour"].waitForExistence(timeout: 5))
