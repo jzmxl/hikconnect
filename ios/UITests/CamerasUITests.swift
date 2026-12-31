@@ -900,6 +900,25 @@ final class CamerasUITests: XCTestCase {
         waitFor(camera(1), label: "Drive, Live")
     }
 
+    /// Thumbs never go quite straight down, so the swipe that closes a camera is
+    /// partly the one that goes to the next.
+    func testSwipingACameraAway() {
+        signIn()
+        waitFor(app.staticTexts["headline"], label: "All 4 live")
+        for across in [0, -0.1, 0.1, -0.2, 0.2, -0.3, 0.3] {
+            camera(2).tap() // has others on both sides
+            XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5 - across / 2, dy: 0.3))
+            from.press(forDuration: 0.01, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5 + across / 2, dy: 0.62)),
+                       withVelocity: .fast, thenHoldForDuration: 0)
+            sleep(2)
+            let back = app.buttons["Back to all cameras"]
+            XCTAssertFalse(back.exists, "still open, or again, after a swipe \(across) across")
+            if back.exists { back.tap() }
+            XCTAssert(camera(2).waitForExistence(timeout: 5))
+        }
+    }
+
     /// An accent and a hint of it everywhere, on the wall and with one camera.
     func testColours() {
         signIn()

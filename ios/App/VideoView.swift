@@ -160,7 +160,25 @@ final class ZoomView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDel
     }
 
     @objc private func tapped() { onTap() }
-    @objc private func swipedDown() { if zoomScale <= 1.01 { onClose() } }
+    @objc private func swipedDown() {
+        guard zoomScale <= 1.01 else { return }
+        letGoOfPages()
+        onClose()
+    }
+
+    /// A thumb never goes quite straight down, so whatever changes camera has begun to
+    /// move as well. It would go on to the next one while this one closes.
+    private func letGoOfPages() {
+        var view = superview
+        while let next = view {
+            if let pages = next as? UIScrollView {
+                pages.panGestureRecognizer.isEnabled = false
+                pages.panGestureRecognizer.isEnabled = true
+            }
+            view = next.superview
+        }
+    }
+
     @objc private func doubleTapped(_ tap: UITapGestureRecognizer) {
         if zoomScale > 1.01 { return setZoomScale(1, animated: true) }
         let at = tap.location(in: content)
