@@ -137,7 +137,10 @@ final class CamerasUITests: XCTestCase {
     private func allow(_ timeout: TimeInterval = 5) {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         for name in ["Allow", "OK"] where springboard.buttons[name].waitForExistence(timeout: timeout) {
-            return springboard.buttons[name].tap()
+            springboard.buttons[name].tap()
+            // A slow Mac can take 10 seconds to notice, and the app waits for that.
+            _ = springboard.buttons[name].waitForNonExistence(timeout: 30)
+            return
         }
     }
 
