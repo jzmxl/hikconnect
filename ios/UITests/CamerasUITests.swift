@@ -16,14 +16,21 @@ final class CamerasUITests: XCTestCase {
     }
 
     private func nvr(_ path: String) -> String {
-        let done = expectation(description: path)
-        var body = ""
-        URLSession.shared.dataTask(with: URL(string: "http://127.0.0.1/test/\(path)")!) { data, _, _ in
-            body = String(decoding: data ?? Data(), as: UTF8.self)
-            done.fulfill()
-        }.resume()
-        wait(for: [done], timeout: 20) // the Mac is busy
-        return body
+        // The Mac is busy, and can leave it without an answer for most of a minute.
+        for _ in 0..<4 {
+            let done = XCTestExpectation(description: path)
+            var body: String?
+            let asked = URLSession.shared.dataTask(with: URL(string: "http://127.0.0.1/test/\(path)")!) { data, _, _ in
+                body = data.map { String(decoding: $0, as: UTF8.self) }
+                done.fulfill()
+            }
+            asked.resume()
+            if XCTWaiter.wait(for: [done], timeout: 20) == .completed, let body { return body }
+            asked.cancel()
+            sleep(1)
+        }
+        XCTFail("the pretend recorder doesn't answer \(path)")
+        return ""
     }
 
     private func shot(_ name: String) {
@@ -87,7 +94,7 @@ final class CamerasUITests: XCTestCase {
 
     /// How long before the NVR's present the last playback began.
     private func playedAgo() -> TimeInterval {
-        let stats = try! JSONSerialization.jsonObject(with: Data(nvr("stats").utf8)) as! [String: Any]
+        guard let stats = try? JSONSerialization.jsonObject(with: Data(nvr("stats").utf8)) as? [String: Any] else { return -1 }
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
@@ -1004,7 +1011,7 @@ final class CamerasUITests: XCTestCase {
     }
 
     private func recorded(_ key: String) -> Any? {
-        (try! JSONSerialization.jsonObject(with: Data(nvr("stats").utf8)) as! [String: Any])[key]
+        (try? JSONSerialization.jsonObject(with: Data(nvr("stats").utf8)) as? [String: Any])?[key]
     }
 
     /// One visit as a video of its own, from the list and while it's played back.

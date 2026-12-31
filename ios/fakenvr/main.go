@@ -570,6 +570,17 @@ func (s *stream) sendStamped(conn io.Writer, out *sync.Mutex, frames <-chan [][]
 	}
 }
 
+// noticeStalls tells of the times a busy Mac doesn't let it run.
+func noticeStalls() {
+	last := time.Now()
+	for range time.Tick(time.Second) {
+		if gap := time.Since(last); gap > 4*time.Second {
+			log.Printf("TEST the pretend recorder stood still for %.0f s", gap.Seconds())
+		}
+		last = time.Now()
+	}
+}
+
 func main() {
 	rtsp := flag.String("rtsp", "127.0.0.1:8554", "")
 	web := flag.String("http", "127.0.0.1:8080", "")
@@ -578,6 +589,7 @@ func main() {
 	relay := flag.String("ezviz", "127.0.0.1:8666", "")
 	flag.Parse()
 	startedAt.Store(clock().Unix())
+	go noticeStalls()
 	streams := map[string]*stream{
 		"101": load("wide.h264"), "102": load("small.h264"),
 		"201": load("tall.h264"), "202": load("small.h265"),
