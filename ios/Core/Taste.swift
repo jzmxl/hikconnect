@@ -71,7 +71,7 @@ struct Taste: Codable, Equatable {
 
     init() {}
 
-    init(from decoder: Decoder) throws {
+    init(from decoder: Swift.Decoder) throws { // the app has another
         let saved = try decoder.container(keyedBy: CodingKeys.self)
         func read<T: Decodable>(_ key: CodingKeys, _ value: inout T) {
             if let new = try? saved.decodeIfPresent(T.self, forKey: key) { value = new }

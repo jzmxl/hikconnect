@@ -27,12 +27,12 @@ struct Moment: Codable, Identifiable, Equatable {
     private static func file(_ id: UUID) -> URL { folder.appending(path: "\(id.uuidString).jpg") }
 
     func add(_ camera: CameraModel, at time: Date, picture: CVPixelBuffer?) {
-        let moment = Moment(camera: camera.id, cameraName: camera.camera.name, at: time), file = Self.file(moment.id)
+        let moment = Moment(camera: camera.id, cameraName: camera.camera.name, at: time), file = Self.file(moment.id), folder = Self.folder
         guard let picture else { return all.insert(moment, at: 0) }
         nonisolated(unsafe) let last = picture
         Task {
             await Task.detached(priority: .userInitiated) {
-                try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 try? Stills.small(from: last, width: 640)?.jpegData(compressionQuality: 0.8)?.write(to: file, options: [.atomic, .completeFileProtection])
             }.value
             all.insert(moment, at: 0)
