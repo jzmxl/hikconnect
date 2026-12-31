@@ -166,25 +166,34 @@ struct SetupView: View {
     }
 
     private func connect() {
+        (problem, details, isConnecting) = (nil, nil, true)
+        Task {
+            // When the phone is busy, a tap can come before what was just typed is
+            // in place, and sending the old password again counts towards a lockout.
+            try? await Task.sleep(for: .milliseconds(100))
+            send()
+        }
+    }
+
+    private func send() {
         let user = user.trimmingCharacters(in: .whitespaces)
         let login: Site.Login
         switch make {
         case .hikvision:
             guard let nvr = NVRAddress(address) else {
-                problem = "That address doesn’t look right. It’s usually four numbers, like 192.168.1.50."
+                (problem, isConnecting) = ("That address doesn’t look right. It’s usually four numbers, like 192.168.1.50.", false)
                 return
             }
             login = .hikvision(NVRLogin(address: nvr, user: user, password: password))
         case .reolink:
             guard let uid = ReolinkLogin.uid(from: uid) else {
-                problem = "That UID doesn’t look right. It’s 16 letters and numbers, with no spaces."
+                (problem, isConnecting) = ("That UID doesn’t look right. It’s 16 letters and numbers, with no spaces.", false)
                 return
             }
             login = .reolink(ReolinkLogin(uid: uid, user: user, password: password))
         case .ezviz: return signInToEzviz(user)
         }
         let typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        (problem, details, isConnecting) = (nil, nil, true)
         Task {
             do {
                 try await store.connect(login, name: typed.isEmpty ? (make == .hikvision ? "Home" : "Reolink") : typed, replacing: site)
@@ -204,7 +213,6 @@ extension SetupView {
         let typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         var known: [String: String] = [:]
         if case .ezviz(let login)? = site?.login { known = login.codes }
-        (problem, details, isConnecting) = (nil, nil, true)
         Task {
             let isDone = await signIn.goOn(user: user, password: password, known: known) { account, cameras in
                 await store.add(account, cameras, name: typed.isEmpty ? "EZVIZ" : typed, replacing: site)
