@@ -178,9 +178,12 @@ private struct PlaybackBarSection: View {
     @AppStorage(FootageTimeline.thriceKey) private var thrice = true
     @AppStorage(FootageTimeline.slidesKey) private var slides = true
     @AppStorage(FootageTimeline.ticksKey) private var ticks = true
+    @AppStorage(BarStyle.key) private var style = BarStyle.drum
+    @Environment(\.theme) private var theme
 
     var body: some View {
         Section {
+            NavigationLink { BarStylePicker().environment(\.theme, theme) } label: { LabeledContent("Slider style", value: style.name) }
             Toggle("Feel the time go by", isOn: $ticks)
         } header: {
             Text("Playback bar")

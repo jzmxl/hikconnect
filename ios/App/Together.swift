@@ -204,6 +204,7 @@ struct TogetherView: View {
     let onClose: (Int?) -> Void
     @State private var picksDay = false
     @State private var zoom = BarZoom.normal
+    @AppStorage(BarStyle.key) private var style = BarStyle.drum
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.theme) private var theme
     @Environment(\.look) private var look
@@ -329,44 +330,89 @@ struct TogetherView: View {
         } else {
             VStack(spacing: 14) {
                 chooser
-                TimePanel { clock } content: {
-                    timeline.frame(height: 94)
-                    HStack { buttons(74) }
-                        .frame(maxWidth: .infinity)
+                TimePanel(light: style.isLit ? { together.lead.picture } : nil) { clock } content: {
+                    switch style.buttons {
+                    case .row:
+                        timeline.frame(height: style.height)
+                        HStack { buttons(74) }
+                            .frame(maxWidth: .infinity)
+                            .padding(.horizontal, 24)
+                            .padding(.top, 10)
+                            .padding(.bottom, 10)
+                    case .capsule:
+                        timeline.frame(height: style.height)
+                        ButtonCapsule {
+                            Spacer(minLength: 0)
+                            skip("backward.end.fill", "Previous on any camera", to: previous, fill: .clear)
+                            Spacer(minLength: 0)
+                            back(48, fill: .clear)
+                            Spacer(minLength: 0)
+                            CapsulePlay(symbol: playSymbol, label: playLabel, action: playOrPause)
+                            Spacer(minLength: 0)
+                            forward(48, fill: .clear)
+                            Spacer(minLength: 0)
+                            skip("forward.end.fill", "Next on any camera", to: next, fill: .clear)
+                            Spacer(minLength: 0)
+                        }
                         .padding(.horizontal, 24)
-                        .padding(.top, 10)
+                        .padding(.vertical, 12)
+                    case .wheel:
+                        DialPanel { timeline } hub: { HubPlay(symbol: playSymbol, label: playLabel, size: $0, action: playOrPause) } corner: { place in
+                            switch place {
+                            case .upperLeft: skip("backward.end.fill", "Previous on any camera", to: previous, size: 52)
+                            case .upperRight: skip("forward.end.fill", "Next on any camera", to: next, size: 52)
+                            case .lowerLeft: back(52)
+                            case .lowerRight: forward(52)
+                            }
+                        }
                         .padding(.bottom, 10)
+                    }
                 }
             }
         }
     }
 
     private var timeline: some View {
-        FootageTimeline(time: together.time, now: together.lead.now, footage: together.footage, motion: together.motion, line: theme.accent, zoom: $zoom,
-                        onDrag: { together.drag(to: $0) }, onRelease: { together.play(from: $0) }, onPick: { motion in
-                            zoom = BarZoom.fitting(motion.span.end.timeIntervalSince(motion.span.start))
-                            together.play(from: motion.span.start - 3)
-                        })
+        let style = height == .compact ? style.sideways : style
+        return PlaybackBar(bar: FootageTimeline(time: together.time, now: together.lead.now, footage: together.footage, motion: together.motion, line: theme.accent,
+                                                style: style, shelf: together.lead.shelf, zoom: $zoom,
+                                                onDrag: { together.drag(to: $0) }, onRelease: { together.play(from: $0) }, onPick: { motion in
+                                                    zoom = BarZoom.fitting(motion.span.end.timeIntervalSince(motion.span.start))
+                                                    together.play(from: motion.span.start - 3)
+                                                }), style: style)
+    }
+
+    private var previous: Motion? { together.motion.previous(before: together.time) }
+    private var next: Motion? { together.motion.next(after: together.time) }
+    private var playSymbol: String { together.isPlaying ? "pause.fill" : "play.fill" }
+    private var playLabel: String { together.isPlaying ? "Pause" : "Play" }
+
+    private func playOrPause() { if together.isPlaying { together.pause() } else { together.play(at: together.moment) } }
+
+    private func back(_ size: Double, fill: Color = .white.opacity(0.11)) -> some View {
+        RoundButton(symbol: "gobackward.10", label: "Back 10 seconds", size: size, fill: fill) { together.play(at: together.moment - 10) }
+    }
+
+    private func forward(_ size: Double, fill: Color = .white.opacity(0.11)) -> some View {
+        RoundButton(symbol: "goforward.10", label: "Forward 10 seconds", size: size, fill: fill) { together.play(at: together.moment + 10) }
     }
 
     @ViewBuilder private func buttons(_ size: Double) -> some View {
         let isSmall = size < 50
-        skip("backward.end.fill", "Previous on any camera", to: together.motion.previous(before: together.time))
+        skip("backward.end.fill", "Previous on any camera", to: previous)
         if !isSmall { Spacer(minLength: 0) }
-        RoundButton(symbol: "gobackward.10", label: "Back 10 seconds", size: isSmall ? 44 : 52) { together.play(at: together.moment - 10) }
+        back(isSmall ? 44 : 52)
         if !isSmall { Spacer(minLength: 0) }
-        RoundButton(symbol: together.isPlaying ? "pause.fill" : "play.fill", label: together.isPlaying ? "Pause" : "Play", size: size, fill: theme.accent) {
-            if together.isPlaying { together.pause() } else { together.play(at: together.moment) }
-        }
-        .foregroundStyle(.black)
+        RoundButton(symbol: playSymbol, label: playLabel, size: size, fill: theme.accent, action: playOrPause)
+            .foregroundStyle(.black)
         if !isSmall { Spacer(minLength: 0) }
-        RoundButton(symbol: "goforward.10", label: "Forward 10 seconds", size: isSmall ? 44 : 52) { together.play(at: together.moment + 10) }
+        forward(isSmall ? 44 : 52)
         if !isSmall { Spacer(minLength: 0) }
-        skip("forward.end.fill", "Next on any camera", to: together.motion.next(after: together.time))
+        skip("forward.end.fill", "Next on any camera", to: next)
     }
 
-    private func skip(_ symbol: String, _ label: String, to motion: Motion?) -> some View {
-        RoundButton(symbol: symbol, label: label, size: 44) { if let motion { together.play(from: motion.span.start - 3) } }.disabled(motion == nil)
+    private func skip(_ symbol: String, _ label: String, to motion: Motion?, size: Double = 44, fill: Color = .white.opacity(0.11)) -> some View {
+        RoundButton(symbol: symbol, label: label, size: size, fill: fill) { if let motion { together.play(from: motion.span.start - 3) } }.disabled(motion == nil)
     }
 
     private func canToggle(_ model: CameraModel) -> Bool {

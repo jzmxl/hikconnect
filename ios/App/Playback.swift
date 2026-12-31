@@ -220,6 +220,8 @@ import UIKit
     @ObservationIgnored private var isWaiting = false
     @ObservationIgnored private var loginRejected = false
     @ObservationIgnored private(set) var picture: CVPixelBuffer?
+    /// Small pictures from here and there, for the filmstrip
+    @ObservationIgnored let shelf: FrameShelf
     @ObservationIgnored private var lastPictureAt = Date.now
     @ObservationIgnored private var retries = 0
     @ObservationIgnored private var watchdog: Timer?
@@ -227,6 +229,7 @@ import UIKit
 
     init(id: Int, channel: Int, source: FootageSource, watcher: SightingSource? = nil, times: PlaybackTimes, isOneOfSeveral: Bool = false) {
         (self.id, self.channel, self.source, self.watcher, self.times, self.isOneOfSeveral) = (id, channel, source, watcher, times, isOneOfSeveral)
+        shelf = FrameShelf(channel: channel, source: source)
         // The next camera is asked for the same moment before the clock is asked again.
         if let offset = source.knownClockOffset { clockOffset = offset }
     }
@@ -621,6 +624,7 @@ import UIKit
         attemptHasPicture = true
         lastPictureAt = .now
         self.picture = picture
+        shelf.keep(picture, from: time)
         for case let view as PictureView in views.allObjects { view.show(picture) }
         if !hasPicture { hasPicture = true }
         if state != .playing { state = .playing }

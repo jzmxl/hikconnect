@@ -109,6 +109,8 @@ enum ReplayEvent {
 protocol FootageSource: AnyObject, Sendable {
     /// Whether looking for a place is better done in small pictures.
     var hasSmall: Bool { get }
+    /// Whether it can be asked for a single picture while it plays something else.
+    var canPeek: Bool { get }
     /// As last asked.
     @MainActor var knownClockOffset: TimeInterval? { get }
     /// How far the recorder's wall clock is from GMT.
@@ -129,5 +131,6 @@ protocol FootageSource: AnyObject, Sendable {
 }
 
 extension FootageSource {
+    var canPeek: Bool { false }
     func kinds(channel _: Int) async -> Set<Motion.Kind> { [.other] }
 }
