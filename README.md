@@ -202,11 +202,14 @@ saves a recording. If you don't allow Photos, they go to the Files app, under **
 
 ## Make it yours
 
-There are three looks in Settings. **Bold** has rounded pictures and a larger first camera. **Glow** is the same,
+There are four looks in Settings. **Bold** has rounded pictures and a larger first camera. **Glow** is the same,
 with a background lit by what the cameras see. **Simple** is pictures edge to edge and nothing else. The
 controls are Liquid Glass in all of them, on iOS 26 or later.
 
-Settings has six dark themes: Black, Moonlight, Dusk, Street light, Harbour and Night vision. The
+**Monitor** is a guard's desk: two across, with the number, name and time
+written on each.
+
+Settings has twelve dark themes, and one made from any colour you choose. The
 app icon can match. Under **Colour**, choose any accent for the buttons, and **Hint of colour** puts a little,
 more or a lot of it in the glass and the background too. Widgets follow. Under **People**, choose the colour that marks
 people on the timeline and wherever else they're named. **Main screen** can leave out Frigate's latest event at the
@@ -215,6 +218,31 @@ top, and the row of houses at the bottom.
 ## Keep it private
 
 **Ask for Face ID** in Settings locks the app each time you leave it. Widgets then show no pictures.
+
+## Make it yours
+
+**Settings → Ready-made setups** changes everything at once: Control room, TV remote, Clear glass and others. Save your
+own there, and send one to someone else as text. It has no cameras, addresses or passwords in it.
+
+**Settings → Make it yours** has the rest:
+
+- **Buttons:** solid, glass, metal, backlit or outline, or whatever matches the slider. Any that aren't used can be hidden.
+- **Camera wall:** corners, gaps, edges, shape, how many across, how names are written, the words at the top.
+- **Lettering and clock**, and a colour for each kind of event.
+- **Watching and playback:** when the controls hide, what a double tap does, how far the buttons skip, how the ticks feel.
+- **Each camera's picture:** brightness, contrast and colour, mirrored or upside down. Recordings stay as they are.
+
+## More than watching
+
+The **…** menu on the main screen has:
+
+- **Events on every camera**, by day, camera and kind. EZVIZ cameras aren't in it, as they can't say what moved.
+- **Saved moments**, kept with the star while a recording plays. They last as long as the recorder keeps the footage.
+- **Bedside**, a dim clock with one camera under it.
+- **Camera health:** pictures a second, breaks in the connection, and how much of today was recorded.
+
+After half an hour away, the main screen says how much happened meanwhile. In a camera's list of events, **Time-lapse**
+makes a short film of the day. That's only for Hikvision, which can be asked for single pictures.
 
 ## Away from home
 
