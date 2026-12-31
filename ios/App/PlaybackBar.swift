@@ -6,39 +6,54 @@ struct PlaybackBar: View {
     let style: BarStyle
 
     var body: some View {
-        bar.overlay { BarGlass(style: style, line: bar.line) }
+        bar.glazed(style, line: bar.line)
     }
 }
 
-/// The glass in the middle. What it enlarges is drawn under it.
-struct BarGlass: View {
+private extension View {
+    /// The glass is behind what's drawn, as it would blur the lines on it. Its edge
+    /// and the light on that are in front.
+    func glazed(_ style: BarStyle, line: Color) -> some View {
+        background { if style != .glassDrum { BarGlass(style: style) } }.overlay { BarGlass(style: style, line: line) }
+    }
+}
+
+/// The glass in the middle, or only the front of it.
+private struct BarGlass: View {
     let style: BarStyle
-    let line: Color
+    /// Set for the front
+    var line: Color?
 
     var body: some View {
         GeometryReader { place in
             let room = Double(place.size.height) - 30
             if let lens = style.lens(in: room) {
                 let shape = RoundedRectangle(cornerRadius: lens.corner, style: .circular)
-                Color.clear
-                    .modifier(ClearGlass(shape: shape))
-                    .overlay { shape.inset(by: 2).strokeBorder(.white.opacity(0.09), lineWidth: 3) }
-                    .overlay {
-                        shape.strokeBorder(LinearGradient(stops: [.init(color: .white.opacity(0.9), location: 0), .init(color: .white.opacity(0.32), location: 0.5),
-                                                                  .init(color: .white.opacity(0.62), location: 1)], startPoint: .top, endPoint: .bottom), lineWidth: 1.2)
-                    }
-                    .overlay(alignment: .topTrailing) {
-                        Ellipse().fill(.white.opacity(0.7)).frame(width: 10, height: 3.5).rotationEffect(.degrees(26))
-                            .padding(.top, 6)
-                            .padding(.trailing, max(9, lens.corner * 0.36))
-                    }
-                    .overlay { Capsule().fill(line).frame(width: 2.5).shadow(color: line.opacity(0.7), radius: 4) }
-                    .frame(width: lens.width, height: lens.height)
-                    .position(x: place.size.width / 2, y: 8 + room / 2)
+                Group {
+                    if let line { front(shape, lens, line) } else { Color.clear.modifier(ClearGlass(shape: shape)) }
+                }
+                .frame(width: lens.width, height: lens.height)
+                .position(x: place.size.width / 2, y: 8 + room / 2)
             }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    private func front(_ shape: RoundedRectangle, _ lens: BarStyle.Lens, _ line: Color) -> some View {
+        shape.fill(LinearGradient(stops: [.init(color: .white.opacity(0.13), location: 0), .init(color: .white.opacity(0.02), location: 0.45),
+                                          .init(color: .white.opacity(0.06), location: 1)], startPoint: .top, endPoint: .bottom))
+            .overlay { shape.inset(by: 2).strokeBorder(.white.opacity(0.09), lineWidth: 3) }
+            .overlay {
+                shape.strokeBorder(LinearGradient(stops: [.init(color: .white.opacity(0.9), location: 0), .init(color: .white.opacity(0.32), location: 0.5),
+                                                          .init(color: .white.opacity(0.62), location: 1)], startPoint: .top, endPoint: .bottom), lineWidth: 1.2)
+            }
+            .overlay(alignment: .topTrailing) {
+                Ellipse().fill(.white.opacity(0.7)).frame(width: 10, height: 3.5).rotationEffect(.degrees(26))
+                    .padding(.top, 6)
+                    .padding(.trailing, max(9, lens.corner * 0.36))
+            }
+            .overlay { Capsule().fill(line).frame(width: 2.5).shadow(color: line.opacity(0.7), radius: 4) }
     }
 }
 
@@ -222,7 +237,10 @@ private struct BarSample: View {
             let wide = 300.0, tall = style == .dial ? 220.0 : style.height, part = Double(place.size.width) / wide
             let y: Double = style == .dial ? tall * part / 2 + 6 : Double(place.size.height) / 2 + 4
             SampleFace(style: style, theme: theme)
-                .overlay { BarGlass(style: style, line: theme.accent) }
+                .glazed(style, line: theme.accent)
+                .overlay {
+                    if style == .dial { HubPlay(symbol: "pause.fill", label: "", size: (tall / 2 - BarFace.margin) * 2 * BarFace.hub) {} }
+                }
                 .frame(width: wide, height: tall)
                 .scaleEffect(part)
                 .position(x: place.size.width / 2, y: y)
@@ -246,6 +264,9 @@ private struct SampleFace: UIViewRepresentable {
         }
         face.style = style
         face.theme = theme
+        if style == .filmstrip, face.stand == nil, let site = SharedCameras.read().sites.first, let camera = site.cameras.first {
+            face.stand = Stills.load(site.id * 1000 + camera.channel, width: 300).0
+        }
         (face.time, face.now, face.pointsPerSecond, face.line) = (time, day + 86400, zoom, UIColor(theme.accent))
         face.footage = [Footage(start: time - 200 / zoom, end: time + 175 / zoom)]
         face.motion = [event(-128, 10, .vehicle), event(-62, 28, .person), event(58, 9, .animal), event(108, 34, .person)]

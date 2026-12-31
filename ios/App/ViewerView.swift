@@ -1049,7 +1049,7 @@ private struct ControlBar: View {
             }
             .fixedSize()
         } else if !BarZoom.isClose(zoom) {
-            Text("Drag to look back").font(.subheadline).foregroundStyle(Color.quiet)
+            Text(style == .dial && !isSmall ? "Turn to look back" : "Drag to look back").font(.subheadline).foregroundStyle(Color.quiet)
         }
     }
 

@@ -39,7 +39,7 @@ enum BarStyle: String, CaseIterable, Codable {
     /// With the phone upright. The dial is as large as there's room for.
     var height: Double {
         switch self {
-        case .pulse: 112
+        case .pulse: 114
         case .filmstrip: 108
         case .glassDrum, .lens, .liquid: 100
         case .ribbon: 84
@@ -64,7 +64,7 @@ enum BarStyle: String, CaseIterable, Codable {
         let lens: Lens? = switch self {
         case .lens: Lens(width: 122, height: 60, corner: 30, enlarges: 1.5)
         case .liquid: Lens(width: 80, height: 66, corner: 33, enlarges: 1.35)
-        case .pulse: Lens(width: 80, height: 80, corner: 40, enlarges: 1.5)
+        case .pulse: Lens(width: 76, height: 76, corner: 38, enlarges: 1.5)
         case .filmstrip: Lens(width: 104, height: 68, corner: 18, enlarges: 1)
         case .ribbon: Lens(width: 54, height: 34, corner: 17, enlarges: 1.4)
         case .glassDrum: Lens(width: 92, height: 78, corner: 26, enlarges: 1.3)
