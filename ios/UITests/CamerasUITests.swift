@@ -1360,12 +1360,12 @@ final class CamerasUITests: XCTestCase {
         let icon = home.icons["Cameras"].firstMatch
         XCTAssert(icon.waitForExistence(timeout: 5))
         var garden: XCUIElement?
-        for time in [1.5, 1, 0.7] where garden == nil {
-            // A slow Mac holds on for longer than it's told, and then the icons can be moved instead.
-            let done = home.buttons["Done"]
-            if done.exists {
-                done.tap()
-                sleep(2)
+        for (i, time) in [1.5, 1, 1.5, 2].enumerated() where garden == nil {
+            // On a slow Mac it can count as a tap, which opens the app, or as so long that
+            // the icons can be moved. This ends either.
+            if i > 0 {
+                XCUIDevice.shared.press(.home)
+                sleep(3)
             }
             icon.press(forDuration: time)
             garden = first([home.buttons["Garden"], home.staticTexts["Garden"]])
