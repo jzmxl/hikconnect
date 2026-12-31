@@ -767,7 +767,9 @@ final class CamerasUITests: XCTestCase {
         middle(app.windows.firstMatch).tap()
         waitFor(app.staticTexts["viewer-name"], label: "Garden|Side gate|Street")
         sleep(5) // the controls wait to be used
-        app.buttons["Stay on this camera"].tap()
+        let stay = app.buttons["Stay on this camera"], edge = app.windows.firstMatch.frame.maxX
+        XCTAssertGreaterThan(stay.frame.maxX, edge - 30, "it must be in the same place for every camera")
+        stay.tap()
         let name = app.staticTexts["viewer-name"].label
         sleep(12)
         XCTAssertEqual(app.staticTexts["viewer-name"].label, name)

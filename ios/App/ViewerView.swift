@@ -206,13 +206,14 @@ struct ViewerView: View {
             if let playback, isLookingBack {
                 PastButtons(playback: playback, hasOthers: store.models.count > 1, onClip: copy, onTogether: openTogether)
             }
-            if isTour {
-                RoundButton(symbol: "pause.rectangle.fill", label: "Stay on this camera", fill: nil) { isTour = false }.foregroundStyle(theme.accent)
-            }
             if canListen, full?.hasSound == true {
                 RoundButton(symbol: wantsSound ? "speaker.wave.2.fill" : "speaker.slash.fill", label: "Sound", fill: nil) { wantsSound.toggle() }
                     .symbolEffect(.pulse, isActive: wantsSound && !speaker.isPlaying)
                     .accessibilityValue(!wantsSound ? "Off" : speaker.isPlaying ? "On" : "Starting")
+            }
+            // Last, for it to stay put while cameras with sound and without come and go
+            if isTour {
+                RoundButton(symbol: "pause.rectangle.fill", label: "Stay on this camera", fill: nil) { isTour = false }.foregroundStyle(theme.accent)
             }
         }
         .padding(.leading, 12)
