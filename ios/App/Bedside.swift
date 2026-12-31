@@ -36,7 +36,8 @@ struct BedsideView: View {
                             .opacity(model.isLive ? 1 : 0.2)
                         HStack(spacing: 8) {
                             Text(model.camera.name)
-                            Status(model: model, isBrief: true)
+                            // Any other light would spoil the red one.
+                            if !taste.isRed || !model.isLive { Status(model: model, isBrief: true) }
                         }
                         .font(.subheadline)
                         .foregroundStyle(tint)

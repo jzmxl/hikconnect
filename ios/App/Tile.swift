@@ -48,7 +48,7 @@ struct Tile: View {
             .overlay { if look == .monitor { ScanLines().allowsHitTesting(false) } }
             .overlay(alignment: .bottom) { words }
             .overlay(alignment: names == .screen ? .bottomTrailing : .topLeading) {
-                if Taste.now.showsSeen, let seen = frigate?.latest { SeenBadge(seen: seen).padding(isAlone ? 12 : 8).padding(.bottom, names == .screen ? 18 : 0) }
+                if Taste.now.showsSeen, let seen = frigate?.latest { SeenBadge(seen: seen).padding(isAlone ? 12 : 8) }
             }
     }
 
@@ -115,7 +115,8 @@ struct Tile: View {
     }
 }
 
-/// The way recorders write on their pictures
+/// The way recorders write on their pictures. The cameras' own date and name are
+/// usually at the top left and the bottom right, so those are left alone.
 private struct ScreenWords: View {
     let model: CameraModel
     let isAlone: Bool
@@ -124,24 +125,26 @@ private struct ScreenWords: View {
     var body: some View {
         let size = isAlone ? 13.0 : 10.0
         VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 6) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(model.camera.name.uppercased()).accessibilityLabel(model.camera.name)
-                    if let house { Text(house.uppercased()).opacity(0.75).accessibilityLabel(house) }
-                }
-                .lineLimit(1)
+            HStack(spacing: 6) {
                 Spacer(minLength: 0)
                 if model.isLive {
                     TimelineView(.periodic(from: .now, by: 1)) { moment in Text(TimeText.here(moment.date, seconds: true)).lineLimit(1).fixedSize() }
                         .accessibilityHidden(true)
                 }
-            }
-            Spacer(minLength: 0)
-            HStack {
-                Text("CAM \(model.camera.channel < 10 ? "0" : "")\(model.camera.channel)").accessibilityHidden(true)
-                Spacer(minLength: 0)
                 Status(model: model, isBrief: true)
             }
+            // After the name, as elsewhere
+            .accessibilitySortPriority(-1)
+            Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 1) {
+                if let house { Text(house.uppercased()).opacity(0.75).accessibilityLabel(house) }
+                HStack(spacing: size * 0.7) {
+                    Text("\(model.camera.channel < 10 ? "0" : "")\(model.camera.channel)").opacity(0.7).accessibilityHidden(true)
+                    Text(model.camera.name.uppercased()).accessibilityLabel(model.camera.name)
+                }
+            }
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .font(.system(size: size, weight: .semibold, design: .monospaced))
         .foregroundStyle(.white)

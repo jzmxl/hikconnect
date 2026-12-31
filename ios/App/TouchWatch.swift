@@ -41,9 +41,13 @@ struct TouchWatch: UIViewRepresentable {
 
         /// A sheet or an open menu belongs to the controls, and would go with them.
         private var isCovered: Bool {
-            var next: UIResponder? = self
+            var next: UIResponder? = self, passed: [UIViewController] = []
             while let now = next {
-                if let controller = now as? UIViewController, controller.presentedViewController != nil { return true }
+                if let controller = now as? UIViewController {
+                    // This screen is itself over another.
+                    if let over = controller.presentedViewController, !passed.contains(where: { $0 === over }) { return true }
+                    passed.append(controller)
+                }
                 next = now.next
             }
             return false

@@ -389,7 +389,7 @@ struct Setup: Codable, Equatable, Identifiable {
         Setup(name: "TV remote", look: "bold", theme: "Ember", hint: "hint", bar: "dial") { $0.buttons = .metal },
         Setup(name: "Clear glass", look: "glow", theme: "DeepSea", hint: "more", bar: "lens") { ($0.buttons, $0.letters) = (.glass, .rounded) },
         Setup(name: "Night drive", look: "bold", theme: "Black", accent: "FF9F45", bar: "wave") { ($0.buttons, $0.edge) = (.lit, .fine) },
-        Setup(name: "Sky", look: "glow", theme: "Moonlight", bar: "sky") { ($0.backdrop, $0.letters, $0.names) = (.sky, .rounded, .tag) },
+        Setup(name: "Sky", look: "bold", theme: "Moonlight", bar: "sky") { ($0.backdrop, $0.letters, $0.names) = (.sky, .rounded, .tag) },
         Setup(name: "Paper", look: "bold", theme: "Sand", bar: "flat") { ($0.buttons, $0.letters, $0.names, $0.corner) = (.line, .serif, .below, 6) },
         Setup(name: "Bare", look: "simple", theme: "Black", bar: "flat") {
             ($0.buttons, $0.names, $0.headline, $0.hidesAfter) = (.line, .none, .nothing, 5)

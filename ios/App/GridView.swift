@@ -418,7 +418,7 @@ struct GridView: View {
         if store.models.count < 2 { return 1 }
         if Taste.now.columns > 0 { return Taste.now.columns }
         let isRoomy = width == .regular || height == .compact
-        return (isRoomy ? 2 : 1) + (isLarge ? 0 : 1)
+        return (isRoomy ? 2 : 1) + (isLarge ? 0 : 1) + (look == .monitor ? 1 : 0)
     }
 }
 
