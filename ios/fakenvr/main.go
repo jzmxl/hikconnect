@@ -659,12 +659,12 @@ func main() {
 		defer frigateMu.Unlock()
 		talkMu.Lock()
 		defer talkMu.Unlock()
-		fmt.Fprintf(w, `{"talk":{"seconds":%.2f,"tone":%.0f,"open":%d},"copies":%d,"wrong":%d,"accepted":%d,"keyframes":%d,"played":"%s","face":%t,"shoot":%t,"clock":"%s","frigate":{"wrong":%d,"logins":%d},"reolink":{"wrong":%d,"logins":%d,"live":%d}}`,
-			spoken.seconds(), spoken.tone(), talking, copies, wrong, accepted, keyframe, played, face, shoot, clock().Format(compact), frigateWrong, frigateLogins, reolinkWrong, reolinkLogins, reolinkLive)
+		fmt.Fprintf(w, `{"talk":{"seconds":%.2f,"tone":%.0f,"open":%d,"spilt":%.2f},"copies":%d,"wrong":%d,"accepted":%d,"keyframes":%d,"played":"%s","face":%t,"shoot":%t,"clock":"%s","frigate":{"wrong":%d,"logins":%d},"reolink":{"wrong":%d,"logins":%d,"live":%d}}`,
+			spoken.seconds(), spoken.tone(), talking, spilt, copies, wrong, accepted, keyframe, played, face, shoot, clock().Format(compact), frigateWrong, frigateLogins, reolinkWrong, reolinkLogins, reolinkLive)
 	})
 	http.HandleFunc("/test/hush", func(http.ResponseWriter, *http.Request) {
 		talkMu.Lock()
-		spoken = heardVoice{}
+		spoken, spilt = heardVoice{}, 0
 		talkMu.Unlock()
 	})
 	http.HandleFunc("/test/unlock", func(_ http.ResponseWriter, r *http.Request) {

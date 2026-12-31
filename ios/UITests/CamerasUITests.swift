@@ -704,14 +704,21 @@ final class CamerasUITests: XCTestCase {
         let button = app.buttons["Hold to talk"]
         XCTAssert(button.waitForExistence(timeout: 12), "no way to talk", file: file, line: line)
         shot("\(name) can be talked through")
-        _ = nvr("hush")
-        button.press(forDuration: time)
-        // What's been said is still on its way for a moment, and for longer on a busy Mac.
-        sleep(2)
-        var heard = recorded("talk") as! [String: Any]
-        for _ in 0..<10 where heard["open"] as! Int != 0 {
-            sleep(1)
+        var heard: [String: Any] = [:]
+        // When the Mac freezes for a second or two, what's said meanwhile comes all at
+        // once and spills. If the app sent it too fast, that would happen every time.
+        for _ in 0..<3 {
+            _ = nvr("hush")
+            button.press(forDuration: time)
+            // What's been said is still on its way for a moment, and for longer on a busy Mac.
+            sleep(2)
             heard = recorded("talk") as! [String: Any]
+            for _ in 0..<10 where heard["open"] as! Int != 0 {
+                sleep(1)
+                heard = recorded("talk") as! [String: Any]
+            }
+            if heard["spilt"] as! Double == 0 { break }
+            print("TEST some of what was said spilt: \(heard)")
         }
         XCTAssertEqual(heard["seconds"] as! Double, time, accuracy: 0.8, file: file, line: line)
         XCTAssertEqual(heard["tone"] as! Double, 440, accuracy: 20, file: file, line: line)
