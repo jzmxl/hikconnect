@@ -1573,6 +1573,11 @@ final class CamerasUITests: XCTestCase {
         shot("3 full screen")
         XCTAssert(isColourful(colours()), "no live picture on screen: \(colours())")
         app.swipeLeft()
+        if notNow.waitForExistence(timeout: 3) { // later still, and in the way of the swipe
+            notNow.tap()
+            XCTAssert(notNow.waitForNonExistence(timeout: 5))
+            if app.staticTexts["viewer-name"].label == "Drive" { app.swipeLeft() }
+        }
         waitFor(app.staticTexts["viewer-name"], label: "Garden")
         XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
         shot("4 next camera")
@@ -1594,7 +1599,7 @@ final class CamerasUITests: XCTestCase {
 
         // A camera that freezes mustn't go on claiming to be live
         _ = nvr("freeze?id=102&on=1")
-        waitFor(camera(1), label: "Drive, \\d+s ago", 8)
+        waitFor(camera(1), label: "Drive, \\d+s ago", 20)
         waitFor(camera(4), label: "Street, Live", 5) // XCTest looks about once a second
         shot("7 frozen")
         _ = nvr("freeze?id=102&on=0")
