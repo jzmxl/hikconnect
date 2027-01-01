@@ -782,13 +782,16 @@ final class CamerasUITests: XCTestCase {
         sleep(1)
         shot("cu events menu")
         item.tap()
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)).tap()
+        // The menu stays for another, until something else is touched.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.92)).tap()
+        XCTAssert(item.waitForNonExistence(timeout: 5))
         XCTAssert(app.buttons["which-camera"].waitForExistence(timeout: 5))
         waitFor(app.buttons["which-camera"], label: "2 cameras", 10)
         sleep(1)
         shot("cu events of two")
         app.buttons["Done"].tap()
-        XCTAssert(app.buttons["Choose which cameras count"].waitForExistence(timeout: 5))
+        XCTAssert(app.buttons["which-camera"].waitForNonExistence(timeout: 5))
+        sleep(1)
         // Put away for now
         app.buttons["Dismiss"].tap()
         XCTAssert(app.buttons["away"].waitForNonExistence(timeout: 5))
