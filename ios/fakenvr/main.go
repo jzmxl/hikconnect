@@ -229,6 +229,8 @@ var (
 	playbacks int
 	// Won't say what its cameras are called, the next time it's asked. Guarded by mu.
 	shy bool
+	// Whether to take long to ask for the login of the next who wants to talk
+	ponders atomic.Bool
 )
 
 func isSlow() bool {
@@ -600,6 +602,9 @@ func main() {
 
 	http.HandleFunc("/ISAPI/", func(w http.ResponseWriter, r *http.Request) {
 		if refuse := login(r.Header.Get("Authorization"), r.Method, "webnonce"); refuse != "" {
+			if strings.HasSuffix(r.URL.Path, "/audioData") && ponders.Swap(false) {
+				time.Sleep(4 * time.Second)
+			}
 			w.Header().Set("WWW-Authenticate", `Digest realm="NVR", nonce="webnonce"`)
 			http.Error(w, refuse, http.StatusUnauthorized)
 			return
@@ -694,6 +699,7 @@ func main() {
 		spoken, spilt = heardVoice{}, 0
 		talkMu.Unlock()
 	})
+	http.HandleFunc("/test/ponder", func(http.ResponseWriter, *http.Request) { ponders.Store(true) })
 	http.HandleFunc("/test/unlock", func(_ http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		wrong = 0

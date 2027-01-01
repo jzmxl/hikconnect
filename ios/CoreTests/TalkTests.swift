@@ -68,9 +68,11 @@ final class TalkTests: XCTestCase {
         var upload = TalkUpload(address: NVRAddress("10.0.0.2")!, path: "/x", user: "a", password: "b")
         XCTAssert(String(decoding: upload.start(), as: UTF8.self).hasPrefix("PUT /x HTTP/1.1\r\nHost: 10.0.0.2:80\r\n"))
         XCTAssertFalse(upload.canStart)
+        XCTAssertGreaterThan(upload.patience, 5, "a slow one is yet to ask for the login")
         let no = Data("HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Digest realm=\"r\", nonce=\"n\"\r\nContent-Length: 2\r\n\r\nno".utf8)
         guard case .send(let again)? = try upload.receive(no) else { return XCTFail("should log in") }
         XCTAssert(String(decoding: again, as: UTF8.self).contains("Authorization: Digest username=\"a\""))
+        XCTAssertLessThan(upload.patience, 3, "some say nothing once they're listening")
         XCTAssertThrowsError(try upload.receive(no))
         // Hung up on instead of asked again
         var other = TalkUpload(address: NVRAddress("10.0.0.2")!, path: "/x", user: "a", password: "b")

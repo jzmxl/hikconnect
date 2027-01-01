@@ -374,6 +374,10 @@ struct TalkUpload {
     /// Whether it's worth connecting again.
     var canStart: Bool { challenge != nil && !hasLoggedIn }
 
+    /// How long no answer can still be one on its way. Once logged in, some say nothing until the end.
+    /// But before that what's said would be taken for nonsense, by one that's only slow to ask for a login.
+    var patience: Double { hasLoggedIn ? 2 : 8 }
+
     mutating func receive(_ data: some Sequence<UInt8>) throws -> Step? {
         parser.append(data)
         guard case .response(let response)? = try parser.next() else { return nil }

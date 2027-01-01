@@ -247,7 +247,7 @@ final class HikvisionTalk: TalkLine, @unchecked Sendable {
             connection.start(queue: queue)
             do {
                 try await send(upload.start(), over: connection)
-                while let data = try await receive(from: connection) {
+                while let data = try await receive(from: connection, for: upload.patience) {
                     switch try upload.receive(data) {
                     case .send(let more)?: try await send(more, over: connection)
                     case .ready?: return connection
@@ -275,7 +275,7 @@ final class HikvisionTalk: TalkLine, @unchecked Sendable {
     }
 
     /// Nil if nothing comes for a while.
-    private func receive(from connection: NWConnection) async throws -> Data? {
+    private func receive(from connection: NWConnection, for patience: Double) async throws -> Data? {
         final class Once: @unchecked Sendable { var isDone = false } // the queue's
         let once = Once()
         return try await withCheckedThrowingContinuation { continuation in
@@ -284,7 +284,7 @@ final class HikvisionTalk: TalkLine, @unchecked Sendable {
                 once.isDone = true
                 if let data, !data.isEmpty { continuation.resume(returning: data) } else { continuation.resume(throwing: error ?? TalkFailure.lost) }
             }
-            queue.asyncAfter(deadline: .now() + 2) {
+            queue.asyncAfter(deadline: .now() + patience) {
                 guard !once.isDone else { return }
                 once.isDone = true
                 continuation.resume(returning: nil)

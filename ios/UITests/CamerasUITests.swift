@@ -550,6 +550,7 @@ final class CamerasUITests: XCTestCase {
                 for _ in 0..<3 where !isPlaying {
                     XCTAssert(bar.waitForNonExistence(timeout: 30), "the controls stayed")
                     middle.tap()
+                    sleep(1) // they're still sliding in
                     from.press(forDuration: 0.1, thenDragTo: from.withOffset(CGVector(dx: 200, dy: 0)), withVelocity: .default, thenHoldForDuration: 0.5)
                     sleep(3)
                     bringBackControls()
@@ -590,17 +591,17 @@ final class CamerasUITests: XCTestCase {
         camera(1).tap()
         let replay = app.buttons["Replay the last 15 seconds"]
         XCTAssert(replay.waitForExistence(timeout: 10))
-        let place = replay.frame
+        XCTAssert(replay.waitForNonExistence(timeout: 25), "the controls stayed")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
+        XCTAssert(replay.waitForExistence(timeout: 5))
+        // The rest with controls that stay, as a busy Mac can take longer than they'd wait.
+        start(liking: "{\"back\":30,\"forward\":60,\"replay\":15,\"hidden\":[\"photo\",\"events\"]}")
+        camera(1).tap()
+        XCTAssert(replay.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["Take photo"].exists)
-        // They're gone again after ten seconds, so no looking for the button first: a busy Mac takes longer.
-        var isReplaying = false
-        for _ in 0..<3 where !isReplaying {
-            XCTAssert(replay.waitForNonExistence(timeout: 25), "the controls stayed")
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
-            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: place.midX, dy: place.midY)).tap()
-            isReplaying = app.buttons["Back 30 seconds"].waitForExistence(timeout: 10) && app.buttons["Forward 60 seconds"].exists
-        }
-        XCTAssert(isReplaying, "it didn't replay, or not with the chosen seconds")
+        replay.tap()
+        XCTAssert(app.buttons["Back 30 seconds"].waitForExistence(timeout: 10))
+        XCTAssert(app.buttons["Forward 60 seconds"].exists)
         XCTAssertFalse(app.buttons["Next motion"].exists)
         shot("cu many playing")
         start(liking: "{\"names\":\"below\",\"letters\":\"serif\",\"headline\":\"own\",\"ownHeadline\":\"Home sweet home\",\"backdrop\":\"sky\",\"corner\":8,\"lead\":\"off\"}")
@@ -1229,7 +1230,7 @@ final class CamerasUITests: XCTestCase {
 
     /// The recorder says how long it was talked to and what it heard, which is a
     /// note here: a simulated iPhone has nobody to listen to.
-    private func talk(for time: TimeInterval, _ name: String, file: StaticString = #filePath, line: UInt = #line) {
+    private func talk(for time: TimeInterval, _ name: String, slowly: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
         let button = app.buttons["Hold to talk"]
         XCTAssert(button.waitForExistence(timeout: 12), "no way to talk", file: file, line: line)
         shot("\(name) can be talked through")
@@ -1239,11 +1240,12 @@ final class CamerasUITests: XCTestCase {
         // would happen every time.
         for _ in 0..<6 {
             _ = nvr("hush")
+            if slowly { _ = nvr("ponder") }
             button.press(forDuration: time)
             // What's been said is still on its way for a moment, and for longer on a busy Mac.
             sleep(2)
             heard = recorded("talk") as! [String: Any]
-            for _ in 0..<10 where heard["open"] as! Int != 0 {
+            for _ in 0..<10 where heard["open"] as! Int != 0 || heard["seconds"] as! Double == 0 {
                 sleep(1)
                 heard = recorded("talk") as! [String: Any]
             }
@@ -1271,6 +1273,7 @@ final class CamerasUITests: XCTestCase {
         waitFor(app.staticTexts["viewer-name"], label: "Street")
         XCTAssert(app.staticTexts["Live, full quality"].waitForExistence(timeout: 10))
         talk(for: 3, "ib Street")
+        talk(for: 3, "id Street, slow to answer,", slowly: true)
         // Too short. It says so for only a few seconds, which a busy Mac can miss.
         let hint = app.staticTexts["Hold the button while you talk."]
         var wasSaid = false
