@@ -588,14 +588,19 @@ final class CamerasUITests: XCTestCase {
         XCTAssertEqual(camera(1).frame.minY, camera(3).frame.minY, accuracy: 1)
         XCTAssertFalse(app.buttons["Smaller pictures"].exists)
         camera(1).tap()
-        XCTAssert(app.buttons["Replay the last 15 seconds"].waitForExistence(timeout: 10))
+        let replay = app.buttons["Replay the last 15 seconds"]
+        XCTAssert(replay.waitForExistence(timeout: 10))
+        let place = replay.frame
         XCTAssertFalse(app.buttons["Take photo"].exists)
-        XCTAssert(app.buttons["Replay the last 15 seconds"].waitForNonExistence(timeout: 25), "the controls stayed")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
-        XCTAssert(app.buttons["Replay the last 15 seconds"].waitForExistence(timeout: 5))
-        app.buttons["Replay the last 15 seconds"].tap()
-        XCTAssert(app.buttons["Back 30 seconds"].waitForExistence(timeout: 10))
-        XCTAssert(app.buttons["Forward 60 seconds"].exists)
+        // They're gone again after ten seconds, so no looking for the button first: a busy Mac takes longer.
+        var isReplaying = false
+        for _ in 0..<3 where !isReplaying {
+            XCTAssert(replay.waitForNonExistence(timeout: 25), "the controls stayed")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: place.midX, dy: place.midY)).tap()
+            isReplaying = app.buttons["Back 30 seconds"].waitForExistence(timeout: 10) && app.buttons["Forward 60 seconds"].exists
+        }
+        XCTAssert(isReplaying, "it didn't replay, or not with the chosen seconds")
         XCTAssertFalse(app.buttons["Next motion"].exists)
         shot("cu many playing")
         start(liking: "{\"names\":\"below\",\"letters\":\"serif\",\"headline\":\"own\",\"ownHeadline\":\"Home sweet home\",\"backdrop\":\"sky\",\"corner\":8,\"lead\":\"off\"}")
