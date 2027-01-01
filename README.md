@@ -240,7 +240,8 @@ The **…** menu on the main screen has:
 - **Bedside**, a dim clock with one camera under it.
 - **Camera health:** pictures a second, breaks in the connection, and how much of today was recorded.
 
-After half an hour away, the main screen says how much happened meanwhile. In a camera's list of events, **Time-lapse**
+After half an hour away, the main screen says how much happened meanwhile. The button on it chooses which cameras
+count, or turns it off. In a camera's list of events, **Time-lapse**
 makes a short film of the day. That's only for Hikvision, which can be asked for single pictures.
 
 ## Away from home

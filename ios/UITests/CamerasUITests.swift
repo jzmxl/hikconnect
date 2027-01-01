@@ -611,7 +611,7 @@ final class CamerasUITests: XCTestCase {
         XCTAssert(app.navigationBars["Make it yours"].waitForExistence(timeout: 5))
         sleep(1)
         shot("cu make it yours")
-        for page in ["Camera wall", "Lettering and clock", "Event colours", "Watching", "Playback", "Which buttons to show", "Bedside"] {
+        for page in ["Camera wall", "While you were away", "Lettering and clock", "Event colours", "Watching", "Playback", "Which buttons to show", "Bedside"] {
             let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", page)).firstMatch
             row.tap()
             XCTAssert(app.navigationBars[page].waitForExistence(timeout: 5), page)
@@ -753,8 +753,62 @@ final class CamerasUITests: XCTestCase {
         waitFor(app.buttons["away"], label: "[0-9]+ events? while you were away.*", 40)
         sleep(3)
         shot("cu away")
+        // Only one camera counts, and its list opens with that one
+        let whole = app.buttons["away"].label
+        let one = ["Drive", "Garden", "Side gate", "Street"].first { whole.contains("\($0): ") } ?? "Drive"
+        app.buttons["Choose which cameras count"].tap()
+        XCTAssert(app.buttons["counts-\(one)"].waitForExistence(timeout: 5))
+        XCTAssert(app.buttons["counts-Every camera"].isSelected)
+        app.buttons["counts-\(one)"].tap()
+        XCTAssert(app.buttons["counts-\(one)"].isSelected)
+        XCTAssertFalse(app.buttons["counts-Every camera"].isSelected)
+        sleep(1)
+        shot("cu away cameras")
+        app.buttons["Done"].tap()
+        waitFor(app.buttons["away"], label: "[0-9]+ events? while you were away, \(one): [0-9]+", 40)
+        sleep(1)
+        shot("cu away, one camera")
+        app.buttons["away"].tap()
+        XCTAssert(app.buttons["which-camera"].waitForExistence(timeout: 10))
+        XCTAssert(app.buttons["which-camera"].label.contains(one), app.buttons["which-camera"].label)
+        XCTAssert(events.firstMatch.waitForExistence(timeout: 20))
+        sleep(3)
+        XCTAssert(events.allElementsBoundByIndex.prefix(4).allSatisfy { $0.label.contains(one) })
+        // Another as well, from the list
+        app.buttons["which-camera"].tap()
+        let other = ["Drive", "Garden"].first { $0 != one }!
+        let item = app.buttons.matching(NSPredicate(format: "label == %@", other)).firstMatch
+        XCTAssert(item.waitForExistence(timeout: 5))
+        sleep(1)
+        shot("cu events menu")
+        item.tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)).tap()
+        XCTAssert(app.buttons["which-camera"].waitForExistence(timeout: 5))
+        waitFor(app.buttons["which-camera"], label: "2 cameras", 10)
+        sleep(1)
+        shot("cu events of two")
+        app.buttons["Done"].tap()
+        XCTAssert(app.buttons["Choose which cameras count"].waitForExistence(timeout: 5))
+        // Put away for now
         app.buttons["Dismiss"].tap()
         XCTAssert(app.buttons["away"].waitForNonExistence(timeout: 5))
+        // And for good
+        app.terminate()
+        app.launch()
+        XCTAssert(app.buttons["Choose which cameras count"].waitForExistence(timeout: 15))
+        app.buttons["Choose which cameras count"].tap()
+        let shows = app.switches["Show it on the main screen"]
+        XCTAssert(shows.waitForExistence(timeout: 5))
+        XCTAssert(app.buttons["counts-\(one)"].isSelected, "it wasn't kept")
+        shows.switches.firstMatch.tap()
+        XCTAssert(app.buttons["counts-\(one)"].waitForNonExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        XCTAssert(app.buttons["away"].waitForNonExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        XCTAssert(camera(1).waitForExistence(timeout: 15))
+        sleep(3)
+        XCTAssertFalse(app.buttons["away"].exists, "it's still there")
         app.launchArguments = []
     }
 

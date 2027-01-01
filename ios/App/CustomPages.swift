@@ -92,6 +92,7 @@ struct CustomPage: View {
             Section("How it looks") {
                 NavigationLink { ButtonsPage(theme: theme) } label: { row("Buttons", "circle.grid.2x1.fill", Taste.now.buttons.name) }
                 NavigationLink { WallPage(store: store, theme: theme, look: look) } label: { row("Camera wall", "square.grid.2x2.fill") }
+                NavigationLink { AwayPage(store: store, theme: theme) } label: { row("While you were away", "clock.arrow.circlepath", AwayPage.value(store)) }
                 NavigationLink { WordsPage(theme: theme) } label: { row("Lettering and clock", "textformat", Taste.now.letters == .look ? nil : Taste.now.letters.name) }
                 NavigationLink { ColoursPage(theme: theme) } label: { row("Event colours", "paintpalette.fill") }
             }
@@ -226,8 +227,8 @@ private struct WallPage: View {
             Section {
                 ChoiceRow(title: "Large words at the top", chosen: own(\.headline))
                 if taste.headline == .own { TextField("Your words", text: own(\.ownHeadline)).submitLabel(.done).accessibilityIdentifier("own-headline") }
-                Toggle("While you were away", isOn: own(\.showsAway)).tint(theme.switchTint)
-            } header: { Text("At the top") } footer: { Text("After half an hour or more, the main screen says how much happened on your cameras meanwhile.") }
+                NavigationLink { AwayPage(store: store, theme: theme) } label: { LabeledContent("While you were away", value: AwayPage.value(store)) }
+            } header: { Text("At the top") }
             Section {
                 Toggle("Keep the screen on", isOn: own(\.staysAwake)).tint(theme.switchTint)
                 Toggle("Hide it among your other apps", isOn: own(\.hidesInSwitcher)).tint(theme.switchTint)
@@ -246,6 +247,78 @@ private struct WallPage: View {
         .padding(.horizontal, look.margin)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+// MARK: While you were away
+
+/// Whether the main screen says what was missed, and on which cameras.
+struct AwayPage: View {
+    let store: Store
+    let theme: Theme
+
+    static func value(_ store: Store) -> String {
+        guard Taste.now.showsAway else { return "Off" }
+        let count = store.models.filter { Taste.now.awayCameras.contains($0.id) }.count
+        return count == 0 ? "On" : count == 1 ? "1 camera" : "\(count) cameras"
+    }
+
+    var body: some View {
+        let chosen = Taste.now.awayCameras, sites = Roundup.able(store)
+        Page(title: "While you were away", theme: theme) {
+            Section {
+                Toggle("Show it on the main screen", isOn: own(\.showsAway)).tint(theme.switchTint)
+            } footer: { Text("After half an hour or more, the main screen says how much happened on your cameras meanwhile.") }
+            if Taste.now.showsAway {
+                Section {
+                    row("Every camera", isOn: chosen.isEmpty) { [] }
+                } header: { Text("Cameras that count") } footer: {
+                    Text("Or tap the ones you want below. EZVIZ cameras can’t say what moved, so they never count.")
+                }
+                ForEach(sites) { site in
+                    let all = Set(site.models.map(\.id))
+                    Section(site.name) {
+                        if sites.count > 1, all.count > 1 {
+                            row("All at \(site.name)", isOn: all.isSubset(of: chosen)) { all.isSubset(of: chosen) ? chosen.subtracting(all) : chosen.union(all) }
+                        }
+                        ForEach(site.models) { model in
+                            row(model.camera.name, isOn: chosen.contains(model.id)) { chosen.symmetricDifference([model.id]) }
+                        }
+                    }
+                }
+            }
+        }
+        .sensoryFeedback(.selection, trigger: chosen)
+    }
+
+    private func row(_ name: String, isOn: Bool, _ next: @escaping () -> Set<Int>) -> some View {
+        Button { withAnimation(.settle) { Tastes.shared.now.awayCameras = next() } } label: {
+            HStack {
+                Text(name).foregroundStyle(.white)
+                Spacer(minLength: 8)
+                if isOn { Image(systemName: "checkmark").fontWeight(.bold).foregroundStyle(theme.accent) }
+            }
+            .contentShape(.rect)
+        }
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .accessibilityIdentifier("counts-\(name)")
+    }
+}
+
+/// The same by itself, from the card.
+struct AwaySheet: View {
+    let store: Store
+    @Environment(\.theme) private var theme
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            AwayPage(store: store, theme: theme)
+                .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+        }
+        .tint(theme.accent)
+        .preferredColorScheme(.dark)
     }
 }
 

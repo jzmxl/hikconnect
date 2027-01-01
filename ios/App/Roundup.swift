@@ -19,11 +19,39 @@ import SwiftUI
     @ObservationIgnored private let sites: [[(model: CameraModel, playback: Playback)]]
     @ObservationIgnored private var looking: [Task<Void, Never>] = []
 
-    init(_ store: Store) {
-        sites = store.sites.filter { site in
+    /// What each is called, with its house where another has the same name
+    @ObservationIgnored private let names: [Int: String]
+
+    /// Those with someone to ask
+    static func able(_ store: Store) -> [Site] {
+        store.sites.filter { site in
             if case .ezviz = site.login { return false }
             return !site.loginRejected
-        }.map { site in site.models.map { (model: $0, playback: site.playback(for: $0, watcher: store.watcher(of: $0.id))) } }
+        }
+    }
+
+    /// Some cameras, as long as any of them are still there. Or else all.
+    static func wanted(_ some: Set<Int>, _ store: Store) -> Set<Int> {
+        let here = Set(able(store).flatMap(\.models).map(\.id)), left = some.intersection(here)
+        return left.isEmpty ? here : left
+    }
+
+    /// Of some cameras only, if any of those are still there. Or of all, but with some before the others.
+    init(_ store: Store, only: Set<Int> = [], first: Set<Int> = []) {
+        let able = Self.able(store), wanted = Self.wanted(only, store)
+        sites = able.map { site in
+            let models = site.models.filter { wanted.contains($0.id) }
+            let sorted = models.filter { first.contains($0.id) } + models.filter { !first.contains($0.id) }
+            return sorted.map { (model: $0, playback: site.playback(for: $0, watcher: store.watcher(of: $0.id))) }
+        }
+        var names: [Int: String] = [:]
+        for site in able {
+            for model in site.models {
+                let name = model.camera.name, isShared = store.models.contains { $0.id != model.id && $0.camera.name == name }
+                names[model.id] = isShared && store.sites.count > 1 ? "\(name) at \(site.name)" : name
+            }
+        }
+        self.names = names
         let known = Set(sites.flatMap { $0 }.map(\.model.id))
         cameras = store.models.filter { known.contains($0.id) }
     }
@@ -69,7 +97,7 @@ import SwiftUI
         for (model, playback) in sites.joined() {
             for day in days {
                 for motion in playback.motion(on: self.day(day, of: playback)) {
-                    all.append(Item(camera: model.id, name: model.camera.name, motion: motion, moment: playback.moment(of: motion.span.start)))
+                    all.append(Item(camera: model.id, name: names[model.id] ?? model.camera.name, motion: motion, moment: playback.moment(of: motion.span.start)))
                 }
             }
         }
@@ -103,7 +131,10 @@ struct AwayCard: View {
     let store: Store
     let since: Date
     let onOpen: () -> Void
+    let onChoose: () -> Void
     @State private var roundup: Roundup?
+    /// From when it was asked about
+    @State private var asked: Date?
     @Environment(\.theme) private var theme
     @Environment(\.look) private var look
 
@@ -113,7 +144,9 @@ struct AwayCard: View {
     }
 
     var body: some View {
-        let items = roundup?.items(on: days).filter { $0.moment > since } ?? [], isDone = roundup?.pending.isEmpty == true
+        let wanted = Roundup.wanted(Taste.now.awayCameras, store)
+        let items = roundup?.items(on: days).filter { $0.moment > since && wanted.contains($0.camera) } ?? []
+        let isDone = roundup?.pending.isDisjoint(with: wanted) == true
         HStack(spacing: 4) {
             Button(action: onOpen) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -125,24 +158,36 @@ struct AwayCard: View {
             }
             .buttonStyle(Press(depth: 0.97))
             .accessibilityIdentifier("away")
+            RoundButton(symbol: "line.3.horizontal.decrease", label: "Choose which cameras count", size: 34, part: .quiet, action: onChoose)
             RoundButton(symbol: "xmark", label: "Dismiss", size: 34, part: .quiet) { withAnimation(.settle) { Away.shared.seen() } }
         }
         .padding(.leading, 18)
         .padding(.trailing, 8)
         .padding(.vertical, 12)
         .background(theme.surface, in: .rect(cornerRadius: look.corner(of: 24), style: .continuous))
-        .task(id: since) {
-            guard (try? await Task.sleep(for: .seconds(4))) != nil else { return }
-            let new = Roundup(store)
+        .task(id: Count(since: since, cameras: Taste.now.awayCameras)) {
+            // At first the cameras need the recorders more. Once they've been chosen, someone is waiting.
+            guard (try? await Task.sleep(for: .seconds(roundup == nil ? 4 : 0.5))) != nil else { return }
+            let wanted = Roundup.wanted(Taste.now.awayCameras, store)
+            // Fewer than were asked about need no more asking.
+            if let roundup, asked == since, wanted.isSubset(of: roundup.cameras.map(\.id)) { return }
+            roundup?.stop()
+            asked = since
+            let new = Roundup(store, only: wanted)
             roundup = new
             new.look(at: days)
         }
         .onDisappear { roundup?.stop() }
     }
 
+    private struct Count: Equatable {
+        let since: Date
+        let cameras: Set<Int>
+    }
+
     private func title(_ count: Int, _ isDone: Bool) -> String {
         if count == 0 { return isDone ? "Nothing happened while you were away" : "While you were away" }
-        return "\(count) \(count == 1 ? "event" : "events") while you were away"
+        return "\(count.formatted()) \(count == 1 ? "event" : "events") while you were away"
     }
 
     private func detail(_ items: [Roundup.Item], _ isDone: Bool) -> String {
@@ -150,7 +195,7 @@ struct AwayCard: View {
         guard !items.isEmpty else { return from }
         let counts: [String: Int] = Dictionary(grouping: items, by: \.name).mapValues(\.count)
         let names: [String] = counts.keys.sorted { a, b in counts[a] == counts[b] ? a < b : counts[a]! > counts[b]! }
-        let first = names.prefix(3).map { "\($0) \(counts[$0]!)" }.joined(separator: ", "), rest = names.count > 3 ? " and more" : ""
+        let first = names.prefix(3).map { "\($0): \(counts[$0]!.formatted())" }.joined(separator: ", "), rest = names.count > 3 ? " and more" : ""
         return first + rest + (isDone ? "" : "…")
     }
 }
@@ -161,19 +206,22 @@ struct EverythingView: View {
     let onPick: (Roundup.Item) -> Void
     @State private var roundup: Roundup
     @State private var day = Roundup.now
-    @State private var only: Int?
+    /// The cameras to show, or none for all
+    @State private var only: Set<Int>
     @State private var kinds: Set<Motion.Kind> = []
     @Environment(\.theme) private var theme
     @Environment(\.look) private var look
     @Environment(\.dismiss) private var dismiss
 
-    init(store: Store, onPick: @escaping (Roundup.Item) -> Void) {
+    init(store: Store, only: Set<Int> = [], onPick: @escaping (Roundup.Item) -> Void) {
         (self.store, self.onPick) = (store, onPick)
-        _roundup = State(initialValue: Roundup(store))
+        let here = only.intersection(Roundup.able(store).flatMap(\.models).map(\.id))
+        _only = State(initialValue: here)
+        _roundup = State(initialValue: Roundup(store, first: here))
     }
 
     var body: some View {
-        let all = roundup.items(on: [day]).filter { only == nil || $0.camera == only }
+        let all = roundup.items(on: [day]).filter { only.isEmpty || only.contains($0.camera) }
         let choices = all.reduce(into: kinds) { $0.formUnion($1.motion.known) }
         let shown = kinds.isEmpty ? all : all.filter { !$0.motion.kinds.isDisjoint(with: kinds) }
         ScrollViewReader { reader in
@@ -207,7 +255,7 @@ struct EverythingView: View {
                     .animation(.springy, value: count)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("everything-count")
-                Text(roundup.pending.isEmpty ? "On every camera" : "Looking through \(roundup.pending.count) more").font(.subheadline).foregroundStyle(Color.quiet)
+                Text(roundup.pending.isEmpty ? (only.isEmpty ? "On every camera" : "On \(chosenName)") : "Looking through \(roundup.pending.count) more").font(.subheadline).foregroundStyle(Color.quiet)
             }
             Spacer(minLength: 8)
             RoundButton(symbol: "xmark", label: "Done", size: 44, part: .floating) { dismiss() }
@@ -216,6 +264,11 @@ struct EverythingView: View {
         .padding(.trailing, 16)
         .padding(.top, 22)
         .padding(.bottom, 14)
+    }
+
+    private var chosenName: String {
+        let chosen = roundup.cameras.filter { only.contains($0.id) }
+        return chosen.count == 1 ? chosen[0].camera.name : "\(chosen.count) cameras"
     }
 
     private func title(_ count: Int) -> String {
@@ -228,16 +281,22 @@ struct EverythingView: View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 Menu {
-                    Picker("Camera", selection: $only) {
-                        Text("Every camera").tag(Int?.none)
-                        ForEach(roundup.cameras) { Text($0.camera.name).tag(Int?.some($0.id)) }
+                    Toggle("Every camera", isOn: Binding { only.isEmpty } set: { _ in only = [] })
+                    ForEach(Roundup.able(store)) { site in
+                        Section(store.sites.count > 1 ? site.name : "") {
+                            ForEach(site.models) { model in
+                                Toggle(model.camera.name, isOn: Binding { only.contains(model.id) } set: { _ in only.formSymmetricDifference([model.id]) })
+                            }
+                        }
                     }
                 } label: {
-                    Label(roundup.cameras.first { $0.id == only }?.camera.name ?? "Every camera", systemImage: "video.fill")
+                    Label(only.isEmpty ? "Every camera" : chosenName, systemImage: "video.fill")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(only == nil ? .white : .black)
-                        .pill(coloured: only == nil ? theme.surface : theme.accent)
+                        .foregroundStyle(only.isEmpty ? .white : .black)
+                        .pill(coloured: only.isEmpty ? theme.surface : theme.accent)
                 }
+                // Several can be chosen without opening it again.
+                .menuActionDismissBehavior(.disabled)
                 .accessibilityIdentifier("which-camera")
                 if choices.count > 1 || !kinds.isEmpty {
                     ForEach(choices.sorted(), id: \.self) { kind in

@@ -9,7 +9,7 @@ final class TasteTests: XCTestCase {
         (taste.buttons, taste.hidden, taste.back, taste.forward, taste.replay, taste.clicks) = (.lit, [.talk, .photo], 5, 30, 60, true)
         (taste.letters, taste.headings, taste.clock, taste.headline, taste.ownHeadline) = (.serif, 0.8, .twentyFour, .own, "Home")
         (taste.columns, taste.lead, taste.shape, taste.names, taste.edge, taste.backdrop) = (3, .on, .square, .tag, .live, .sky)
-        (taste.corner, taste.gap, taste.margin, taste.opens) = (12, 4, 0, 1003)
+        (taste.corner, taste.gap, taste.margin, taste.opens, taste.awayCameras) = (12, 4, 0, 1003, [2, 1003])
         (taste.showsSeen, taste.showsAway, taste.staysAwake, taste.hidesInSwitcher) = (false, false, true, true)
         (taste.showsStrip, taste.hidesAfter, taste.doubleTap, taste.enlarges, taste.closesOnSwipe, taste.tour) = (false, 5, .photo, 4, false, 20)
         (taste.leadIn, taste.tickFeel, taste.tickGap, taste.colours) = (10, .strong, .far, ["vehicle": "FF0000"])
@@ -47,7 +47,9 @@ final class TasteTests: XCTestCase {
         XCTAssertEqual(sent.name, "Mine")
         XCTAssertNil(sent.taste.opens, "another phone has other cameras")
         XCTAssertNil(sent.taste.bedside.camera)
+        XCTAssertEqual(sent.taste.awayCameras, [])
         XCTAssertEqual(sent.taste.keepingCameras(of: changed).opens, 1003)
+        XCTAssertEqual(sent.taste.keepingCameras(of: changed).awayCameras, [2, 1003])
         XCTAssertNil(Setup(code: "hello"))
         XCTAssertNil(Setup(code: "cameras-setup:aGVsbG8="))
     }
