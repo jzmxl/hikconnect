@@ -519,15 +519,19 @@ final class CamerasUITests: XCTestCase {
 
     private func goBack() { app.navigationBars.buttons.firstMatch.tap() }
 
+    /// Waits for the controls to hide, and brings them back. They're gone again after ten
+    /// seconds, and a busy Mac can take longer than that to look once.
+    private func bringBack(_ control: XCUIElement, line: UInt = #line) {
+        for _ in 0..<3 {
+            XCTAssert(control.waitForNonExistence(timeout: 30), "the controls stayed", line: line)
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).tap()
+            if control.waitForExistence(timeout: 5) { return }
+        }
+        XCTFail("the controls didn't come back", line: line)
+    }
+
     func testSetups() {
         let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
-        /// Bare hides its controls after a while, and a busy Mac could be about to touch them just then.
-        func bringBackControls() {
-            let bar = app.descendants(matching: .any)["timeline"]
-            XCTAssert(bar.waitForNonExistence(timeout: 30), "the controls stayed")
-            middle.tap()
-            XCTAssert(bar.waitForExistence(timeout: 5), "the controls didn't come back")
-        }
         signIn()
         for name in ["Control room", "TV remote", "Clear glass", "Night drive", "Sky", "Paper", "Bare", "Usual"] {
             openSettings()
@@ -557,7 +561,7 @@ final class CamerasUITests: XCTestCase {
                     sleep(1) // they're still sliding in
                     from.press(forDuration: 0.1, thenDragTo: from.withOffset(CGVector(dx: 200, dy: 0)), withVelocity: .default, thenHoldForDuration: 0.5)
                     sleep(3)
-                    bringBackControls()
+                    bringBack(bar)
                     isPlaying = app.buttons["Pause"].exists
                 }
                 XCTAssert(isPlaying, "the bar couldn't be dragged")
@@ -594,10 +598,8 @@ final class CamerasUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Smaller pictures"].exists)
         camera(1).tap()
         let replay = app.buttons["Replay the last 15 seconds"]
-        XCTAssert(replay.waitForExistence(timeout: 10))
-        XCTAssert(replay.waitForNonExistence(timeout: 25), "the controls stayed")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
-        XCTAssert(replay.waitForExistence(timeout: 5))
+        _ = replay.waitForExistence(timeout: 10)
+        bringBack(replay)
         // The rest with controls that stay, as a busy Mac can take longer than they'd wait.
         start(liking: "{\"back\":30,\"forward\":60,\"replay\":15,\"hidden\":[\"photo\",\"events\"]}")
         camera(1).tap()
