@@ -1336,13 +1336,14 @@ final class CamerasUITests: XCTestCase {
         XCTAssert(app.staticTexts["Video saved to Photos"].waitForExistence(timeout: 10))
         shot("i saved")
         XCTAssertFalse(time.exists)
-        // It says so for four seconds, which a busy Mac can miss.
-        let photoSaved = app.staticTexts["Photo saved to Photos"]
-        for _ in 0..<3 where !photoSaved.exists {
+        // It says so for four seconds, which a busy Mac can miss. Once seen is enough:
+        // it may be gone by a second look.
+        var photoSaved = false
+        for _ in 0..<3 where !photoSaved {
             app.buttons["Take photo"].tap()
-            _ = photoSaved.waitForExistence(timeout: 10)
+            photoSaved = app.staticTexts["Photo saved to Photos"].waitForExistence(timeout: 10)
         }
-        XCTAssert(photoSaved.exists)
+        XCTAssert(photoSaved)
 
         // Played back
         dragBack(300)
