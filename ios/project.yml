@@ -1,0 +1,109 @@
+# Turned into an Xcode project by XcodeGen: `xcodegen` in this folder.
+name: Cameras
+options:
+  bundleIdPrefix: app.cameras
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+targets:
+  Cameras:
+    type: application
+    platform: iOS
+    sources: [App, Core]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.cameras.viewer
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: IconMoonlight IconDusk IconStreetLight IconHarbour IconNightVision IconPhosphor IconEmber IconDeepSea IconOrchid IconSand IconSteel
+        TARGETED_DEVICE_FAMILY: "1,2"
+        # The Tailscale node, which tailnet/build.sh makes first
+        SWIFT_OBJC_BRIDGING_HEADER: tailnet/tailnet.h
+        LIBRARY_SEARCH_PATHS: $(PROJECT_DIR)/tailnet/$(PLATFORM_NAME)
+        OTHER_LDFLAGS: -ltailnet -lresolv -framework Security -framework SystemConfiguration -framework CoreFoundation
+        EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Cameras
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIUserInterfaceStyle: Dark
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSLocalNetworkUsageDescription: Cameras connects to your NVR over your home network.
+        NSPhotoLibraryAddUsageDescription: Cameras saves your recordings and photos to Photos.
+        NSMicrophoneUsageDescription: Cameras uses the microphone while you hold the button to talk through a camera.
+        NSFaceIDUsageDescription: Cameras uses Face ID to keep your cameras private.
+        # Shows recordings in Files if they can't go to Photos.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        CFBundleURLTypes:
+          - CFBundleURLName: app.cameras.viewer
+            CFBundleURLSchemes: [cameras-viewer]
+        # NVRs offer their web interface without encryption.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        # The floating picture goes on over other apps.
+        UIBackgroundModes: [audio]
+        ITSAppUsesNonExemptEncryption: false
+    entitlements: &entitlements
+      path: Cameras.entitlements
+      properties:
+        # Shared by the app and its widgets
+        com.apple.security.application-groups: [group.app.cameras.viewer]
+    dependencies:
+      - target: CamerasWidget
+  CamerasWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Widget
+      - Core
+      - path: App
+        includes: [Way.swift, Shared.swift, CameraEntity.swift, Decoder.swift, NVRWeb.swift, StreamConnection.swift, Theme.swift]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.cameras.viewer.widget
+        TARGETED_DEVICE_FAMILY: "1,2"
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: Cameras
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension: { NSExtensionPointIdentifier: com.apple.widgetkit-extension }
+        NSLocalNetworkUsageDescription: Cameras connects to your NVR over your home network.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+    entitlements: *entitlements
+  CamerasUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: Cameras
+schemes:
+  Cameras:
+    build:
+      targets:
+        Cameras: all
+        CamerasWidget: all
+        CamerasUITests: [test]
+    test:
+      targets: [CamerasUITests]

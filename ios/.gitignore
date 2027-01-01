@@ -1,0 +1,13 @@
+.build/
+build/
+Payload/
+shots/
+*.xcodeproj
+*.xcresult
+*.ipa
+Info.plist
+*.entitlements
+started
+faces.txt
+tailnet/iphoneos/
+tailnet/iphonesimulator/
