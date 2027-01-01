@@ -119,7 +119,11 @@ final class CamerasUITests: XCTestCase {
             type("p@ss/w#rd:1", into: app.secureTextFields["password"])
             tap(app.buttons["Connect"], until: camera(1))
             let notNow = app.buttons["Not Now"]
-            if notNow.waitForExistence(timeout: 8) { notNow.tap() } // it covers everything
+            if notNow.waitForExistence(timeout: 8) { // it covers everything
+                notNow.tap()
+                _ = notNow.waitForNonExistence(timeout: 10)
+                sleep(1) // taps are ignored while it fades away
+            }
         }
         waitFor(camera(1), label: "Drive, Live")
     }
@@ -690,7 +694,7 @@ final class CamerasUITests: XCTestCase {
     func testEverythingElse() {
         signIn()
         // On every camera, and to one of them
-        app.buttons["Arrange"].tap()
+        tap(app.buttons["Arrange"], until: app.buttons["Events on every camera"])
         sleep(1)
         shot("cu menu")
         app.buttons["Events on every camera"].tap()
