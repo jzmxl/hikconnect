@@ -31,6 +31,9 @@ import SwiftUI
     /// The phone's idea of the recorders' clocks
     static var now: Date { Date.now + Double(TimeZone.current.secondsFromGMT()) }
 
+    /// Today is each recorder's own: its clock can be wrong, or already on tomorrow's date.
+    private func day(_ day: Date, of playback: Playback) -> Date { NVRTime.day(day, by: Self.now, on: playback.now) }
+
     func playback(of camera: Int) -> Playback? { sites.joined().first { $0.model.id == camera }?.playback }
 
     func look(at days: [Date]) {
@@ -42,9 +45,10 @@ import SwiftUI
                     await playback.learnClock()
                     for day in days {
                         guard !Task.isCancelled else { return }
-                        await playback.look(at: min(day, playback.now))
+                        let its = self?.day(day, of: playback) ?? day
+                        await playback.look(at: its)
                         // What moved is asked for once that's back.
-                        let start = NVRTime.startOfDay(day), began = Date.now
+                        let start = NVRTime.startOfDay(its), began = Date.now
                         repeat { try? await Task.sleep(for: .seconds(0.3)) } while !Task.isCancelled && playback.searching.contains(start) && Date.now.timeIntervalSince(began) < 45
                     }
                     guard !Task.isCancelled else { return }
@@ -64,7 +68,7 @@ import SwiftUI
         var all: [Item] = []
         for (model, playback) in sites.joined() {
             for day in days {
-                for motion in playback.motion(on: day) {
+                for motion in playback.motion(on: self.day(day, of: playback)) {
                     all.append(Item(camera: model.id, name: model.camera.name, motion: motion, moment: playback.moment(of: motion.span.start)))
                 }
             }
@@ -177,8 +181,7 @@ struct EverythingView: View {
                 header(shown.count)
                 DayStrip(day: $day, now: Roundup.now)
                 DayChart(hours: shown.map(\.motion).byHour(atMost: DayChart.most), day: day) { hour in
-                    let from = NVRTime.startOfDay(day) + Double(hour + 1) * 3600
-                    guard let found = shown.first(where: { $0.motion.span.start < from }) ?? shown.last else { return }
+                    guard let found = shown.first(where: { NVRTime.calendar.component(.hour, from: $0.motion.span.start) <= hour }) ?? shown.last else { return }
                     withAnimation(.springy) { reader.scrollTo(found.id, anchor: .top) }
                 }
                 .padding(.top, 14)
