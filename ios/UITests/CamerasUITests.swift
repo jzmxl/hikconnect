@@ -46,6 +46,8 @@ final class CamerasUITests: XCTestCase {
                          file: StaticString = #filePath, line: UInt = #line) {
         let match = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label MATCHES %@", label), object: element)
         if XCTWaiter.wait(for: [match], timeout: timeout) != .completed {
+            // On a busy Mac it may have looked only once, and long ago.
+            if element.exists, NSPredicate(format: "SELF MATCHES %@", label).evaluate(with: element.label) { return }
             shot("failure")
             XCTFail("“\(element.exists ? element.label : "missing")” never matched “\(label)”", file: file, line: line)
         }
@@ -907,7 +909,10 @@ final class CamerasUITests: XCTestCase {
         // iOS offers to save the password, over everything else
         let notNow = app.buttons["Not Now"]
         if notNow.waitForExistence(timeout: 5) { notNow.tap() }
-        XCTAssert(app.buttons["Frigate, Garden"].waitForExistence(timeout: 5))
+        let isSet = app.buttons["Frigate, Garden"]
+        // It may have been pushed down, off the screen.
+        for _ in 0..<4 where !isSet.waitForExistence(timeout: 3) { scroll() }
+        XCTAssert(isSet.exists)
         app.buttons["Done"].tap()
 
         waitFor(camera(2), label: "Garden, Live.*Dog at .*|.*Dog at .*Garden, Live")
@@ -1005,7 +1010,9 @@ final class CamerasUITests: XCTestCase {
         openSetup()
         app.buttons["Stop using Frigate"].tap()
         app.navigationBars.buttons.firstMatch.tap()
-        XCTAssert(app.buttons["Frigate, Off"].waitForExistence(timeout: 5))
+        let isOff = app.buttons["Frigate, Off"]
+        for _ in 0..<4 where !isOff.waitForExistence(timeout: 3) { scroll(up: true) }
+        XCTAssert(isOff.exists)
         app.buttons["Done"].tap()
         waitFor(camera(2), label: "Garden, Live")
     }
