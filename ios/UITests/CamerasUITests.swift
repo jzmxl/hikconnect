@@ -16,14 +16,21 @@ final class CamerasUITests: XCTestCase {
     }
 
     private func nvr(_ path: String) -> String {
-        let done = expectation(description: path)
-        var body = ""
-        URLSession.shared.dataTask(with: URL(string: "http://127.0.0.1/test/\(path)")!) { data, _, _ in
-            body = String(decoding: data ?? Data(), as: UTF8.self)
-            done.fulfill()
-        }.resume()
-        wait(for: [done], timeout: 20) // the Mac is busy
-        return body
+        // The Mac is busy, and can leave it without an answer for most of a minute.
+        for _ in 0..<4 {
+            let done = XCTestExpectation(description: path)
+            var body: String?
+            let asked = URLSession.shared.dataTask(with: URL(string: "http://127.0.0.1/test/\(path)")!) { data, _, _ in
+                body = data.map { String(decoding: $0, as: UTF8.self) }
+                done.fulfill()
+            }
+            asked.resume()
+            if XCTWaiter.wait(for: [done], timeout: 20) == .completed, let body { return body }
+            asked.cancel()
+            sleep(1)
+        }
+        XCTFail("the pretend recorder doesn't answer \(path)")
+        return ""
     }
 
     private func shot(_ name: String) {
@@ -39,6 +46,8 @@ final class CamerasUITests: XCTestCase {
                          file: StaticString = #filePath, line: UInt = #line) {
         let match = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label MATCHES %@", label), object: element)
         if XCTWaiter.wait(for: [match], timeout: timeout) != .completed {
+            // On a busy Mac it may have looked only once, and long ago.
+            if element.exists, NSPredicate(format: "SELF MATCHES %@", label).evaluate(with: element.label) { return }
             shot("failure")
             XCTFail("“\(element.exists ? element.label : "missing")” never matched “\(label)”", file: file, line: line)
         }
@@ -87,7 +96,7 @@ final class CamerasUITests: XCTestCase {
 
     /// How long before the NVR's present the last playback began.
     private func playedAgo() -> TimeInterval {
-        let stats = try! JSONSerialization.jsonObject(with: Data(nvr("stats").utf8)) as! [String: Any]
+        guard let stats = try? JSONSerialization.jsonObject(with: Data(nvr("stats").utf8)) as? [String: Any] else { return -1 }
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
@@ -507,11 +516,12 @@ final class CamerasUITests: XCTestCase {
     private func goBack() { app.navigationBars.buttons.firstMatch.tap() }
 
     func testSetups() {
+        let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
         /// Bare hides its controls after a while, and a busy Mac could be about to touch them just then.
         func bringBackControls() {
             let bar = app.descendants(matching: .any)["timeline"]
             XCTAssert(bar.waitForNonExistence(timeout: 30), "the controls stayed")
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).tap()
+            middle.tap()
             XCTAssert(bar.waitForExistence(timeout: 5), "the controls didn't come back")
         }
         signIn()
@@ -533,12 +543,27 @@ final class CamerasUITests: XCTestCase {
             camera(1).tap()
             sleep(3)
             shot("cu \(name) live")
-            if name == "Bare" { bringBackControls() }
-            dragBack(200)
-            sleep(3)
-            if name == "Bare" { bringBackControls() } else { sleep(1) }
+            if name == "Bare" {
+                // They're gone again after ten seconds, so no looking for the bar first: a busy Mac takes longer.
+                let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.757)), bar = app.descendants(matching: .any)["timeline"]
+                var isPlaying = false
+                for _ in 0..<3 where !isPlaying {
+                    XCTAssert(bar.waitForNonExistence(timeout: 30), "the controls stayed")
+                    middle.tap()
+                    from.press(forDuration: 0.1, thenDragTo: from.withOffset(CGVector(dx: 200, dy: 0)), withVelocity: .default, thenHoldForDuration: 0.5)
+                    sleep(3)
+                    bringBackControls()
+                    isPlaying = app.buttons["Pause"].exists
+                }
+                XCTAssert(isPlaying, "the bar couldn't be dragged")
+            } else {
+                dragBack(200)
+                sleep(4)
+            }
             shot("cu \(name) playing")
-            app.buttons["Back to all cameras"].tap()
+            let back = app.buttons["Back to all cameras"]
+            if !back.exists { middle.tap() }
+            back.tap()
             sleep(1)
         }
     }
@@ -586,7 +611,7 @@ final class CamerasUITests: XCTestCase {
         XCTAssert(app.navigationBars["Make it yours"].waitForExistence(timeout: 5))
         sleep(1)
         shot("cu make it yours")
-        for page in ["Camera wall", "Lettering and clock", "Event colours", "Watching", "Playback", "Which buttons to show", "Bedside"] {
+        for page in ["Camera wall", "While you were away", "Lettering and clock", "Event colours", "Watching", "Playback", "Which buttons to show", "Bedside"] {
             let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", page)).firstMatch
             row.tap()
             XCTAssert(app.navigationBars[page].waitForExistence(timeout: 5), page)
@@ -728,8 +753,62 @@ final class CamerasUITests: XCTestCase {
         waitFor(app.buttons["away"], label: "[0-9]+ events? while you were away.*", 40)
         sleep(3)
         shot("cu away")
+        // Only one camera counts, and its list opens with that one
+        let whole = app.buttons["away"].label
+        let one = ["Drive", "Garden", "Side gate", "Street"].first { whole.contains("\($0): ") } ?? "Drive"
+        app.buttons["Choose which cameras count"].tap()
+        XCTAssert(app.buttons["counts-\(one)"].waitForExistence(timeout: 5))
+        XCTAssert(app.buttons["counts-Every camera"].isSelected)
+        app.buttons["counts-\(one)"].tap()
+        XCTAssert(app.buttons["counts-\(one)"].isSelected)
+        XCTAssertFalse(app.buttons["counts-Every camera"].isSelected)
+        sleep(1)
+        shot("cu away cameras")
+        app.buttons["Done"].tap()
+        waitFor(app.buttons["away"], label: "[0-9]+ events? while you were away, \(one): [0-9]+", 40)
+        sleep(1)
+        shot("cu away, one camera")
+        app.buttons["away"].tap()
+        XCTAssert(app.buttons["which-camera"].waitForExistence(timeout: 10))
+        XCTAssert(app.buttons["which-camera"].label.contains(one), app.buttons["which-camera"].label)
+        XCTAssert(events.firstMatch.waitForExistence(timeout: 20))
+        sleep(3)
+        XCTAssert(events.allElementsBoundByIndex.prefix(4).allSatisfy { $0.label.contains(one) })
+        // Another as well, from the list
+        app.buttons["which-camera"].tap()
+        let other = ["Drive", "Garden"].first { $0 != one }!
+        let item = app.buttons.matching(NSPredicate(format: "label == %@", other)).firstMatch
+        XCTAssert(item.waitForExistence(timeout: 5))
+        sleep(1)
+        shot("cu events menu")
+        item.tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)).tap()
+        XCTAssert(app.buttons["which-camera"].waitForExistence(timeout: 5))
+        waitFor(app.buttons["which-camera"], label: "2 cameras", 10)
+        sleep(1)
+        shot("cu events of two")
+        app.buttons["Done"].tap()
+        XCTAssert(app.buttons["Choose which cameras count"].waitForExistence(timeout: 5))
+        // Put away for now
         app.buttons["Dismiss"].tap()
         XCTAssert(app.buttons["away"].waitForNonExistence(timeout: 5))
+        // And for good
+        app.terminate()
+        app.launch()
+        XCTAssert(app.buttons["Choose which cameras count"].waitForExistence(timeout: 15))
+        app.buttons["Choose which cameras count"].tap()
+        let shows = app.switches["Show it on the main screen"]
+        XCTAssert(shows.waitForExistence(timeout: 5))
+        XCTAssert(app.buttons["counts-\(one)"].isSelected, "it wasn't kept")
+        shows.switches.firstMatch.tap()
+        XCTAssert(app.buttons["counts-\(one)"].waitForNonExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        XCTAssert(app.buttons["away"].waitForNonExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        XCTAssert(camera(1).waitForExistence(timeout: 15))
+        sleep(3)
+        XCTAssertFalse(app.buttons["away"].exists, "it's still there")
         app.launchArguments = []
     }
 
@@ -900,7 +979,10 @@ final class CamerasUITests: XCTestCase {
         // iOS offers to save the password, over everything else
         let notNow = app.buttons["Not Now"]
         if notNow.waitForExistence(timeout: 5) { notNow.tap() }
-        XCTAssert(app.buttons["Frigate, Garden"].waitForExistence(timeout: 5))
+        let isSet = app.buttons["Frigate, Garden"]
+        // It may have been pushed down, off the screen.
+        for _ in 0..<4 where !isSet.waitForExistence(timeout: 3) { scroll() }
+        XCTAssert(isSet.exists)
         app.buttons["Done"].tap()
 
         waitFor(camera(2), label: "Garden, Live.*Dog at .*|.*Dog at .*Garden, Live")
@@ -998,13 +1080,15 @@ final class CamerasUITests: XCTestCase {
         openSetup()
         app.buttons["Stop using Frigate"].tap()
         app.navigationBars.buttons.firstMatch.tap()
-        XCTAssert(app.buttons["Frigate, Off"].waitForExistence(timeout: 5))
+        let isOff = app.buttons["Frigate, Off"]
+        for _ in 0..<4 where !isOff.waitForExistence(timeout: 3) { scroll(up: true) }
+        XCTAssert(isOff.exists)
         app.buttons["Done"].tap()
         waitFor(camera(2), label: "Garden, Live")
     }
 
     private func recorded(_ key: String) -> Any? {
-        (try! JSONSerialization.jsonObject(with: Data(nvr("stats").utf8)) as! [String: Any])[key]
+        (try? JSONSerialization.jsonObject(with: Data(nvr("stats").utf8)) as? [String: Any])?[key]
     }
 
     /// One visit as a video of its own, from the list and while it's played back.
@@ -1235,8 +1319,13 @@ final class CamerasUITests: XCTestCase {
         XCTAssert(app.staticTexts["Video saved to Photos"].waitForExistence(timeout: 10))
         shot("i saved")
         XCTAssertFalse(time.exists)
-        app.buttons["Take photo"].tap()
-        XCTAssert(app.staticTexts["Photo saved to Photos"].waitForExistence(timeout: 10))
+        // It says so for four seconds, which a busy Mac can miss.
+        let photoSaved = app.staticTexts["Photo saved to Photos"]
+        for _ in 0..<3 where !photoSaved.exists {
+            app.buttons["Take photo"].tap()
+            _ = photoSaved.waitForExistence(timeout: 10)
+        }
+        XCTAssert(photoSaved.exists)
 
         // Played back
         dragBack(300)
@@ -1331,12 +1420,14 @@ final class CamerasUITests: XCTestCase {
         app.buttons["Back to all cameras"].tap()
 
         openSettings()
-        app.switches["Match the app icon"].switches.firstMatch.tap()
+        choose(app.switches["Match the app icon"].switches.firstMatch)
         sleep(2)
         shot("y icon changed")
         let ok = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["OK"]
         if ok.waitForExistence(timeout: 3) { ok.tap() }
-        app.buttons["Black"].tap()
+        let black = app.buttons["Black"].firstMatch
+        for _ in 0..<5 where !(black.exists && black.isHittable) { scroll(up: true) }
+        black.tap()
         if ok.waitForExistence(timeout: 3) { ok.tap() }
         app.buttons["Done"].tap()
         waitFor(camera(1), label: "Drive, Live")

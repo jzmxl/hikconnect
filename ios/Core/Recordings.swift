@@ -42,6 +42,11 @@ enum NVRTime {
     }
 
     static func startOfDay(_ date: Date) -> Date { calendar.startOfDay(for: date) }
+
+    /// The day as long ago on another clock, which can have another date: today is today on both.
+    static func day(_ day: Date, by mine: Date, on theirs: Date) -> Date {
+        theirs - startOfDay(mine).timeIntervalSince(startOfDay(day))
+    }
 }
 
 /// A stretch of recorded footage.

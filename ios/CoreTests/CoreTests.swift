@@ -177,6 +177,19 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(parseClock(Data("<Time><localTime>2026-07-01T14:05:09+01:00</localTime></Time>".utf8)), time("20260701T140509Z"))
     }
 
+    /// Just after midnight here, a recorder can still be on the day before, or well into the next.
+    func testTodayIsTodayOnEveryClock() {
+        let mine = time("2027-01-01T00:24:00Z")
+        for (theirs, today, before) in [("2026-12-31T16:24:00Z", "2026-12-31T00:00:00Z", "2026-12-30T00:00:00Z"),
+                                        ("2027-01-01T00:20:00Z", "2027-01-01T00:00:00Z", "2026-12-31T00:00:00Z"),
+                                        ("2027-01-02T03:00:00Z", "2027-01-02T00:00:00Z", "2027-01-01T00:00:00Z")] {
+            let clock = time(theirs)
+            XCTAssertEqual(NVRTime.startOfDay(NVRTime.day(mine, by: mine, on: clock)), time(today))
+            XCTAssertEqual(NVRTime.startOfDay(NVRTime.day(mine - 86400, by: mine, on: clock)), time(before))
+            XCTAssertEqual(NVRTime.startOfDay(NVRTime.day(time("2026-12-31T00:00:00Z"), by: mine, on: clock)), time(before))
+        }
+    }
+
     func testPlaybackAddress() {
         XCTAssertEqual(NVRAddress("192.168.1.50")!.playbackURL(channel: 3, from: time("20261228T120000Z"), to: time("20261228T130000Z")),
                        "rtsp://192.168.1.50:554/Streaming/tracks/301/?starttime=20261228T120000Z&endtime=20261228T130000Z")

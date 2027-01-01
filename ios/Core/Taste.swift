@@ -33,6 +33,8 @@ struct Taste: Codable, Equatable {
     var margin: Double?
     var showsSeen = true
     var showsAway = true
+    /// The cameras that count for it, or none for all of them
+    var awayCameras: Set<Int> = []
     var staysAwake = false
     var hidesInSwitcher = false
     /// A camera to begin with
@@ -97,6 +99,7 @@ struct Taste: Codable, Equatable {
         (corner, gap, margin, opens) = (maybe(.corner), maybe(.gap), maybe(.margin), maybe(.opens))
         read(.showsSeen, &showsSeen)
         read(.showsAway, &showsAway)
+        read(.awayCameras, &awayCameras)
         read(.staysAwake, &staysAwake)
         read(.hidesInSwitcher, &hidesInSwitcher)
         read(.showsStrip, &showsStrip)
@@ -141,14 +144,14 @@ struct Taste: Codable, Equatable {
     /// Without what's about the cameras here, which mean nothing on another phone.
     var portable: Taste {
         var new = self
-        (new.opens, new.bedside.camera) = (nil, nil)
+        (new.opens, new.bedside.camera, new.awayCameras) = (nil, nil, [])
         return new
     }
 
     /// The same, but with the cameras that were chosen here.
     func keepingCameras(of old: Taste) -> Taste {
         var new = self
-        (new.opens, new.bedside.camera) = (old.opens, old.bedside.camera)
+        (new.opens, new.bedside.camera, new.awayCameras) = (old.opens, old.bedside.camera, old.awayCameras)
         return new
     }
 }

@@ -29,7 +29,8 @@ struct GridView: View {
 
     /// What opens over the wall
     private enum Page: String, Identifiable {
-        case events, moments, health
+        /// Missed is what the card at the top counted, and away is where that's set.
+        case events, missed, away, moments, health
         var id: String { rawValue }
     }
 
@@ -43,7 +44,7 @@ struct GridView: View {
             ScrollView {
                 VStack(spacing: 0) {
                     if Taste.now.showsAway, let since = Away.shared.since {
-                        AwayCard(store: store, since: since) { page = .events }
+                        AwayCard(store: store, since: since, onOpen: { page = .missed }, onChoose: { page = .away })
                             .padding(.horizontal, 12)
                             .padding(.bottom, 10)
                             .transition(.opacity)
@@ -100,7 +101,9 @@ struct GridView: View {
         .sheet(item: $page) { which in
             Group {
                 switch which {
-                case .events: EverythingView(store: store) { Wanted.shared.show($0.camera, at: $0.moment - Double(Taste.now.leadIn), length: $0.motion.span.end.timeIntervalSince($0.motion.span.start)) }
+                case .events: EverythingView(store: store, onPick: play)
+                case .missed: EverythingView(store: store, only: Taste.now.awayCameras, onPick: play)
+                case .away: AwaySheet(store: store)
                 case .moments: MomentsView(store: store) { Wanted.shared.show($0.camera, at: $0.at) }
                 case .health: HealthView(store: store)
                 }
@@ -191,6 +194,11 @@ struct GridView: View {
         .buttonStyle(Press(depth: 0.94))
         .accessibilityLabel(id == nil ? "All houses" : "Only \(name)")
         .accessibilityAddTraits(isChosen ? .isSelected : [])
+    }
+
+    private func play(_ item: Roundup.Item) {
+        let span = item.motion.span
+        Wanted.shared.show(item.camera, at: item.moment - Double(Taste.now.leadIn), length: span.end.timeIntervalSince(span.start))
     }
 
     private static var hasBegun = false
