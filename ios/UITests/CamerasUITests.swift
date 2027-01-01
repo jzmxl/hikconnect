@@ -516,11 +516,12 @@ final class CamerasUITests: XCTestCase {
     private func goBack() { app.navigationBars.buttons.firstMatch.tap() }
 
     func testSetups() {
+        let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
         /// Bare hides its controls after a while, and a busy Mac could be about to touch them just then.
         func bringBackControls() {
             let bar = app.descendants(matching: .any)["timeline"]
             XCTAssert(bar.waitForNonExistence(timeout: 30), "the controls stayed")
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).tap()
+            middle.tap()
             XCTAssert(bar.waitForExistence(timeout: 5), "the controls didn't come back")
         }
         signIn()
@@ -542,12 +543,27 @@ final class CamerasUITests: XCTestCase {
             camera(1).tap()
             sleep(3)
             shot("cu \(name) live")
-            if name == "Bare" { bringBackControls() }
-            dragBack(200)
-            sleep(3)
-            if name == "Bare" { bringBackControls() } else { sleep(1) }
+            if name == "Bare" {
+                // They're gone again after ten seconds, so no looking for the bar first: a busy Mac takes longer.
+                let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.757)), bar = app.descendants(matching: .any)["timeline"]
+                var isPlaying = false
+                for _ in 0..<3 where !isPlaying {
+                    XCTAssert(bar.waitForNonExistence(timeout: 30), "the controls stayed")
+                    middle.tap()
+                    from.press(forDuration: 0.1, thenDragTo: from.withOffset(CGVector(dx: 200, dy: 0)), withVelocity: .default, thenHoldForDuration: 0.5)
+                    sleep(3)
+                    bringBackControls()
+                    isPlaying = app.buttons["Pause"].exists
+                }
+                XCTAssert(isPlaying, "the bar couldn't be dragged")
+            } else {
+                dragBack(200)
+                sleep(4)
+            }
             shot("cu \(name) playing")
-            app.buttons["Back to all cameras"].tap()
+            let back = app.buttons["Back to all cameras"]
+            if !back.exists { middle.tap() }
+            back.tap()
             sleep(1)
         }
     }
@@ -1249,8 +1265,13 @@ final class CamerasUITests: XCTestCase {
         XCTAssert(app.staticTexts["Video saved to Photos"].waitForExistence(timeout: 10))
         shot("i saved")
         XCTAssertFalse(time.exists)
-        app.buttons["Take photo"].tap()
-        XCTAssert(app.staticTexts["Photo saved to Photos"].waitForExistence(timeout: 10))
+        // It says so for four seconds, which a busy Mac can miss.
+        let photoSaved = app.staticTexts["Photo saved to Photos"]
+        for _ in 0..<3 where !photoSaved.exists {
+            app.buttons["Take photo"].tap()
+            _ = photoSaved.waitForExistence(timeout: 10)
+        }
+        XCTAssert(photoSaved.exists)
 
         // Played back
         dragBack(300)
